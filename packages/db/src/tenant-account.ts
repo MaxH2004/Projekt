@@ -1,4 +1,4 @@
-import { monthlyCharges, monthPeriod, type ProrationMethod } from "@hv/settlement-engine";
+import { monthlyCharges, monthPeriod, rentDueDate, type FederalState, type ProrationMethod } from "@hv/settlement-engine";
 import type { PoolClient } from "pg";
 import { postJournalEntry } from "./ledger.js";
 import { ENTRY_DESCRIPTION, incomeAccount, INCOME_ACCOUNTS, POSTING_ACCOUNTS, type ChargeKind, type UnitUsage } from "./posting-rules.js";
@@ -24,13 +24,14 @@ interface Tenancy {
   readonly proration: ProrationMethod;
   readonly usage: UnitUsage;
   readonly propertyId: string;
+  readonly state: FederalState | null;
 }
 
 /** Locks the tenancy: every change to its credit runs one at a time. */
 async function lockTenancy(c: PoolClient, tenancyId: string): Promise<Tenancy> {
   const row = (
     await c.query<Tenancy>(
-      `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to, t.proration, u.usage, b.property_id AS "propertyId"
+      `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to, t.proration, u.usage, b.property_id AS "propertyId", b.state
        FROM tenancy t JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
        WHERE t.id = $1 FOR UPDATE OF t`,
       [tenancyId],
@@ -190,7 +191,8 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
     )
   ).rows.map((v) => ({ kind: v.kind, amountCents: BigInt(v.amountCents), from: v.from, to: v.to }));
 
-  const accounts = await accountIds(c);
+  // Loaded on first use: most corrections post nothing.
+  let accounts: Map<string, string> | undefined;
   let changed = 0;
   for (const month of [...new Set(charges.map((ch) => ch.month))].sort()) {
     const targets = new Map(monthlyCharges(month, tenancy, versions, tenancy.proration).map((t) => [t.kind, t]));
@@ -204,7 +206,7 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
         if (targetCents > 0) {
           await c.query(
             `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date) VALUES ($1, $2, $3, $4, $5, $6)`,
-            [tenantId, tenancyId, monthPeriod(month).from, kind, targetCents, target!.dueDate],
+            [tenantId, tenancyId, monthPeriod(month).from, kind, targetCents, rentDueDate(target!.dueDate, tenancy.state)],
           );
           changed += 1;
         }
@@ -220,7 +222,10 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
       if (charge.amount === targetCents) continue;
 
       const excess = Number(charge.covered) - targetCents;
-      if (excess > 0) await releaseFromCharge(c, tenantId, tenancy, charge.id, charge.kind, excess, bookingDate, accounts);
+      if (excess > 0) {
+        accounts ??= await accountIds(c);
+        await releaseFromCharge(c, tenantId, tenancy, charge.id, charge.kind, excess, bookingDate, accounts);
+      }
       if (targetCents > 0) {
         await c.query("UPDATE rent_charge SET amount_cents = $2 WHERE id = $1", [charge.id, targetCents]);
       } else {

@@ -1,4 +1,4 @@
-import { generateRentCharges, seedChartOfAccounts, SKR04_RENTAL_2026, withIdentity, withTenant } from "@hv/db";
+import { generateRentCharges, refreshDueDates, seedChartOfAccounts, SKR04_RENTAL_2026, withIdentity, withTenant } from "@hv/db";
 import type { Pool } from "pg";
 
 export interface Job {
@@ -25,6 +25,21 @@ export const rentChargesJob: Job = {
       created += (await withTenant(pool, id, (c) => generateRentCharges(c, id, month))).length;
     }
     return `${created} charges for ${month} in ${organizations.length} organizations`;
+  },
+};
+
+/**
+ * Recalculates due dates of rent charges (§ 556b (1) BGB) for every
+ * organization, so charges created before the rule, or before a building's
+ * state was known, follow it.
+ */
+export const dueDatesJob: Job = {
+  name: "due-dates",
+  async run(pool) {
+    const organizations = (await withIdentity(pool, (c) => c.query<{ id: string }>("SELECT id FROM organization ORDER BY created_at"))).rows;
+    let changed = 0;
+    for (const { id } of organizations) changed += await withTenant(pool, id, (c) => refreshDueDates(c));
+    return `${changed} due dates corrected in ${organizations.length} organizations`;
   },
 };
 
@@ -55,7 +70,7 @@ export const chartSyncJob: Job = {
   },
 };
 
-export const JOBS: readonly Job[] = [chartSyncJob, rentChargesJob, sessionCleanupJob];
+export const JOBS: readonly Job[] = [chartSyncJob, rentChargesJob, dueDatesJob, sessionCleanupJob];
 
 /** Lock key per job name, the same in every worker instance. */
 function lockKey(name: string): number {

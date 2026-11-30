@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { Building, FederalState, Property, Unit, UnitAreaVersion, UnitUsage } from "@hv/contracts";
-import { setValueFrom } from "@hv/db";
+import { refreshDueDates, setValueFrom } from "@hv/db";
 import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
 
@@ -56,9 +56,10 @@ export class PropertyService {
     );
   }
 
+  /** A changed federal state changes the holidays, so the due dates of rent charges are recalculated. */
   updateBuilding(tenantId: string, id: string, input: BuildingInput): Promise<Building> {
-    return this.db.run(tenantId, async (c) =>
-      found(
+    return this.db.run(tenantId, async (c) => {
+      const building = found(
         (
           await c.query<Building>(`UPDATE building SET street = $2, postal_code = $3, city = $4, state = $5 WHERE id = $1 RETURNING ${BUILDING}`, [
             id,
@@ -68,8 +69,10 @@ export class PropertyService {
             input.state ?? null,
           ])
         ).rows[0],
-      ),
-    );
+      );
+      await refreshDueDates(c);
+      return building;
+    });
   }
 
   deleteBuilding(tenantId: string, id: string): Promise<void> {

@@ -84,8 +84,9 @@ Payment reminders:
 
 - Reminders are not recorded: there is no history of which items were
   reminded when, and no dunning levels or fees.
-- "Overdue" means due before today; the third working day of § 556b BGB is
-  not applied (see rent charges).
+- "Overdue" means due before today. The due date is the third working day
+  (§ 556b BGB, see rent-due-date.md); whether a transfer started on that day
+  counts as on time is not modelled.
 - The suggested payment date of two weeks is a convention, not a legal rule.
 - Letters are printable pages; no PDF file, no sending by e-mail or post.
 - Only one bank account can be printed on letters.
@@ -97,11 +98,12 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
   or lawyer.
 - A payment without explicit allocation covers the oldest charges first; § 366
   BGB is not modelled.
-- Due date is the first day of the month, not the third working day. The
-  rule needs sources in `docs/domain-rules/` (§ 556b and § 193 BGB, case law
-  on Saturdays, public holidays per state), which could not be fetched from
-  the development environment. Buildings record their federal state already;
-  buildings created before have none until it is entered.
+- Due date: third working day under § 556b BGB with the holidays of the
+  building's state, see `docs/domain-rules/rent-due-date.md` and its open
+  questions (place of performance, partial first month, holidays only in some
+  municipalities counted for the whole state, holiday table from a secondary
+  source, not reviewed by a lawyer). Buildings without a state count every
+  state's holidays until it is entered.
 - A unit's usage (apartment, garage, other room) decides the base rent
   account (410500, 410690, 410600) for postings made after it is set; earlier
   entries are not rebooked. Commercial letting with VAT is not covered.

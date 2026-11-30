@@ -14,7 +14,7 @@ implemented.
 | Release | When a corrected charge is lower than what payments put on it, the difference goes back to the credit of those payments, newest payment first, as a negative allocation with its own journal entry. | same |
 | Credit | Credit (payments not used for charges, less refunds) is applied to open charges, oldest charge and oldest payment first: when charges are created, after a correction, and on request. | same (`applyTenancyCredit`) |
 | Proration | A component that applies for only part of a month (move-in, move-out, change of amount) is charged by the tenancy's `proration`, as the contract says: `calendar_days` (default), the days it applies over the days of the calendar month; or `thirty_days`, every day 1/30, the 31st not counted and the last day of February counted up to the 30th, so a full month is 30/30. Rounding goes through `allocate`. Neither method is prescribed by law. | `packages/settlement-engine/src/rent.ts`, `packages/db/src/charges.ts` |
-| Due date | The first day of the month, or the first day of the tenancy if it starts later. | same |
+| Due date | The third working day (Monday to Friday, no public holiday in the building's state) counted from the first day of the month, or from the first day of the tenancy if it starts later; § 556b (1) BGB. Details and sources in `rent-due-date.md`. | `packages/settlement-engine/src/rules/de/rent-due-date.ts` |
 | Payment | Recorded against one tenancy. The caller may say which charges it covers; otherwise it covers the oldest open charges first, within a due date in the order base rent, operating cost advance, heating cost advance. | `finance.service.ts`, tables `payment`, `payment_allocation` |
 | Overpayment | What a payment does not cover stays as credit of the tenancy. | same |
 | Reversal | A payment can be reversed once. The reversing journal entry mirrors the original; the charges it covered are open again. | same |
@@ -78,7 +78,6 @@ and private contribution lines of an expense carry none. The accounts are in
    Credit applied automatically and credit released by a correction are
    booked on the day it happens, not on the day the money was received.
 2. **Lawyer:** the order in which a payment covers debts when the tenant does
-   not say (§ 366 BGB) is simplified to "oldest first". The statutory due date
-   of rent (§ 556b (1) BGB: third working day) is not used; the due date is the
-   first day of the month. Proration offers calendar days and 1/30 per day;
+   not say (§ 366 BGB) is simplified to "oldest first". The due date follows
+   § 556b (1) BGB; its open questions are in `rent-due-date.md`. Proration offers calendar days and 1/30 per day;
    other contractual rules cannot be represented.

@@ -491,5 +491,6 @@
   "proration.calendar_days": "nach Kalendertagen",
   "proration.thirty_days": "1/30 je Tag",
   "tenancies.prorationHint": "Wie der Vertrag Einzug, Auszug oder Mietänderung mitten im Monat berechnet.",
-  "tenancies.prorationChangeHint": "Bereits erzeugte Forderungen werden automatisch angepasst; zu viel Bezahltes wird Guthaben."
+  "tenancies.prorationChangeHint": "Bereits erzeugte Forderungen werden automatisch angepasst; zu viel Bezahltes wird Guthaben.",
+  "buildings.stateMissing": "Bundesland fehlt: Bis es unter „Adresse ändern“ eingetragen ist, zählen für die Fälligkeit der Miete die Feiertage aller Bundesländer."
 }

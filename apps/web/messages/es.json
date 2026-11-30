@@ -491,5 +491,6 @@
   "proration.calendar_days": "por días naturales",
   "proration.thirty_days": "1/30 por día",
   "tenancies.prorationHint": "Cómo calcula el contrato una entrada, salida o cambio de renta a mitad de mes.",
-  "tenancies.prorationChangeHint": "Los cargos ya generados se corrigen automáticamente; lo pagado de más pasa a saldo a favor."
+  "tenancies.prorationChangeHint": "Los cargos ya generados se corrigen automáticamente; lo pagado de más pasa a saldo a favor.",
+  "buildings.stateMissing": "Falta el estado federado: mientras no se indique en «Cambiar la dirección», cuentan los festivos de todos los estados para el vencimiento de la renta."
 }
