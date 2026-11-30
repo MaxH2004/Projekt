@@ -1,0 +1,27 @@
+# Reverse proxy for a server: HTTPS with an automatic certificate (Let's
+# Encrypt) for $DOMAIN, forwarding to the web interface. Used by
+# compose.server.yaml; see docs/OPERATIONS.md, "Test server".
+#
+# Caddy replaces any X-Forwarded-For the client sends with the client's real
+# address (it trusts no proxy in front of it), which the API's rate limits
+# rely on.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# A test server is not public: one shared login in front of everything.
+	# The hash comes from `caddy hash-password` (see docs/OPERATIONS.md).
+	basic_auth {
+		{$GATE_USER} {$GATE_PASSWORD_HASH}
+	}
+
+	reverse_proxy web:3000
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -63,6 +63,57 @@ The database container creates the roles on first start
 (`infra/docker/init-roles.sh`). Only the web interface is published, on
 `127.0.0.1:${WEB_PORT}`.
 
+## Test server (e.g. on STACKIT)
+
+One virtual machine runs the whole Compose stack; Caddy in front of it gets a
+certificate from Let's Encrypt and asks for one shared login, so the test
+server is not open to the public. Files: `infra/docker/compose.server.yaml`,
+`infra/docker/Caddyfile`, `infra/scripts/setup-server.sh`,
+`infra/scripts/backup-server.sh`. The STACKIT steps below are described in
+general terms; the names in their portal may differ.
+
+1. **Server.** In the STACKIT portal create a server with Ubuntu 24.04, at
+   least 2 vCPUs, 4 GB RAM (building the web image needs it) and 40 GB disk,
+   with an SSH key and a public IP address. Its security group allows inbound
+   TCP 22, 80 and 443 (and UDP 443 for HTTP/3).
+2. **Domain.** Point a DNS A record (e.g. `test.example.de`) to the public IP.
+   Caddy can only get a certificate once the name resolves.
+3. **Code.** On the server, as a normal user with sudo:
+   ```bash
+   sudo git clone https://github.com/MaxH2004/Projekt.git /opt/hv
+   ```
+   The repository is private: create a read-only deploy key on GitHub for the
+   server, or a fine-grained token with read access, and use it for the clone.
+4. **Prepare the machine:** `sudo bash /opt/hv/infra/scripts/setup-server.sh`
+   (Docker, firewall, automatic security updates, nightly backup).
+5. **Secrets.** `sudo cp /opt/hv/infra/docker/.env.example /opt/hv/infra/docker/.env`,
+   `sudo chmod 600` it, and fill in every value: passwords and
+   `AUTH_SECRET_KEY` with `openssl rand -base64 32`, `DOMAIN`, `ACME_EMAIL`,
+   `GATE_USER`, and `GATE_PASSWORD_HASH` from
+   `docker run --rm caddy:2 caddy hash-password --plaintext '<password>'`
+   (in single quotes). Keep a copy of `.env` outside the server:
+   without `AUTH_SECRET_KEY` nobody can log in with two-factor authentication.
+6. **Start:**
+   ```bash
+   cd /opt/hv
+   sudo docker compose -f infra/docker/compose.yaml -f infra/docker/compose.server.yaml --env-file infra/docker/.env up --build -d
+   ```
+   The first build takes several minutes.
+7. **Check:** `https://<domain>` asks for the shared login, then shows the
+   login page of the application. `sudo docker compose … ps` lists all
+   services as running or healthy (`migrate` as exited 0).
+8. **Backups** run nightly into `/var/backups/hv` (database dump and uploaded
+   files, 14 days). Copy them off the server as well, e.g. to STACKIT object
+   storage. Test a restore with `infra/scripts/restore-check.sh`.
+
+**Update** to a new version: `cd /opt/hv && sudo git pull`, then the command
+of step 6 again. Migrations run before the API starts.
+
+**Restore** on a new server: steps 1–7, then
+`sudo docker compose … exec -T postgres pg_restore --username=postgres --dbname=hv --disable-triggers < hv-<time>.dump`
+into the empty database before the API starts, and unpack `files-<time>.tar.gz`
+into the `files` volume.
+
 ## Backups
 
 Two things need backing up: the database and the directory of uploaded files
