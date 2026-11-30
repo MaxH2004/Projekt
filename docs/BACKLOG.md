@@ -40,8 +40,10 @@ sessions deleted at login and by `deleteExpiredSessions`.
   `TRUST_PROXY` is set, which the deployment must do (the web app forwards the
   header it receives). Limits are counted in the database, so all API
   processes share them; every counted request costs one write.
-- The interface's Content-Security-Policy does not restrict scripts; Next.js
-  inlines scripts and would need a nonce per request.
+- The interface's Content-Security-Policy limits everything to the own
+  origin but allows inline scripts and styles; Next.js inlines its own and a
+  nonce would need per-request rendering. An injected inline script could run
+  but cannot load code from or send data to other hosts.
 - CSRF protection: `SameSite=Lax` cookies plus the origin check of Next.js
   server actions; the API itself has no CSRF token.
 - The data export reads each table with its own snapshot; changes during an
@@ -110,6 +112,10 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
 - Charges are corrected only for months that already have charges; a month
   never generated is not created by a correction. A charge the user cancelled
   stays cancelled; there is no manual charge for a single month.
+- The rent change form does not separate correcting an entry from a rent
+  increase; a past date is allowed for both. A hint says increases are
+  generally not retroactive; the separation is proposed in
+  `review-lawyer.md` (L4).
 - Corrections and automatic credit application are booked with the day they
   happen, not with the day the money came in; whether that is right for the
   § 21 statement needs the tax adviser (rent-and-payments.md).
@@ -229,9 +235,14 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 ## 8. Waiting for the product owner or third parties
 
 - Reviewed settlement cases from a property manager or lawyer (20–30 planned).
-- Lawyer: persons key and vacancy, contract templates, terms and conditions,
-  liability, whether the product counts as legal advice.
-- Tax adviser: posting rules, Anlage V mapping, § 35a.
+- Lawyer: review brief ready in `docs/domain-rules/review-lawyer.md`
+  (payment order, due date, partial months, retroactive corrections versus
+  rent increases, default and reminders, termination thresholds, deposit,
+  operating cost settlement, the product itself); contract templates come
+  after it.
+- Tax adviser: review brief ready in `docs/domain-rules/review-tax-adviser.md`
+  (cash principle, turn of the year, income accounts, tenant credit, deposits,
+  depreciation and maintenance, § 35a, Anlage V mapping).
 - DATEV: licence for account numbers and names inside the product; yearly
   update of the chart.
 - Providers for the four integrations.
