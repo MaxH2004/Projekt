@@ -23,6 +23,37 @@ describe("migrations", () => {
   it("apply only once", async () => {
     expect(await asAdmin((admin) => migrate(admin))).toEqual([]);
   });
+
+  it("store a checksum for every applied file", async () => {
+    const rows = await asAdmin((admin) => admin.query("SELECT count(*)::int AS n FROM schema_migration WHERE checksum !~ '^[0-9a-f]{64}$' OR checksum IS NULL"));
+    expect(rows.rows[0].n).toBe(0);
+  });
+
+  it("refuse to run when an applied file was changed", async () => {
+    const original = (await asAdmin((admin) => admin.query("SELECT checksum FROM schema_migration WHERE name = '0001_init.sql'"))).rows[0].checksum;
+    await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = repeat('0', 64) WHERE name = '0001_init.sql'"));
+    try {
+      await expect(asAdmin((admin) => migrate(admin))).rejects.toThrow("0001_init.sql was changed");
+    } finally {
+      await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = $1 WHERE name = '0001_init.sql'", [original]));
+    }
+  });
+
+  it("refuse to run when an applied file is missing", async () => {
+    await asAdmin((admin) => admin.query("INSERT INTO schema_migration (name, checksum) VALUES ('0000_gone.sql', repeat('0', 64))"));
+    try {
+      await expect(asAdmin((admin) => migrate(admin))).rejects.toThrow("0000_gone.sql was applied but its file is missing");
+    } finally {
+      await asAdmin((admin) => admin.query("DELETE FROM schema_migration WHERE name = '0000_gone.sql'"));
+    }
+  });
+
+  it("fill in checksums recorded before they existed", async () => {
+    await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = NULL WHERE name = '0002_tenancy.sql'"));
+    expect(await asAdmin((admin) => migrate(admin))).toEqual([]);
+    const rows = await asAdmin((admin) => admin.query("SELECT checksum FROM schema_migration WHERE name = '0002_tenancy.sql'"));
+    expect(rows.rows[0].checksum).toMatch(/^[0-9a-f]{64}$/);
+  });
 });
 
 describe("tenant isolation", () => {

@@ -54,6 +54,9 @@ Master data:
 - Rent components can be dated after the end of a tenancy; nothing trims them.
 - A tenancy and its rent history cannot be corrected or deleted through the
   API, only ended.
+- `TenantDb` tells `not_found` from `conflict` on foreign key errors by the
+  English message text ("is still referenced"). A database with another
+  `lc_messages` would answer `not_found` where `conflict` is right.
 - Meter readings are not checked for plausibility (a lower reading than the
   previous one is accepted).
 
@@ -94,7 +97,6 @@ tests. Nothing is connected.
 - No file storage (S3-compatible) and no PDF rendering.
 - No end-to-end tests; `tests/e2e` is empty.
 - No OpenAPI description of the API, although ADR 0001 planned one.
-- `/health` does not check the database.
 - No container images, no deployment, no test server. STACKIT later.
 - No script that creates the database login user as a member of `hv_app` and
   `hv_auth`; tests run as superuser.
