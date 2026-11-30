@@ -49,6 +49,9 @@ export interface Unit {
   /** Area valid today, or null if none is recorded for today. */
   readonly areaCentiSqm: number | null;
 }
+export interface UnitWithProperty extends Unit {
+  readonly propertyId: string;
+}
 export interface UnitAreaVersion {
   readonly areaCentiSqm: number;
   readonly validFrom: string;

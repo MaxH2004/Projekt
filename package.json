@@ -12,11 +12,13 @@
     "lint:structure": "node infra/scripts/check-structure.mjs",
     "lint:boundaries": "depcruise apps packages --config .dependency-cruiser.cjs",
     "db:migrate": "pnpm --filter @hv/db migrate",
-    "verify": "pnpm lint:structure && pnpm build && pnpm typecheck && pnpm lint:boundaries && pnpm test"
+    "verify": "pnpm lint:structure && pnpm build && pnpm typecheck && pnpm lint:boundaries && pnpm test",
+    "e2e": "node --test --test-concurrency=1 \"tests/e2e/*.test.mjs\""
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
     "dependency-cruiser": "^18.7.2",
+    "playwright": "1.63.0",
     "tsx": "^4.23.15",
     "typescript": "^5.9.0",
     "vitest": "^5.1.0"

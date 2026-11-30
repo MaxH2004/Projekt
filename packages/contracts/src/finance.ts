@@ -49,6 +49,14 @@ export interface TenancyBalance {
   readonly creditCents: number;
 }
 
+// --- Chart of accounts ---
+
+export interface LedgerAccount {
+  readonly code: string;
+  readonly name: string;
+  readonly type: "asset" | "liability" | "equity" | "income" | "expense";
+}
+
 // --- Bank accounts and transactions ---
 
 export const bankAccountInputSchema = z.object({ name: z.string().trim().min(1).max(200), iban: ibanSchema });

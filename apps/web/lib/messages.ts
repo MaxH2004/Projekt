@@ -18,3 +18,8 @@ export function createTranslate(locale: Locale): Translate {
       return String(value);
     });
 }
+
+/** Whether `key` exists in the reference catalog; for keys built at run time (error codes, field names). */
+export function hasMessage(key: string): key is MessageKey {
+  return Object.prototype.hasOwnProperty.call(de, key);
+}

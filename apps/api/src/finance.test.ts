@@ -159,6 +159,15 @@ describe("bank accounts and import", () => {
   });
 });
 
+describe("pickers", () => {
+  it("lists the chart of accounts and all units", async () => {
+    const accounts = await ok(anna, "GET", "/accounts");
+    expect(accounts.find((a: { code: string }) => a.code === "180000")).toEqual({ code: "180000", name: "Bank", type: "asset" });
+    expect(await ok(anna, "GET", "/units")).toEqual([expect.objectContaining({ id: unit, propertyId: property, usage: "apartment" })]);
+    expect(await ok(ben, "GET", "/units")).toEqual([]);
+  });
+});
+
 describe("posting other transactions", () => {
   it("posts an expense to an account with a property as cost centre", async () => {
     const water = await byAmount(-4_200);

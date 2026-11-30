@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Building, Property, Unit, UnitAreaVersion } from "@hv/contracts";
+import type { Building, Property, Unit, UnitAreaVersion, UnitWithProperty } from "@hv/contracts";
 import { setValueFrom } from "@hv/db";
 import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
@@ -73,6 +73,17 @@ export class PropertyService {
     return this.db.run(tenantId, async (c) => {
       found((await c.query("DELETE FROM building WHERE id = $1 RETURNING id", [id])).rows[0]);
     });
+  }
+
+  listAllUnits(tenantId: string): Promise<UnitWithProperty[]> {
+    return this.db.run(tenantId, async (c) =>
+      (
+        await c.query<UnitWithProperty>(
+          `SELECT ${UNIT}, b.property_id AS "propertyId" FROM unit u JOIN building b ON b.id = u.building_id
+           ORDER BY b.property_id, u.label, u.id`,
+        )
+      ).rows,
+    );
   }
 
   listUnits(tenantId: string, buildingId: string): Promise<Unit[]> {

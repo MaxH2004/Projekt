@@ -4,6 +4,7 @@ import {
   chargeGenerationSchema,
   postTransactionSchema,
   type ChargeGenerationResult,
+  type LedgerAccount,
   type PaymentAssignment,
   type RentItem,
   type TenancyBalance,
@@ -31,6 +32,12 @@ export class FinanceController {
   list(@Auth() auth: AuthContext, @Query("tenancyId") tenancyId?: string, @Query("open") open?: string): Promise<RentItem[]> {
     if (open !== undefined && open !== "true" && open !== "false") throw new ApiError("validation_failed", ["open"]);
     return this.finance.listItems(auth.tenantId, { tenancyId: tenancyId === undefined ? undefined : parseId(tenancyId), openOnly: open === "true" });
+  }
+
+  /** The organization's chart of accounts. */
+  @Get("accounts")
+  accounts(@Auth() auth: AuthContext): Promise<LedgerAccount[]> {
+    return this.finance.accounts(auth.tenantId);
   }
 
   @Get("tenancies/:id/balance")

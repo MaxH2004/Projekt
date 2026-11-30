@@ -21,3 +21,23 @@ describe("interface messages", () => {
     }
   });
 });
+
+describe("translations the interface builds at run time", () => {
+  it("cover every API error code", async () => {
+    const { ERROR_CODES } = await import("@hv/contracts");
+    for (const code of ERROR_CODES) expect(Object.keys(MESSAGES.de), code).toContain(`error.${code}`);
+  });
+
+  it("cover every rent component, unit usage and proration method", async () => {
+    const { PRORATION_METHODS, RENT_COMPONENT_KINDS, UNIT_USAGES } = await import("@hv/contracts");
+    const keys = [
+      ...RENT_COMPONENT_KINDS.map((k) => `rent.${k}`),
+      ...UNIT_USAGES.map((u) => `usage.${u}`),
+      ...PRORATION_METHODS.map((m) => `proration.${m}`),
+      "transactions.unassigned",
+      "transactions.assigned",
+      "transactions.all",
+    ];
+    for (const key of keys) expect(Object.keys(MESSAGES.de), key).toContain(key);
+  });
+});

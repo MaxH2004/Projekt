@@ -13,8 +13,8 @@ Last full review: 2026-11-16.
 
 | Area | Done | Open |
 | --- | --- | --- |
-| Master data | API for properties, buildings, units with area history, persons, tenancies with rent history, meters and readings | Interface · deposit (amount, where it is held, interest) · logic for graduated and indexed rent (only the type is stored) · number of persons per tenancy over time · rooms per unit · co-ownership shares · owner as an entity · meter replacement |
-| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges by calendar days or 1/30, corrected on rent changes, created hourly by the worker · bank accounts, CAMT.053 import with stored files · assigning payments to tenancies (oldest first or as designated), credit and its refund, undo · posting other transactions to accounts · open items and tenancy balance · posting rules (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property |
+| Master data | API for properties, buildings, units with area history, persons, tenancies with rent history, meters and readings · interface to create properties, buildings, units, persons, tenancies, change rent and end a tenancy | Interface: editing and deleting properties, buildings and persons, area history, meters · deposit (amount, where it is held, interest) · logic for graduated and indexed rent (only the type is stored) · number of persons per tenancy over time · rooms per unit · co-ownership shares · owner as an entity · meter replacement |
+| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges by calendar days or 1/30, corrected on rent changes, created hourly by the worker · bank accounts, CAMT.053 import with stored files · assigning payments to tenancies (oldest first or as designated), credit and its refund, undo · posting other transactions to accounts · open items and tenancy balance · posting rules (ADR 0003) · API and interface for all of it | Interface: designation of several items at once, journal view · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property |
 | Receipts | Port for document extraction | Upload (web, app, e-mail forwarding) · file storage · extraction with user confirmation · assignment to property, cost type and allocability · invoice tables |
 | Settlements | Engine core for operating costs with two hand-calculated cases | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · cost types with BetrKV category per invoice · settlement run stored and frozen with rule set version · API and interface · statement as PDF · sending · the simplifications in section 3 |
 | Documents and deadlines | Template system with payment reminder in three languages | Document storage per property and tenancy · templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, graduated steps, contract end, maintenance, smoke detectors |
@@ -82,7 +82,6 @@ Ledger and chart of accounts, details in `docs/domain-rules/chart-of-accounts.md
 
 - French and Spanish texts were written by the developer and not reviewed by
   native speakers.
-- The interface does not translate API error codes yet.
 - The user's stored language is not yet used for documents and e-mails.
 - Account names of the chart exist in English only.
 - Statutory documents (statements, rent increases) are only meaningful in
@@ -102,11 +101,14 @@ tests. Nothing is connected.
 
 ## 6. Platform and operations
 
-- Interface: only a placeholder page with language switch. No login, no forms.
-- `packages/ui` does not exist yet.
+- Interface: plain server-rendered pages without a component library;
+  `packages/ui` waits until a second app needs shared components. No
+  pagination (fine for up to 20 units). Two-factor setup shows the key and an
+  `otpauth` link, no QR code. Account names of the chart are shown in English
+  (section 4).
 - Worker has one job (rent charges, hourly, in-process) and no queue.
 - No file storage (S3-compatible) and no PDF rendering.
-- No end-to-end tests; `tests/e2e` is empty.
+- One end-to-end test (`pnpm e2e`, separate CI job): registration to undoing a payment assignment.
 - No OpenAPI description of the API, although ADR 0001 planned one.
 - No container images, no deployment, no test server. STACKIT later.
 - No script that creates the database login user as a member of `hv_app` and

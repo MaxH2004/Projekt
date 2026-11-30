@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { ChargeGenerationResult, PaymentAssignment, RentItem, TenancyBalance, TransactionPosting, UndoResult } from "@hv/contracts";
+import type { ChargeGenerationResult, LedgerAccount, PaymentAssignment, RentItem, TenancyBalance, TransactionPosting, UndoResult } from "@hv/contracts";
 import { assignToTenancy, FinanceError, generateCharges, postToAccount, undoAssignment, type ItemMove } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
@@ -45,6 +45,10 @@ export class FinanceService {
         openCents: Number(r.owed) - Number(r.paid),
       }));
     });
+  }
+
+  accounts(tenantId: string): Promise<LedgerAccount[]> {
+    return this.db.run(tenantId, async (c) => (await c.query<LedgerAccount>("SELECT code, name, type FROM account ORDER BY code")).rows);
   }
 
   balance(tenantId: string, tenancyId: string): Promise<TenancyBalance> {

@@ -7,6 +7,7 @@ import {
   unitPatchSchema,
   type Building,
   type Property,
+  type UnitWithProperty,
   type Unit,
   type UnitAreaVersion,
 } from "@hv/contracts";
@@ -23,6 +24,12 @@ export class PropertyController {
   @Get("properties")
   list(@Auth() auth: AuthContext): Promise<Property[]> {
     return this.properties.listProperties(auth.tenantId);
+  }
+
+  /** All units of the organization, with their property; for pickers. */
+  @Get("units")
+  listAllUnits(@Auth() auth: AuthContext): Promise<UnitWithProperty[]> {
+    return this.properties.listAllUnits(auth.tenantId);
   }
 
   @Post("properties")
