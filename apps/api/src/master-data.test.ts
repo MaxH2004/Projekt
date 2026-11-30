@@ -50,7 +50,7 @@ describe("properties, buildings, units", () => {
     expect(property).toEqual({ id: property.id, name: "Linden Street 5", ownershipForm: "rental" });
     building = await created(anna, `/properties/${property.id}/buildings`, { street: "Linden Street 5", postalCode: "12345", city: "Sampletown" });
     unit = await created(anna, `/buildings/${building.id}/units`, { label: "Ground floor left", area: { areaCentiSqm: 5437, validFrom: "2000-01-01" } });
-    expect(unit).toEqual({ id: unit.id, buildingId: building.id, label: "Ground floor left", areaCentiSqm: 5437 });
+    expect(unit).toEqual({ id: unit.id, buildingId: building.id, label: "Ground floor left", usage: "apartment", areaCentiSqm: 5437 });
 
     expect((await call(anna, "GET", "/properties")).body).toEqual([property]);
     expect((await call(anna, "GET", `/properties/${property.id}/buildings`)).body).toHaveLength(1);
@@ -154,6 +154,7 @@ describe("persons and tenancies", () => {
       startDate: "2024-04-01",
       endDate: null,
       rentType: "fixed",
+      proration: "calendar_days",
       personIds: [erika.id, company.id].sort(),
       rent: { base_rent: 80_000, operating_cost_advance: 15_000 },
     });

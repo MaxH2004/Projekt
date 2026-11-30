@@ -17,7 +17,10 @@ export const ERROR_CODES = [
   "invalid_bank_file",
   "bank_account_mismatch",
   "transaction_not_assignable",
-  "payment_exceeds_open_items",
+  "designation_exceeds_open_item",
+  "designation_exceeds_payment",
+  "account_not_postable",
+  "assignment_already_undone",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

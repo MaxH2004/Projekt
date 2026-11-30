@@ -37,12 +37,15 @@ export interface Building {
 
 /** Area in hundredths of a square metre: 54.37 m2 = 5437. */
 export const unitAreaInputSchema = z.object({ areaCentiSqm: z.number().int().min(1).max(100_000_000), validFrom: isoDateSchema });
-export const unitInputSchema = z.object({ label: text(), area: unitAreaInputSchema.optional() });
-export const unitPatchSchema = z.object({ label: text() });
+/** What a unit is let as; decides the income account for its base rent. */
+export const UNIT_USAGES = ["apartment", "garage", "other"] as const;
+export const unitInputSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).default("apartment"), area: unitAreaInputSchema.optional() });
+export const unitPatchSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).optional() });
 export interface Unit {
   readonly id: string;
   readonly buildingId: string;
   readonly label: string;
+  readonly usage: (typeof UNIT_USAGES)[number];
   /** Area valid today, or null if none is recorded for today. */
   readonly areaCentiSqm: number | null;
 }
@@ -73,6 +76,8 @@ export interface Person {
 export const RENT_COMPONENT_KINDS = ["base_rent", "operating_cost_advance", "heating_cost_advance"] as const;
 export type RentComponentKind = (typeof RENT_COMPONENT_KINDS)[number];
 export const RENT_TYPES = ["fixed", "graduated", "indexed"] as const;
+/** How a partly covered month is charged: by calendar days or with 1/30 per day (see ADR 0003). */
+export const PRORATION_METHODS = ["calendar_days", "thirty_days"] as const;
 
 export const tenancyInputSchema = z
   .object({
@@ -81,6 +86,7 @@ export const tenancyInputSchema = z
     /** Last day of the tenancy; omit for an open-ended one. */
     endDate: isoDateSchema.nullish(),
     rentType: z.enum(RENT_TYPES).default("fixed"),
+    proration: z.enum(PRORATION_METHODS).default("calendar_days"),
     personIds: z.array(idSchema).min(1).max(20),
     baseRentCents: centsSchema,
     operatingCostAdvanceCents: centsSchema.default(0),
@@ -99,6 +105,7 @@ export interface Tenancy {
   /** Last day of the tenancy; null = ongoing. */
   readonly endDate: string | null;
   readonly rentType: (typeof RENT_TYPES)[number];
+  readonly proration: (typeof PRORATION_METHODS)[number];
   readonly personIds: readonly string[];
   /** Monthly amounts valid on the requested day; a component without an amount is missing. */
   readonly rent: Partial<Record<RentComponentKind, number>>;

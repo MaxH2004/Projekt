@@ -2,9 +2,13 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from "
 import {
   assignTransactionSchema,
   chargeGenerationSchema,
+  postTransactionSchema,
   type ChargeGenerationResult,
   type PaymentAssignment,
-  type RentCharge,
+  type RentItem,
+  type TenancyBalance,
+  type TransactionPosting,
+  type UndoResult,
 } from "@hv/contracts";
 import { ApiError, parseBody } from "../../common/api-error.js";
 import { parseId } from "../../common/tenant-db.js";
@@ -22,16 +26,33 @@ export class FinanceController {
     return this.finance.generateCharges(auth.tenantId, parseBody(chargeGenerationSchema, body).month);
   }
 
-  /** `open=true` lists only charges that are not fully paid: the open items. */
-  @Get("rent-charges")
-  list(@Auth() auth: AuthContext, @Query("tenancyId") tenancyId?: string, @Query("open") open?: string): Promise<RentCharge[]> {
+  /** Rent items per month and component; `open=true` lists the open items only. */
+  @Get("rent-items")
+  list(@Auth() auth: AuthContext, @Query("tenancyId") tenancyId?: string, @Query("open") open?: string): Promise<RentItem[]> {
     if (open !== undefined && open !== "true" && open !== "false") throw new ApiError("validation_failed", ["open"]);
-    return this.finance.listCharges(auth.tenantId, { tenancyId: tenancyId === undefined ? undefined : parseId(tenancyId), openOnly: open === "true" });
+    return this.finance.listItems(auth.tenantId, { tenancyId: tenancyId === undefined ? undefined : parseId(tenancyId), openOnly: open === "true" });
+  }
+
+  @Get("tenancies/:id/balance")
+  balance(@Auth() auth: AuthContext, @Param("id") id: string): Promise<TenancyBalance> {
+    return this.finance.balance(auth.tenantId, parseId(id));
   }
 
   @Post("bank-transactions/:id/assign")
   @HttpCode(200)
   assign(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<PaymentAssignment> {
-    return this.finance.assignTransaction(auth.tenantId, parseId(id), parseBody(assignTransactionSchema, body).tenancyId);
+    return this.finance.assign(auth.tenantId, parseId(id), parseBody(assignTransactionSchema, body));
+  }
+
+  @Post("bank-transactions/:id/post")
+  @HttpCode(200)
+  post(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<TransactionPosting> {
+    return this.finance.post(auth.tenantId, parseId(id), parseBody(postTransactionSchema, body));
+  }
+
+  @Post("transaction-assignments/:id/undo")
+  @HttpCode(200)
+  undo(@Auth() auth: AuthContext, @Param("id") id: string): Promise<UndoResult> {
+    return this.finance.undo(auth.tenantId, parseId(id));
   }
 }

@@ -15,3 +15,12 @@ export {
   type SettlementUnit,
   type StatementLine,
 } from "./operating-costs.js";
+export {
+  allocatePayment,
+  monthlyCharge,
+  monthPeriod,
+  PRORATION_METHODS,
+  type AmountVersion,
+  type OpenItem,
+  type ProrationMethod,
+} from "./rent.js";

@@ -23,111 +23,149 @@ received. Therefore:
 - A **rent charge** (what a tenancy owes for one month and one rent component)
   is a row in `rent_charge`, not a journal entry. Charges and the payments
   allocated to them are the tenant's account and the list of open items.
-- The **ledger** gets an entry only when money moves: when an incoming bank
-  transaction is assigned to a tenancy.
+- The **ledger** gets entries only from money that moved: when a bank
+  transaction is assigned or posted, and when money already received is moved
+  between credit and income (section 5).
 - Account `120000 Receivables from tenants` stays unused in stage 1.
 
 Alternative rejected: posting charges as receivables (accrual) and deriving
 the cash view for Anlage V. It doubles the entries per month and makes the
 ledger disagree with the income statement it is meant to feed.
 
-### 2. Charge amounts
+### 2. Charges
 
-- One charge per tenancy, calendar month and rent component
-  (`base_rent`, `operating_cost_advance`, `heating_cost_advance`).
-- The amount is exact to the day: for every day of the month that the tenancy
-  covers, the monthly amount valid on that day is counted; the sum is divided
-  by the number of days in the month and rounded half up. A full month with
-  one amount gives exactly that amount; a tenancy that starts on the 16th of
-  a 30-day month owes 15/30; a rent change on the 16th gives 15/30 of each
-  amount.
-- This is a **product default**, not a statement of law. Contracts may
-  agree on something else (for example 1/30 per day); that is not supported
-  yet.
-- Charges are created explicitly per month (`POST /rent-charges/generate`).
-  Repeating the call creates only what is missing. A later run by the worker
-  is planned once it has a job queue.
-- Charges are immutable. A rent change that is recorded after the charges of
-  a month exist does not change them. Corrections are open (backlog).
-- No due date is stored. The statutory due date depends on working days
-  (§ 556b BGB) and is left for the payment reminder feature, which needs a
-  source in `docs/domain-rules/`.
+- An **open item** is a tenancy, a calendar month and a rent component
+  (`base_rent`, `operating_cost_advance`, `heating_cost_advance`). What it owes
+  is the sum of its charge rows: the first row and any corrections.
+- **Partial months** follow the tenancy's `proration`, as the rental contract
+  says:
+  - `calendar_days` (default): every covered day counts with 1 / days of the
+    month.
+  - `thirty_days`: every covered day counts with 1/30; the 31st does not
+    count and the last day of February counts up to the 30th, so a full month
+    is always 30/30.
+  Days with different amounts (a rent change on the 16th) are weighted with
+  their amount. The sum is rounded half up. A full month with one amount
+  gives exactly that amount. Neither method is prescribed by law.
+- **Generation** (`generateCharges`) brings a month in line with the rent
+  data: it creates missing charges and writes a correction row where the rent
+  data changed since. It runs
+  - on request (`POST /rent-charges/generate`),
+  - every hour in the worker for the current month in Germany
+    (Europe/Berlin), for every organization,
+  - for every month that has charges, whenever a tenancy's rent changes or its
+    end date is set. Rent components are cut off at the tenancy's end.
+- Charge rows are immutable; a correction is a new row.
+- **Due date:** not stored yet. § 556b BGB (third working day) needs a source
+  in `docs/domain-rules/`, which could not be fetched yet (backlog).
 
 ### 3. Bank statement import
 
 - Format: **CAMT.053** (ISO 20022 bank-to-customer statement), which German
-  banks offer for download. Bank-specific CSV formats are left out.
+  banks offer for download.
 - The parser lives in `packages/integrations` (banking) and yields the
   existing `BankTransaction` type of the banking port, so imported files and a
   later PSD2 provider feed the same pipeline.
 - A bank account belongs to the organization and is identified by its IBAN.
   A statement for another IBAN is rejected.
+- Every uploaded file is stored as it was sent (`bank_statement_file`, with
+  its SHA-256), and every transaction points to the file it came from.
 - A transaction is imported once per bank account: its key is the bank's
   reference (`AcctSvcrRef`). When the bank gives none, the key is built from
   booking date, amount, counterparty and remittance information plus the
-  position among identical entries in the file. Two files that overlap only
-  partly on a day with identical entries can then still produce duplicates.
-- Statements are sent as JSON text (`{ format, content }`, at most about
-  5 MB); there is no file storage yet.
-- Imported transactions are **not posted**. They are posted when they are
-  assigned. The chart has no suspense account that was checked against the
-  DATEV edition, and accounts are not added from memory.
+  position among identical entries in the file. CAMT.053 is an end-of-day
+  statement, so two files cover whole days and the positions agree.
+- Statements are sent as JSON text (`{ format, content }`, at most about 5 MB).
 
-### 4. Assigning a payment to a tenancy
+### 4. Assigning a transaction
 
-- An incoming transaction is assigned to exactly one tenancy.
-- Its amount is allocated to that tenancy's open charges, **oldest month
-  first**. Within a month the amount that does not cover the whole month is
-  split across the components in proportion to their open amounts
-  (largest-remainder method, `allocate` from the engine).
-- This order is a **product default**. Which debt a payment settles is
-  governed by §§ 366, 367 BGB (the tenant may decide); manual allocation is
-  open (backlog).
-- If the amount is larger than everything open, the assignment is refused
-  (`payment_exceeds_open_items`). The user creates the next month's charges
-  first. Credit balances are open (backlog).
-- Outgoing transactions cannot be assigned to a tenancy.
+A transaction gets at most one active **assignment**:
+
+- **To a tenancy** (incoming only): a rent payment.
+  - With a **designation** (§ 366 BGB: the tenant decides what a payment is
+    for), the payment settles exactly the designated amounts; each must fit
+    what is open on that item and together they must fit the payment.
+  - Without one, it settles the **oldest month first**; a month it cannot pay
+    in full gets the rest split in proportion to the open amounts of its
+    components (largest-remainder method, `allocate`).
+  - What is left is the tenancy's **credit**.
+- **To an account** (incoming or outgoing): anything that is not a rent
+  payment, such as an expense, with an optional property as cost centre. Not
+  allowed: the bank account `180000` and the tenants' credit `350000`.
+- An assignment can be **undone**. Every entry it caused is reversed with that
+  entry's own booking date, what it paid becomes open again, and the
+  transaction can be assigned anew.
+
+After every change to a tenancy's account (charges, assignment, undo) the
+account is **rebalanced**:
+
+1. An item that is paid more than it owes (after a correction) releases the
+   excess, newest payment first, back to that payment's credit.
+2. Credit is applied to open items, oldest payment first, oldest month first,
+   as in the default above.
 
 ### 5. Posting rules
 
-One journal entry per assigned transaction, booking date = the bank's booking
-date, cost centre = the property of the tenancy's unit on every line.
+Every entry derived from a payment carries **the payment's booking date**
+(the day the money came in) and the property of the tenancy's unit as cost
+centre.
 
-| Line | Account | Amount |
+| Event | Debit | Credit |
 | --- | --- | --- |
-| Debit | `180000` Bank | transaction amount |
-| Credit | `410500` Rent for apartments, without allocated costs | part allocated to `base_rent` |
-| Credit | `410800` Advance payments for operating costs | part allocated to `operating_cost_advance` and `heating_cost_advance` |
+| Rent payment assigned | `180000` Bank: amount | income account per item (below): settled part; `350000` Other liabilities: credit |
+| Credit applied to an item | `350000` | income account of the item |
+| Excess released after a correction | income account of the item | `350000` |
+| Transaction posted to an account | incoming: `180000` / outgoing: the account | incoming: the account / outgoing: `180000` |
+| Undo | the reversing entry of each entry above | |
 
-Credit lines with zero amount are left out. Assumptions to be reviewed:
+Income account per item:
 
-- Every unit is treated as an apartment (`410500`). Garages (`410690`) and
-  other rooms (`410600`) need a unit type, which does not exist yet.
+| Component | Unit usage | Account |
+| --- | --- | --- |
+| `base_rent` | `apartment` | `410500` Rent for apartments |
+| `base_rent` | `garage` | `410690` Rent for garages |
+| `base_rent` | `other` | `410600` Rent for other rooms |
+| `operating_cost_advance`, `heating_cost_advance` | any | `410800` Advance payments for operating costs |
+
+Assumptions to be reviewed by the tax adviser:
+
+- Credit is held on `350000`, the only liability account of the chart that
+  fits; a dedicated account for rent paid in advance needs a check against the
+  DATEV edition. Because applied credit is booked with the date the money came
+  in, income still counts in the year it was received.
 - Heating cost advances are booked like operating cost advances; heating is
   an operating cost under § 2 no. 4 BetrKV.
 - Only letting without VAT.
+- A unit's usage applies to postings made after it is set.
 
-The journal entry's description is the transaction's remittance information
-(or the counterparty's name), so no text is generated in code.
+The description of every entry is the transaction's remittance information
+(or the counterparty's name, or its id), so no text is generated in code.
 
-### 6. Modules
+### 6. Where the code lives
 
-- `banking`: bank accounts, statement import, list of transactions.
-- `finance`: rent charges, open items, assigning a transaction to a tenancy
-  and posting it. `finance` reads and marks rows of `bank_transaction`; the
-  table belongs to `banking`. This is accepted for stage 1 to avoid a
-  module-to-module call for one UPDATE.
+- Pure calculations (proration, allocation order) are in
+  `packages/settlement-engine` (`rent.ts`), with hand-calculated tests.
+- Charges, assignment, rebalancing and posting are in `packages/db`
+  (`finance.ts`), because both the API and the worker need them, like ledger
+  posting.
+- API modules: `banking` (accounts, import, transactions) and `finance`
+  (charges, open items, balance, assignment, posting, undo). `finance` reads
+  `bank_transaction`, which `banking` writes.
 
 ### 7. Database guarantees
 
-- `payment_allocation` is insert-only. A constraint trigger checks at commit
-  that no charge is paid more than its amount and no transaction is
-  allocated more than its amount.
-- A transaction that has a journal entry cannot be changed.
+- Charge rows, allocations and bank transactions are insert-only.
+- An assignment can change only once: from active to undone. At most one
+  active assignment per transaction (unique index).
+- Checked at commit: no item owes less than zero or is paid more than it owes;
+  no assignment allocates less than zero or more than its transaction, or
+  anything once undone; allocations belong to the assignment's tenancy; only
+  incoming transactions are assigned to a tenancy.
+- Every change to a tenancy's account runs under a row lock on the tenancy.
 
 ## Consequences
 
-- The tenant account (charges, payments, open amount) can be shown without
-  touching the ledger; the ledger holds exactly the cash flows for Anlage V.
-- Undoing an assignment needs a reversing entry and a way to release the
-  allocations; not built yet (backlog).
+- The tenant's account (charges, payments, open amount, credit) can be shown
+  without touching the ledger; the ledger holds the cash flows for Anlage V.
+- More ledger entries than one per payment: credit application and releases
+  are separate entries, each traceable to its payment.

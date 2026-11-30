@@ -14,7 +14,7 @@ Last full review: 2026-11-16.
 | Area | Done | Open |
 | --- | --- | --- |
 | Master data | API for properties, buildings, units with area history, persons, tenancies with rent history, meters and readings | Interface · deposit (amount, where it is held, interest) · logic for graduated and indexed rent (only the type is stored) · number of persons per tenancy over time · rooms per unit · co-ownership shares · owner as an entity · meter replacement |
-| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges exact to the day · bank accounts and CAMT.053 import · assigning incoming payments to a tenancy with posting · open items · posting rules for rent payments (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property · expenses from outgoing transactions |
+| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges by calendar days or 1/30, corrected on rent changes, created hourly by the worker · bank accounts, CAMT.053 import with stored files · assigning payments to tenancies (oldest first or as designated), credit, undo · posting other transactions to accounts · open items and tenancy balance · posting rules (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property |
 | Receipts | Port for document extraction | Upload (web, app, e-mail forwarding) · file storage · extraction with user confirmation · assignment to property, cost type and allocability · invoice tables |
 | Settlements | Engine core for operating costs with two hand-calculated cases | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · cost types with BetrKV category per invoice · settlement run stored and frozen with rule set version · API and interface · statement as PDF · sending · the simplifications in section 3 |
 | Documents and deadlines | Template system with payment reminder in three languages | Document storage per property and tenancy · templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, graduated steps, contract end, maintenance, smoke detectors |
@@ -51,7 +51,6 @@ Settlement engine, details in `docs/domain-rules/operating-costs.md`:
 
 Master data:
 
-- Rent components can be dated after the end of a tenancy; nothing trims them.
 - A tenancy and its rent history cannot be corrected or deleted through the
   API, only ended.
 - `TenantDb` tells `not_found` from `conflict` on foreign key errors by the
@@ -62,30 +61,17 @@ Master data:
 
 Finance, details in `docs/adr/0003-rent-charges-and-payments.md`:
 
-- Charges are created on request per month; nothing creates them
-  automatically (the worker has no job queue).
-- Charges are immutable. A rent change entered after a month's charges exist
-  does not correct them; there is no way to cancel or correct a charge.
-- Partial months are charged by calendar days; a contract with another rule
-  (e.g. 1/30 per day) cannot be represented.
-- No due date per charge; the statutory due date (§ 556b BGB) needs a source
-  in `docs/domain-rules/` first.
-- A payment is allocated oldest month first, within a month in proportion to
-  the open amounts. The tenant's own designation (§ 366 BGB) cannot be
-  entered; there is no manual allocation.
-- A payment larger than everything open is refused; there are no credit
-  balances or prepayments.
-- An assignment cannot be undone (needs a reversing entry and releasing the
-  allocations).
-- Only incoming payments to tenancies are posted. Outgoing transactions and
-  other income stay unposted, so the bank account in the ledger shows only
-  assigned rent payments.
-- Every unit is booked as an apartment (`410500`); garages and other rooms
-  need a unit type.
-- Transactions without a bank reference are recognized again by their fields;
-  partly overlapping files can produce duplicates on days with identical
-  entries.
-- Statement files are sent as JSON text and not stored.
+- No due date per charge. § 556b BGB (third working day), the case law on
+  whether Saturday counts and the public holidays per state need sources in
+  `docs/domain-rules/`. They could not be fetched from the development
+  environment on 2026-11-30 (gesetze-im-internet.de, bundesgerichtshof.de and
+  wikipedia.org unreachable); the building also needs its federal state.
+- Credit cannot be paid back: an outgoing transfer to the tenant cannot be
+  assigned to the tenancy, and account `350000` cannot be posted to directly.
+- Transactions are in the ledger only once assigned or posted; until then the
+  bank account in the ledger lacks them.
+- The worker checks every hour in-process; there is no job queue, no retry and
+  no alert when an organization fails (it is only logged).
 
 Ledger and chart of accounts, details in `docs/domain-rules/chart-of-accounts.md`:
 
@@ -120,7 +106,7 @@ tests. Nothing is connected.
 
 - Interface: only a placeholder page with language switch. No login, no forms.
 - `packages/ui` does not exist yet.
-- Worker has no jobs and no queue.
+- Worker has one job (rent charges, hourly, in-process) and no queue.
 - No file storage (S3-compatible) and no PDF rendering.
 - No end-to-end tests; `tests/e2e` is empty.
 - No OpenAPI description of the API, although ADR 0001 planned one.
@@ -142,9 +128,10 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 - Reviewed settlement cases from a property manager or lawyer (20–30 planned).
 - Lawyer: persons key and vacancy, contract templates, terms and conditions,
   liability, whether the product counts as legal advice.
-- Tax adviser: posting rules (ADR 0003: rent payments on `410500` and
-  `410800`, cash principle, ledger without receivables), Anlage V mapping,
-  § 35a.
+- Tax adviser: posting rules (ADR 0003: cash principle and ledger without
+  receivables; rent on `410500`/`410600`/`410690`, advances on `410800`;
+  tenant credit on `350000` and applied with the date of receipt), Anlage V
+  mapping, § 35a.
 - DATEV: licence for account numbers and names inside the product; yearly
   update of the chart.
 - Providers for the four integrations.

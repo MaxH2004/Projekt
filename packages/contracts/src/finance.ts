@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema, isoDateSchema, type RentComponentKind } from "./master-data.js";
+import { idSchema, isoDateSchema, RENT_COMPONENT_KINDS, type RentComponentKind } from "./master-data.js";
 
 /** IBAN in any spacing and case; returned upper case without spaces, checksum verified (ISO 13616, mod 97). */
 export const ibanSchema = z
@@ -21,23 +21,32 @@ export function isValidIbanChecksum(iban: string): boolean {
 /** Calendar month as YYYY-MM. */
 export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
-// --- Rent charges ---
+// --- Rent charges and open items ---
 
 export const chargeGenerationSchema = z.object({ month: monthSchema });
 export interface ChargeGenerationResult {
-  /** Number of charges created; existing ones are left as they are. */
+  /** Charge rows written: new charges and corrections. */
   readonly created: number;
 }
 
-export interface RentCharge {
-  readonly id: string;
+/** What a tenancy owes for one month and rent component, after corrections, and how much of it is paid. */
+export interface RentItem {
   readonly tenancyId: string;
   /** YYYY-MM */
   readonly month: string;
   readonly kind: RentComponentKind;
-  readonly amountCents: number;
+  readonly owedCents: number;
   readonly paidCents: number;
   readonly openCents: number;
+}
+
+export interface TenancyBalance {
+  readonly tenancyId: string;
+  readonly owedCents: number;
+  readonly paidCents: number;
+  readonly openCents: number;
+  /** Money received and not yet needed for any charge. */
+  readonly creditCents: number;
 }
 
 // --- Bank accounts and transactions ---
@@ -68,9 +77,14 @@ export interface BankTransactionView {
   readonly counterpartyName: string | null;
   readonly counterpartyIban: string | null;
   readonly remittanceInfo: string;
-  /** Set once the transaction is assigned and posted. */
-  readonly tenancyId: string | null;
-  readonly journalEntryId: string | null;
+  /** The active assignment: to a tenancy (rent payment) or to an account; null while unassigned. */
+  readonly assignment: {
+    readonly id: string;
+    readonly tenancyId: string | null;
+    readonly accountCode: string | null;
+    readonly propertyId: string | null;
+    readonly journalEntryId: string;
+  } | null;
   /** For an unassigned transaction: the tenancy that earlier payments from the same IBAN were assigned to, if exactly one. */
   readonly suggestedTenancyId: string | null;
 }
@@ -83,10 +97,28 @@ export const bankTransactionQuerySchema = z.object({
   to: isoDateSchema.optional(),
 });
 
-export const assignTransactionSchema = z.object({ tenancyId: idSchema });
+const itemMoveSchema = z.object({ month: monthSchema, kind: z.enum(RENT_COMPONENT_KINDS), amountCents: z.number().int().min(1).max(100_000_000_000) });
+
+/** `designation`: what the tenant said the payment is for (§ 366 BGB). Without it the oldest items are paid first. */
+export const assignTransactionSchema = z.object({ tenancyId: idSchema, designation: z.array(itemMoveSchema).min(1).max(120).optional() });
 export interface PaymentAssignment {
+  readonly assignmentId: string;
   readonly transactionId: string;
   readonly tenancyId: string;
   readonly journalEntryId: string;
-  readonly allocations: readonly { readonly chargeId: string; readonly amountCents: number }[];
+  readonly allocations: readonly { readonly month: string; readonly kind: RentComponentKind; readonly amountCents: number }[];
+  /** Part of the payment kept as the tenancy's credit. */
+  readonly creditCents: number;
+}
+
+/** Posts a transaction that is not a rent payment to an account of the chart, e.g. an expense. */
+export const postTransactionSchema = z.object({ accountCode: z.string().regex(/^\d{6}$/), propertyId: idSchema.nullish() });
+export interface TransactionPosting {
+  readonly assignmentId: string;
+  readonly transactionId: string;
+  readonly journalEntryId: string;
+}
+
+export interface UndoResult {
+  readonly reversalEntryIds: readonly string[];
 }
