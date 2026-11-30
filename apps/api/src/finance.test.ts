@@ -231,7 +231,9 @@ describe("database guards", () => {
     };
     expect(await asApp("DELETE FROM payment_allocation WHERE payment_id = $1", [allocation!.payment_id])).toBe("42501");
     expect(await asApp("UPDATE payment_allocation SET amount_cents = 1 WHERE payment_id = $1", [allocation!.payment_id])).toBe("42501");
-    expect(await asApp("UPDATE rent_charge SET amount_cents = 1 WHERE id = $1", [allocation!.charge_id])).toBe("42501");
+    // The amount may be corrected, but never below what payments cover (checked at commit).
+    expect(await asApp("UPDATE rent_charge SET amount_cents = 1 WHERE id = $1", [allocation!.charge_id])).toBe("23514");
+    expect(await asApp("UPDATE rent_charge SET kind = 'base_rent' WHERE id = $1", [allocation!.charge_id])).toBe("42501");
     expect(await asApp("DELETE FROM payment WHERE id = $1", [allocation!.payment_id])).toBe("42501");
   });
 });
@@ -278,5 +280,102 @@ describe("unit usage and proration", () => {
     expect((await call(anna, "PATCH", `/units/${garageUnit}`, { label: "Garage 1", usage: "castle" })).body).toEqual({ code: "validation_failed", fields: ["usage"] });
     const tenancyBody = { unitId: garageUnit, startDate: "2027-01-01", proration: "weekly", personIds: [], baseRentCents: 1 };
     expect((await call(anna, "POST", "/tenancies", tenancyBody)).body.fields).toContain("proration");
+  });
+});
+
+describe("charge corrections", () => {
+  // Expected values are calculated by hand in the comments.
+  let t: string;
+  const charges = async () =>
+    (await ok(anna, "GET", `/charges?tenancyId=${t}`)).map((c: { month: string; kind: string; amountCents: number; openCents: number; cancelled: boolean }) =>
+      [c.month, c.kind, c.amountCents, c.openCents, c.cancelled],
+    );
+  const balanceOf = () => ok(anna, "GET", `/tenancies/${t}/balance`);
+
+  beforeAll(async () => {
+    const building = await ok(anna, "POST", `/properties/${property}/buildings`, { street: "Linden Street 9", postalCode: "12345", city: "Sampletown" });
+    const unit = await ok(anna, "POST", `/buildings/${building.id}/units`, { label: "Upper floor" });
+    const person = await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Changer" });
+    // From 1 January 2026: 500.00 base rent, 100.00 operating cost advance.
+    t = (await ok(anna, "POST", "/tenancies", { unitId: unit.id, startDate: "2026-01-01", personIds: [person.id], baseRentCents: 50000, operatingCostAdvanceCents: 10000 })).id;
+    for (const month of ["2026-01", "2026-02", "2026-03"]) await ok(anna, "POST", "/charges/generate", { month });
+    // 1200.00 covers January and February in full.
+    await ok(anna, "POST", "/payments", { tenancyId: t, receivedOn: "2026-02-01", amountCents: 120000 });
+  });
+
+  it("raise charges already created when the rent rises retroactively", async () => {
+    // Base rent 550.00 from 1 February: February and March base rent become 550.00; February has 50.00 open.
+    await ok(anna, "PUT", `/tenancies/${t}/rent`, { kind: "base_rent", amountCents: 55000, validFrom: "2026-02-01" });
+    expect(await charges()).toEqual([
+      ["2026-01", "base_rent", 50000, 0, false],
+      ["2026-01", "operating_cost_advance", 10000, 0, false],
+      ["2026-02", "base_rent", 55000, 5000, false],
+      ["2026-02", "operating_cost_advance", 10000, 0, false],
+      ["2026-03", "base_rent", 55000, 55000, false],
+      ["2026-03", "operating_cost_advance", 10000, 10000, false],
+    ]);
+  });
+
+  it("lower a paid charge, release the excess to credit and apply it to what is open", async () => {
+    // January base rent corrected to 450.00: 50.00 of the payment is released and covers the 50.00 open in February.
+    await ok(anna, "PUT", `/tenancies/${t}/rent`, { kind: "base_rent", amountCents: 45000, validFrom: "2026-01-01" });
+    expect((await charges()).slice(0, 3)).toEqual([
+      ["2026-01", "base_rent", 45000, 0, false],
+      ["2026-01", "operating_cost_advance", 10000, 0, false],
+      ["2026-02", "base_rent", 55000, 0, false],
+    ]);
+    expect(await balanceOf()).toMatchObject({ openCents: 65000, creditCents: 0 });
+    const released = await api.sql<{ code: string; amount: string }>(
+      `SELECT a.code, l.amount_cents::text AS amount FROM journal_line l JOIN account a ON a.id = l.account_id
+       JOIN journal_entry e ON e.id = l.entry_id WHERE e.description = 'tenant_credit_released' ORDER BY a.code`,
+    );
+    expect(released.map((l) => [l.code, l.amount])).toEqual([
+      ["350000", "-5000"],
+      ["410500", "5000"],
+    ]);
+  });
+
+  it("cancel charges after an earlier end and prorate the last month", async () => {
+    // Ends 14 February: February is 14 of 28 days, half of each amount: 275.00 and 50.00.
+    // Paid on February: 550.00 + 100.00, so 275.00 + 50.00 = 325.00 become credit; March is cancelled.
+    await ok(anna, "POST", `/tenancies/${t}/end`, { endDate: "2026-02-14" });
+    expect((await charges()).slice(2)).toEqual([
+      ["2026-02", "base_rent", 27500, 0, false],
+      ["2026-02", "operating_cost_advance", 5000, 0, false],
+      ["2026-03", "base_rent", 55000, 0, true],
+      ["2026-03", "operating_cost_advance", 10000, 0, true],
+    ]);
+    expect(await balanceOf()).toMatchObject({ openCents: 0, creditCents: 32500 });
+  });
+
+  it("bring a cancelled month back when it is owed again", async () => {
+    // Extended to 31 March with base rent 550.00 from 15 February (the advance ended on 14 February):
+    // February base rent 550.00 again (27.50 open), March base rent 550.00. Credit 325.00 covers 275.00 of February
+    // and 50.00 of March: open 500.00 in March.
+    await ok(anna, "POST", `/tenancies/${t}/end`, { endDate: "2026-03-31" });
+    await ok(anna, "PUT", `/tenancies/${t}/rent`, { kind: "base_rent", amountCents: 55000, validFrom: "2026-02-15" });
+    expect((await charges()).slice(2)).toEqual([
+      ["2026-02", "base_rent", 55000, 0, false],
+      ["2026-02", "operating_cost_advance", 5000, 0, false],
+      ["2026-03", "base_rent", 55000, 50000, false],
+      ["2026-03", "operating_cost_advance", 10000, 0, true],
+    ]);
+    expect(await balanceOf()).toMatchObject({ openCents: 50000, creditCents: 0 });
+  });
+
+  it("follow a change of the proration method", async () => {
+    // A tenancy from 16 January, 1/30 per day: January base rent 400.00 × 15/30 = 200.00.
+    // Switched to calendar days: 400.00 × 16/31 = 206.45.
+    const building = await ok(anna, "POST", `/properties/${property}/buildings`, { street: "Linden Street 11", postalCode: "12345", city: "Sampletown" });
+    const unit = await ok(anna, "POST", `/buildings/${building.id}/units`, { label: "Attic" });
+    const person = await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Switcher" });
+    const other = (await ok(anna, "POST", "/tenancies", { unitId: unit.id, startDate: "2026-01-16", proration: "thirty_days", personIds: [person.id], baseRentCents: 40000 })).id;
+    await ok(anna, "POST", "/charges/generate", { month: "2026-01" });
+    const january = async () => (await ok(anna, "GET", `/charges?tenancyId=${other}&month=2026-01`)).map((c: { amountCents: number }) => c.amountCents);
+    expect(await january()).toEqual([20000]);
+    expect((await ok(anna, "PUT", `/tenancies/${other}/proration`, { proration: "calendar_days" })).proration).toBe("calendar_days");
+    expect(await january()).toEqual([20645]);
+    expect((await call(anna, "PUT", `/tenancies/${other}/proration`, { proration: "weekly" })).body).toEqual({ code: "validation_failed", fields: ["proration"] });
+    expect((await call(ben, "PUT", `/tenancies/${other}/proration`, { proration: "thirty_days" })).status).toBe(404);
   });
 });

@@ -105,11 +105,14 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
 - A unit's usage (apartment, garage, other room) decides the base rent
   account (410500, 410690, 410600) for postings made after it is set; earlier
   entries are not rebooked. Commercial letting with VAT is not covered.
-- Charges are not corrected when the rent is changed retroactively after they
-  were created; a cancelled charge is never created again for the same month,
-  and there is no manual charge for a single month.
-- Tenant credit is applied only on request ("apply credit"), oldest charges
-  first; it is not applied automatically when new charges are created.
+- Charges are corrected only for months that already have charges; a month
+  never generated is not created by a correction. A charge the user cancelled
+  stays cancelled; there is no manual charge for a single month.
+- Corrections and automatic credit application are booked with the day they
+  happen, not with the day the money came in; whether that is right for the
+  § 21 statement needs the tax adviser (rent-and-payments.md).
+- Settlement balance charges are not corrected (they come from a final
+  settlement, which has its own cancellation).
 - Allocations of a payment are fixed when it is recorded; reallocating means
   reversing it. A payment whose credit was paid back cannot be reversed until
   the refund is reversed.

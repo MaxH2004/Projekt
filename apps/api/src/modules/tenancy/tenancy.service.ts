@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import type { Person, RentComponentKind, Tenancy } from "@hv/contracts";
-import { setValueFrom } from "@hv/db";
+import type { Person, ProrationMethod, RentComponentKind, Tenancy } from "@hv/contracts";
+import { correctCharges, setValueFrom, todayInGermany } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
@@ -110,6 +110,7 @@ export class TenancyService {
   /**
    * Sets the last day of the tenancy. Rent and occupant values after that day
    * are removed or cut off, so nothing remains dated beyond the tenancy.
+   * Charges already created are corrected.
    */
   endTenancy(tenantId: string, id: string, endDate: string): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
@@ -124,6 +125,7 @@ export class TenancyService {
           [id, endDate],
         );
       }
+      await correctCharges(c, tenantId, id, todayInGermany());
       return found((await this.read(c, "t.id = $2", [endDate, id]))[0]);
     });
   }
@@ -166,13 +168,24 @@ export class TenancyService {
     });
   }
 
-  /** Changes one rent component from `validFrom` on; earlier amounts stay as they were. */
+  /** Changes one rent component from `validFrom` on; earlier amounts stay as they were. Charges already created are corrected. */
   changeRent(tenantId: string, id: string, change: { kind: RentComponentKind; amountCents: number; validFrom: string }): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
       const row = found((await c.query<{ inside: boolean }>("SELECT term @> $2::date AS inside FROM tenancy WHERE id = $1 FOR UPDATE", [id, change.validFrom])).rows[0]);
       if (!row.inside) throw new ApiError("validation_failed", ["validFrom"]);
       await this.writeRent(c, tenantId, id, change.kind, change.amountCents, change.validFrom);
+      // Charges already created for months from validFrom on follow the new amount.
+      await correctCharges(c, tenantId, id, todayInGermany());
       return found((await this.read(c, "t.id = $2", [change.validFrom, id]))[0]);
+    });
+  }
+
+  /** Changes how partial months are charged; charges already created are corrected. */
+  setProration(tenantId: string, id: string, proration: ProrationMethod): Promise<Tenancy> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("UPDATE tenancy SET proration = $2 WHERE id = $1 RETURNING id", [id, proration])).rows[0]);
+      await correctCharges(c, tenantId, id, todayInGermany());
+      return found((await this.read(c, "t.id = $2", [todayInGermany(), id]))[0]);
     });
   }
 

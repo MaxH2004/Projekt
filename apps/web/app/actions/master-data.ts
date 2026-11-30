@@ -184,6 +184,14 @@ export async function updatePerson(id: string, previous: FormState, data: FormDa
   });
 }
 
+/** Changes how partial months are charged; the API corrects charges already created. */
+export async function setProration(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("PUT", `/tenancies/${tenancyId}/proration`, { proration: fields(data).text("proration") });
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}
+
 export async function setDeposit(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);

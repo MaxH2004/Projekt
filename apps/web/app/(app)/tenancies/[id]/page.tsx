@@ -1,4 +1,4 @@
-import { RENT_COMPONENT_KINDS, type CreditRefund, type DocumentInfo, type OrganizationDetails, type Payment, type RentCharge, type TenancyBalance } from "@hv/contracts";
+import { PRORATION_METHODS, RENT_COMPONENT_KINDS, type CreditRefund, type DocumentInfo, type OrganizationDetails, type Payment, type RentCharge, type TenancyBalance } from "@hv/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Documents } from "../../../../components/documents";
@@ -9,7 +9,7 @@ import { getTranslate } from "../../../../lib/locale";
 import { formatDate, formatMonth, formatMoney, moneyInput, today } from "../../../../lib/money";
 import { loadPortfolio, personName } from "../../../../lib/portfolio";
 import { applyCredit, cancelCharge, recordPayment, refundCredit, reversePayment, reverseRefund } from "../../../actions/finance";
-import { changeRent, deleteTenancy, endTenancy, setDeposit, setOccupants } from "../../../actions/master-data";
+import { changeRent, deleteTenancy, endTenancy, setDeposit, setOccupants, setProration } from "../../../actions/master-data";
 
 export default async function TenancyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -288,6 +288,21 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
             </Field>
             <Field label={t("field.depositHeld")}>
               <input name="depositHeld" maxLength={200} defaultValue={tenancy.depositHeld ?? ""} />
+            </Field>
+          </Form>
+        </details>
+        <details className="card">
+          <summary>{t("field.proration")}</summary>
+          <p className="muted small">{t("tenancies.prorationChangeHint")}</p>
+          <Form action={setProration.bind(null, id)} submit={t("action.save")}>
+            <Field label={t("field.proration")}>
+              <select name="proration" defaultValue={tenancy.proration}>
+                {PRORATION_METHODS.map((method) => (
+                  <option key={method} value={method}>
+                    {t(`proration.${method}`)}
+                  </option>
+                ))}
+              </select>
             </Field>
           </Form>
         </details>

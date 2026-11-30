@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import {
+  prorationChangeSchema,
   isoDateSchema,
   personInputSchema,
   rentChangeSchema,
@@ -74,6 +75,11 @@ export class TenancyController {
   @Put("tenancies/:id/occupants")
   setOccupants(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Tenancy> {
     return this.tenancies.setOccupants(auth.tenantId, parseId(id), parseBody(tenancyOccupantsSchema, body));
+  }
+
+  @Put("tenancies/:id/proration")
+  setProration(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Tenancy> {
+    return this.tenancies.setProration(auth.tenantId, parseId(id), parseBody(prorationChangeSchema, body).proration);
   }
 
   @Put("tenancies/:id/rent")

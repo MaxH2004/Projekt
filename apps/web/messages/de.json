@@ -490,5 +490,6 @@
   "field.proration": "Angebrochene Monate",
   "proration.calendar_days": "nach Kalendertagen",
   "proration.thirty_days": "1/30 je Tag",
-  "tenancies.prorationHint": "Wie der Vertrag Einzug, Auszug oder Mietänderung mitten im Monat berechnet."
+  "tenancies.prorationHint": "Wie der Vertrag Einzug, Auszug oder Mietänderung mitten im Monat berechnet.",
+  "tenancies.prorationChangeHint": "Bereits erzeugte Forderungen werden automatisch angepasst; zu viel Bezahltes wird Guthaben."
 }

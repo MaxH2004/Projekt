@@ -63,9 +63,8 @@ describe("tenant credit", () => {
     p1 = (await ok(anna, "POST", "/payments", { tenancyId: tenancy, receivedOn: "2026-03-02", amountCents: 120000 })).id;
     expect((await balance()).creditCents).toBe(20000);
 
-    // May: 500.00 open. The credit covers 200.00 of the May base rent.
+    // May: 500.00 charged. Creating the charges applies the credit right away: 200.00 of the May base rent.
     await ok(anna, "POST", "/charges/generate", { month: "2026-05" });
-    expect(await ok(anna, "POST", `/tenancies/${tenancy}/apply-credit`, { bookingDate: "2026-05-02" })).toEqual({ appliedCents: 20000 });
     expect(await balance()).toMatchObject({ openCents: 30000, creditCents: 0 });
     expect((await lines("tenant_credit_applied")).map((l) => [l.code, l.amount])).toEqual([
       ["350000", "20000"],

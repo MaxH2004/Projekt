@@ -490,5 +490,6 @@
   "field.proration": "Mois incomplets",
   "proration.calendar_days": "selon les jours calendaires",
   "proration.thirty_days": "1/30 par jour",
-  "tenancies.prorationHint": "Comment le bail calcule une entrée, une sortie ou un changement de loyer en cours de mois."
+  "tenancies.prorationHint": "Comment le bail calcule une entrée, une sortie ou un changement de loyer en cours de mois.",
+  "tenancies.prorationChangeHint": "Les appels déjà générés sont corrigés automatiquement ; un trop-perçu devient un avoir."
 }
