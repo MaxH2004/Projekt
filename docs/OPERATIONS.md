@@ -77,6 +77,10 @@ all triggers are enabled again; then it drops the scratch database. Run it
 after every change to the backup setup and regularly, e.g. weekly. CI runs
 both scripts on every push.
 
+Use `pg_dump` and `pg_restore` of the server's major version (16): a newer
+`pg_dump` writes settings such as `transaction_timeout` that an older server
+refuses when the dump is restored.
+
 Restoring for real: create the roles first (`create-roles.sql`), then
 `pg_restore --disable-triggers` as a superuser into an empty database.
 Triggers must stay off while loading, because the ledger accepts journal lines
