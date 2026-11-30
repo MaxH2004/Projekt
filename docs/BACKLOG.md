@@ -218,11 +218,15 @@ tests. Nothing is connected.
 - No OpenAPI description of the API, although ADR 0001 planned one.
 - Container images exist, but API, worker and migration images carry the
   development dependencies (about 1.4 GB); the web image is small.
-- No deployment and no test server yet; STACKIT later. See docs/OPERATIONS.md.
+- Test server: setup for one VM (e.g. STACKIT) with Caddy, HTTPS, a shared
+  login, firewall and nightly backups is prepared (docs/OPERATIONS.md, "Test
+  server") but not tried on a real machine yet. No production setup: managed
+  database and S3 object storage (the `s3` file storage is a placeholder),
+  off-site backups, monitoring and error tracking.
 - Unit and API tests still run as superuser; the end-to-end job runs as
   `hv_login`.
-- Backups are a script; scheduling them and storing them off the machine
-  belong to the server setup. No monitoring, no error tracking.
+- On the test server backups run nightly by cron and stay on the machine;
+  copying them off it is a manual step so far.
 - TypeScript is pinned to 5.9; version 7 was not tried.
 
 ## 7. Deviations from earlier decisions
