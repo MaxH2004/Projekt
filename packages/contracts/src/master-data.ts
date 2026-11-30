@@ -26,13 +26,19 @@ export interface Property {
   readonly ownershipForm: "rental" | "weg";
 }
 
-export const buildingInputSchema = z.object({ street: text(), postalCode: text(20), city: text() });
+/** German federal states, ISO 3166-2:DE codes without the "DE-" prefix. */
+export const FEDERAL_STATES = ["BW", "BY", "BE", "BB", "HB", "HH", "HE", "MV", "NI", "NW", "RP", "SL", "SN", "ST", "SH", "TH"] as const;
+export type FederalState = (typeof FEDERAL_STATES)[number];
+
+export const buildingInputSchema = z.object({ street: text(), postalCode: text(20), city: text(), state: z.enum(FEDERAL_STATES).nullish() });
 export interface Building {
   readonly id: string;
   readonly propertyId: string;
   readonly street: string;
   readonly postalCode: string;
   readonly city: string;
+  /** Needed for public holidays; null until entered. */
+  readonly state: FederalState | null;
 }
 
 /** Area in hundredths of a square metre: 54.37 m2 = 5437. */

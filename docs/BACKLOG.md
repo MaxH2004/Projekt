@@ -68,7 +68,8 @@ Finance, details in `docs/adr/0003-rent-charges-and-payments.md`:
   whether Saturday counts and the public holidays per state need sources in
   `docs/domain-rules/`. They could not be fetched from the development
   environment on 2026-11-30 (gesetze-im-internet.de, bundesgerichtshof.de and
-  wikipedia.org unreachable); the building also needs its federal state.
+  wikipedia.org unreachable). Buildings carry their federal state already
+  (migration 0009); existing buildings have none until it is entered.
 - Transactions are in the ledger only once assigned or posted; until then the
   bank account in the ledger lacks them.
 - The worker checks every hour in-process; there is no job queue, no retry and

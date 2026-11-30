@@ -29,8 +29,9 @@ describe("translations the interface builds at run time", () => {
   });
 
   it("cover every rent component, unit usage and proration method", async () => {
-    const { PRORATION_METHODS, RENT_COMPONENT_KINDS, UNIT_USAGES } = await import("@hv/contracts");
+    const { FEDERAL_STATES, PRORATION_METHODS, RENT_COMPONENT_KINDS, UNIT_USAGES } = await import("@hv/contracts");
     const keys = [
+      ...FEDERAL_STATES.map((s) => `state.${s}`),
       ...RENT_COMPONENT_KINDS.map((k) => `rent.${k}`),
       ...UNIT_USAGES.map((u) => `usage.${u}`),
       ...PRORATION_METHODS.map((m) => `proration.${m}`),

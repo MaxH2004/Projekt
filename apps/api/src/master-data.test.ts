@@ -48,7 +48,12 @@ describe("properties, buildings, units", () => {
   it("creates the chain property, building, unit", async () => {
     property = await created(anna, "/properties", { name: "  Linden Street 5 " });
     expect(property).toEqual({ id: property.id, name: "Linden Street 5", ownershipForm: "rental" });
-    building = await created(anna, `/properties/${property.id}/buildings`, { street: "Linden Street 5", postalCode: "12345", city: "Sampletown" });
+    building = await created(anna, `/properties/${property.id}/buildings`, { street: "Linden Street 5", postalCode: "12345", city: "Sampletown", state: "BY" });
+    expect(building).toMatchObject({ state: "BY" });
+    expect((await call(anna, "POST", `/properties/${property.id}/buildings`, { street: "X", postalCode: "1", city: "Y", state: "XX" })).body).toEqual({
+      code: "validation_failed",
+      fields: ["state"],
+    });
     unit = await created(anna, `/buildings/${building.id}/units`, { label: "Ground floor left", area: { areaCentiSqm: 5437, validFrom: "2000-01-01" } });
     expect(unit).toEqual({ id: unit.id, buildingId: building.id, label: "Ground floor left", usage: "apartment", areaCentiSqm: 5437 });
 

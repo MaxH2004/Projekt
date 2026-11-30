@@ -18,6 +18,7 @@ export async function createBuilding(form: FormData): Promise<void> {
       street: field(form, "street"),
       postalCode: field(form, "postalCode"),
       city: field(form, "city"),
+      state: field(form, "state") || null,
     });
   });
 }

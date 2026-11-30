@@ -1,11 +1,13 @@
 import { Injectable } from "@nestjs/common";
-import type { Building, Property, Unit, UnitAreaVersion, UnitWithProperty } from "@hv/contracts";
+import type { Building, FederalState, Property, Unit, UnitAreaVersion, UnitWithProperty } from "@hv/contracts";
+
+type BuildingInput = { street: string; postalCode: string; city: string; state?: FederalState | null };
 import { setValueFrom } from "@hv/db";
 import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
 
 const PROPERTY = `id, name, ownership_form AS "ownershipForm"`;
-const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city`;
+const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city, state`;
 // The area valid today; versions are kept in unit_area.
 const UNIT = `u.id, u.building_id AS "buildingId", u.label, u.usage,
   (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> current_date) AS "areaCentiSqm"`;
@@ -43,26 +45,27 @@ export class PropertyService {
     });
   }
 
-  createBuilding(tenantId: string, propertyId: string, input: { street: string; postalCode: string; city: string }): Promise<Building> {
+  createBuilding(tenantId: string, propertyId: string, input: BuildingInput): Promise<Building> {
     return this.db.run(tenantId, async (c) =>
       (
         await c.query<Building>(
-          `INSERT INTO building (tenant_id, property_id, street, postal_code, city) VALUES ($1, $2, $3, $4, $5) RETURNING ${BUILDING}`,
-          [tenantId, propertyId, input.street, input.postalCode, input.city],
+          `INSERT INTO building (tenant_id, property_id, street, postal_code, city, state) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${BUILDING}`,
+          [tenantId, propertyId, input.street, input.postalCode, input.city, input.state ?? null],
         )
       ).rows[0]!,
     );
   }
 
-  updateBuilding(tenantId: string, id: string, input: { street: string; postalCode: string; city: string }): Promise<Building> {
+  updateBuilding(tenantId: string, id: string, input: BuildingInput): Promise<Building> {
     return this.db.run(tenantId, async (c) =>
       found(
         (
-          await c.query<Building>(`UPDATE building SET street = $2, postal_code = $3, city = $4 WHERE id = $1 RETURNING ${BUILDING}`, [
+          await c.query<Building>(`UPDATE building SET street = $2, postal_code = $3, city = $4, state = $5 WHERE id = $1 RETURNING ${BUILDING}`, [
             id,
             input.street,
             input.postalCode,
             input.city,
+            input.state ?? null,
           ])
         ).rows[0],
       ),

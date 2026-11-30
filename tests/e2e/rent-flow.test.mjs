@@ -127,6 +127,7 @@ test("a landlord records a tenancy and assigns a rent payment", async () => {
   await page.getByLabel("Straße und Hausnummer").fill("Lindenstraße 5");
   await page.getByLabel("PLZ").fill("12345");
   await page.getByLabel("Ort").fill("Musterstadt");
+  await page.getByLabel("Bundesland").selectOption("BY");
   await page.getByRole("button", { name: "Anlegen" }).click();
   await page.getByLabel("Bezeichnung").last().fill("EG links");
   await page.getByLabel("Fläche in m²").fill("54,37");

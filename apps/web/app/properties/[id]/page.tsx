@@ -1,4 +1,4 @@
-import { UNIT_USAGES, type Building, type Property, type Unit } from "@hv/contracts";
+import { FEDERAL_STATES, UNIT_USAGES, type Building, type Property, type Unit } from "@hv/contracts";
 import { notFound } from "next/navigation";
 import { ApiFailure, apiGet } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
@@ -30,6 +30,7 @@ export default async function PropertyPage({ params, searchParams }: { params: P
         <section key={building.id} className="card">
           <h2>
             {building.street}, {building.postalCode} {building.city}
+            {building.state ? ` (${t(`state.${building.state}` as MessageKey)})` : ""}
           </h2>
           <table>
             <thead>
@@ -108,6 +109,19 @@ export default async function PropertyPage({ params, searchParams }: { params: P
         <label>
           {t("field.city")}
           <input name="city" required />
+        </label>
+        <label>
+          {t("field.state")}
+          <select name="state" defaultValue="" required>
+            <option value="" disabled>
+              {t("field.stateChoose")}
+            </option>
+            {FEDERAL_STATES.map((s) => (
+              <option key={s} value={s}>
+                {t(`state.${s}` as MessageKey)}
+              </option>
+            ))}
+          </select>
         </label>
         <button type="submit">{t("action.create")}</button>
       </form>
