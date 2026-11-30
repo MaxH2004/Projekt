@@ -1,10 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import { CHARGE_KINDS, type ChargeKind, type CreditRefund, type CreditRefundReason } from "@hv/contracts";
+import { CHARGE_KINDS, type ChargeKind, type CreditRefund, type CreditRefundReason, type UnitUsage } from "@hv/contracts";
 import { postJournalEntry, reverseJournalEntry } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
-import { ENTRY_DESCRIPTION, POSTING_ACCOUNTS, SETTLEMENT_REFUND_ACCOUNT } from "./posting-rules.js";
+import { ENTRY_DESCRIPTION, INCOME_ACCOUNTS, incomeAccount, POSTING_ACCOUNTS, SETTLEMENT_REFUND_ACCOUNT } from "./posting-rules.js";
 
 /**
  * Credit of a tenancy: what payments in force did not cover, less overpayments
@@ -76,12 +76,15 @@ export class CreditService {
         }
       }
 
-      const accounts = await accountIds(c, [POSTING_ACCOUNTS.tenantCredit, ...Object.values(POSTING_ACCOUNTS.income)]);
+      const accounts = await accountIds(c, [POSTING_ACCOUNTS.tenantCredit, ...INCOME_ACCOUNTS]);
       let applied = 0;
       for (const [paymentId, allocations] of byPayment) {
         const total = allocations.reduce((sum, a) => sum + a.amountCents, 0);
         const income = new Map<string, number>();
-        for (const a of allocations) income.set(POSTING_ACCOUNTS.income[a.kind], (income.get(POSTING_ACCOUNTS.income[a.kind]) ?? 0) + a.amountCents);
+        for (const a of allocations) {
+          const code = incomeAccount(a.kind, tenancy.usage);
+          income.set(code, (income.get(code) ?? 0) + a.amountCents);
+        }
         const entryId = await postJournalEntry(c, tenantId, {
           bookingDate,
           description: ENTRY_DESCRIPTION.creditApplied,
@@ -176,18 +179,18 @@ export class CreditService {
 }
 
 /** Serialises credit changes of one tenancy and returns its property and credit. */
-export async function lockTenancy(c: pg.PoolClient, tenancyId: string): Promise<{ propertyId: string; creditCents: number }> {
+export async function lockTenancy(c: pg.PoolClient, tenancyId: string): Promise<{ propertyId: string; usage: UnitUsage; creditCents: number }> {
   const row = found(
     (
-      await c.query<{ propertyId: string; credit: string }>(
-        `SELECT b.property_id AS "propertyId", ${CREDIT}::text AS credit FROM tenancy t
+      await c.query<{ propertyId: string; usage: UnitUsage; credit: string }>(
+        `SELECT b.property_id AS "propertyId", u.usage, ${CREDIT}::text AS credit FROM tenancy t
          JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
          WHERE t.id = $1 FOR UPDATE OF t`,
         [tenancyId],
       )
     ).rows[0],
   );
-  return { propertyId: row.propertyId, creditCents: Number(row.credit) };
+  return { propertyId: row.propertyId, usage: row.usage, creditCents: Number(row.credit) };
 }
 
 async function accountIds(c: pg.PoolClient, codes: readonly string[]): Promise<Map<string, string>> {

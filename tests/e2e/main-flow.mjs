@@ -72,6 +72,7 @@ try {
   await page.getByLabel("Straße und Hausnummer").fill("Lindenstraße 5");
   await page.getByLabel("PLZ").fill("12345");
   await page.getByLabel("Ort").fill("Musterstadt");
+  await page.getByLabel("Bundesland").selectOption("BY");
   await submit(page, "Anlegen");
   for (const [label, area] of [["EG links", "54,37"], ["OG rechts", "61,2"]]) {
     if ((await page.locator("details[open] form").count()) === 0) await page.getByText("Einheit hinzufügen").click();

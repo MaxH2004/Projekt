@@ -74,3 +74,42 @@ describe("monthlyCharges", () => {
     expect(charges).toEqual([{ kind: "base_rent", amountCents: 23333n, dueDate: "2026-06-01" }]);
   });
 });
+
+describe("monthlyCharges on a 30-day scale", () => {
+  // Expected values are calculated by hand in the comments.
+  const rent = (amountCents: bigint, from = "2000-01-01", to: string | null = null) => [{ kind: "base_rent", amountCents, from, to }];
+  const base = (month: string, tenancy: { from: string; to: string | null }, versions: ReturnType<typeof rent>) =>
+    monthlyCharges(month, tenancy, versions, "thirty_days").map((c) => c.amountCents);
+
+  it("charges a full month in full, in February and in 31-day months", () => {
+    expect(base("2026-02", { from: "2025-01-01", to: null }, rent(95_000n))).toEqual([95_000n]);
+    expect(base("2026-03", { from: "2025-01-01", to: null }, rent(95_000n))).toEqual([95_000n]);
+  });
+
+  it("counts each day as 1/30 and ignores the 31st", () => {
+    // January, 16th–31st → days 16–30 = 15: 80 000 × 15 / 30 = 40 000
+    expect(base("2026-01", { from: "2026-01-16", to: null }, rent(80_000n))).toEqual([40_000n]);
+    // Moving in on the 31st: nothing for January
+    expect(base("2026-01", { from: "2026-01-31", to: null }, rent(80_000n))).toEqual([]);
+    // Moving out on the 10th: 10 days: 80 000 × 10 / 30 = 26 666.67 → 26 667
+    expect(base("2026-01", { from: "2025-01-01", to: "2026-01-10" }, rent(80_000n))).toEqual([26_667n]);
+  });
+
+  it("lets the last day of February count up to the 30th", () => {
+    // 15–28 February 2026 → days 15–30 = 16: 90 000 × 16 / 30 = 48 000
+    expect(base("2026-02", { from: "2026-02-15", to: null }, rent(90_000n))).toEqual([48_000n]);
+    // Moving out on 27 February: 27 days: 90 000 × 27 / 30 = 81 000
+    expect(base("2026-02", { from: "2025-01-01", to: "2026-02-27" }, rent(90_000n))).toEqual([81_000n]);
+  });
+
+  it("splits a change within the month", () => {
+    // March: 1st–15th = 15 days at 80 000 (40 000), 16th–31st = days 16–30 = 15 at 90 000 (45 000): 85 000
+    const versions = [...rent(80_000n, "2025-01-01", "2026-03-15"), ...rent(90_000n, "2026-03-16")];
+    expect(base("2026-03", { from: "2025-01-01", to: null }, versions)).toEqual([85_000n]);
+  });
+
+  it("keeps calendar days as the default", () => {
+    // April: 30 days; 16th–30th = 15: 80 000 × 15 / 30 = 40 000; January 16th–31st = 16/31: 41 290.32 → 41 290
+    expect(monthlyCharges("2026-01", { from: "2026-01-16", to: null }, rent(80_000n)).map((c) => c.amountCents)).toEqual([41_290n]);
+  });
+});

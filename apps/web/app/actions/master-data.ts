@@ -25,7 +25,7 @@ export async function renameProperty(id: string, previous: FormState, data: Form
 export async function createBuilding(propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api<Building>("POST", `/properties/${propertyId}/buildings`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city") });
+    await api<Building>("POST", `/properties/${propertyId}/buildings`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city"), state: f.text("state") || null });
     revalidatePath(`/properties/${propertyId}`);
   });
 }
@@ -35,12 +35,13 @@ export async function createUnit(propertyId: string, buildingId: string, previou
     const f = fields(data);
     const label = f.text("label");
     const area = f.optionalText("area");
-    let body: Record<string, unknown> = { label };
+    const usage = f.text("usage") || "apartment";
+    let body: Record<string, unknown> = { label, usage };
     if (area) {
       // Two decimals, read like an amount: "54,37" → 5437.
       const centiSqm = f.money("area");
       // Required with an area: a default of today would leave earlier settlement periods without one.
-      body = { label, area: { areaCentiSqm: centiSqm, validFrom: f.text("areaValidFrom") } };
+      body = { label, usage, area: { areaCentiSqm: centiSqm, validFrom: f.text("areaValidFrom") } };
     }
     await api<Unit>("POST", `/buildings/${buildingId}/units`, body);
     revalidatePath(`/properties/${propertyId}`);
@@ -79,6 +80,7 @@ export async function createTenancy(previous: FormState, data: FormData): Promis
       startDate: f.text("startDate"),
       endDate: f.optionalText("endDate"),
       rentType: f.text("rentType"),
+      proration: f.text("proration") || "calendar_days",
       personIds,
       baseRentCents: f.money("baseRentCents"),
       operatingCostAdvanceCents: f.optionalMoney("operatingCostAdvanceCents"),
@@ -114,7 +116,8 @@ export async function setUnitArea(unitId: string, propertyId: string, previous: 
 
 export async function renameUnit(unitId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("PATCH", `/units/${unitId}`, { label: fields(data).text("label") });
+    const f = fields(data);
+    await api("PATCH", `/units/${unitId}`, { label: f.text("label"), usage: f.text("usage") || undefined });
     revalidatePath(`/properties/${propertyId}`);
   });
 }
@@ -122,7 +125,7 @@ export async function renameUnit(unitId: string, propertyId: string, previous: F
 export async function updateBuilding(buildingId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("PATCH", `/buildings/${buildingId}`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city") });
+    await api("PATCH", `/buildings/${buildingId}`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city"), state: f.text("state") || null });
     revalidatePath(`/properties/${propertyId}`);
   });
 }

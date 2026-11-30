@@ -1,4 +1,4 @@
-import type { ChargeKind } from "@hv/contracts";
+import type { ChargeKind, UnitUsage } from "@hv/contracts";
 
 /**
  * Which account a business event books to, as codes of the SKR 04 rental
@@ -12,13 +12,24 @@ export const POSTING_ACCOUNTS = {
   /** Payments not allocated to a charge: owed back to the tenant or kept for later charges. */
   tenantCredit: "350000",
   income: {
-    // Every unit is treated as an apartment until units have a type of use.
+    // Base rent of an apartment; garages and other rooms see BASE_RENT_ACCOUNT.
     base_rent: "410500",
     operating_cost_advance: "410800",
     heating_cost_advance: "410800",
     settlement_balance: "410850",
   } satisfies Record<ChargeKind, string>,
 } as const;
+
+/** Base rent by what the unit is let as (SKR 04 rental chart, VAT-exempt letting). */
+export const BASE_RENT_ACCOUNT: Record<UnitUsage, string> = { apartment: "410500", garage: "410690", other: "410600" };
+
+/** Income account of a charge for a unit with the given usage. */
+export function incomeAccount(kind: ChargeKind, usage: UnitUsage): string {
+  return kind === "base_rent" ? BASE_RENT_ACCOUNT[usage] : POSTING_ACCOUNTS.income[kind];
+}
+
+/** Every account a rent payment can be booked to as income. */
+export const INCOME_ACCOUNTS: readonly string[] = [...new Set([...Object.values(POSTING_ACCOUNTS.income), ...Object.values(BASE_RENT_ACCOUNT)])];
 
 /**
  * Account a refund of a settlement credit books to: it reduces the income

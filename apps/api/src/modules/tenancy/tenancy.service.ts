@@ -16,6 +16,7 @@ export interface TenancyInput {
   startDate: string;
   endDate?: string | null;
   rentType: Tenancy["rentType"];
+  proration: Tenancy["proration"];
   personIds: string[];
   baseRentCents: number;
   operatingCostAdvanceCents: number;
@@ -81,9 +82,9 @@ export class TenancyService {
       found((await c.query("SELECT 1 FROM unit WHERE id = $1 FOR SHARE", [input.unitId])).rows[0]);
       const id = (
         await c.query<{ id: string }>(
-          `INSERT INTO tenancy (tenant_id, unit_id, term, rent_type)
-           VALUES ($1, $2, daterange($3::date, $4::date + 1), $5) RETURNING id`,
-          [tenantId, input.unitId, input.startDate, input.endDate ?? null, input.rentType],
+          `INSERT INTO tenancy (tenant_id, unit_id, term, rent_type, proration)
+           VALUES ($1, $2, daterange($3::date, $4::date + 1), $5, $6) RETURNING id`,
+          [tenantId, input.unitId, input.startDate, input.endDate ?? null, input.rentType, input.proration],
         )
       ).rows[0]!.id;
       for (const personId of input.personIds) {
@@ -184,7 +185,7 @@ export class TenancyService {
     const rows = (
       await c.query<Omit<Tenancy, "rent"> & { rent: Record<string, string> | null }>(
         `SELECT t.id, t.unit_id AS "unitId", lower(t.term)::text AS "startDate", (upper(t.term) - 1)::text AS "endDate",
-                t.rent_type AS "rentType",
+                t.rent_type AS "rentType", t.proration,
                 (SELECT coalesce(array_agg(p.person_id ORDER BY p.person_id), '{}') FROM tenancy_party p WHERE p.tenancy_id = t.id) AS "personIds",
                 (SELECT jsonb_object_agg(r.kind, r.amount_cents::text) FROM rent_component r WHERE r.tenancy_id = t.id AND r.valid @> $1::date) AS rent,
                 t.deposit_cents::int AS "depositCents", t.deposit_held AS "depositHeld",

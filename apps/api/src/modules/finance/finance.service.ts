@@ -1,11 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import { CHARGE_KINDS, type ChargeKind, type Payment, type RentCharge, type RentComponentKind, type TenancyBalance } from "@hv/contracts";
+import { CHARGE_KINDS, type ChargeKind, type Payment, type RentCharge, type RentComponentKind, type TenancyBalance, type UnitUsage } from "@hv/contracts";
 import { generateRentCharges, postJournalEntry, reverseJournalEntry, type JournalLineInput } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
 import { CREDIT, lockTenancy } from "./credit.service.js";
-import { ENTRY_DESCRIPTION, POSTING_ACCOUNTS } from "./posting-rules.js";
+import { ENTRY_DESCRIPTION, INCOME_ACCOUNTS, incomeAccount, POSTING_ACCOUNTS } from "./posting-rules.js";
 
 export interface PaymentInput {
   tenancyId: string;
@@ -79,8 +79,8 @@ export class FinanceService {
     return this.db.run(tenantId, async (c) => {
       const tenancy = found(
         (
-          await c.query<{ propertyId: string }>(
-            `SELECT b.property_id AS "propertyId" FROM tenancy t
+          await c.query<{ propertyId: string; usage: UnitUsage }>(
+            `SELECT b.property_id AS "propertyId", u.usage FROM tenancy t
              JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
              WHERE t.id = $1 FOR SHARE OF t`,
             [input.tenancyId],
@@ -99,7 +99,7 @@ export class FinanceService {
       const accounts = await accountIds(c);
       const income = new Map<string, bigint>();
       for (const a of allocations) {
-        const code = POSTING_ACCOUNTS.income[open.find((o) => o.id === a.chargeId)!.kind];
+        const code = incomeAccount(open.find((o) => o.id === a.chargeId)!.kind, tenancy.usage);
         income.set(code, (income.get(code) ?? 0n) + BigInt(a.amountCents));
       }
       const allocated = allocations.reduce((sum, a) => sum + a.amountCents, 0);
@@ -259,7 +259,7 @@ function oldestFirst(amountCents: number, charges: OpenCharge[]) {
 }
 
 async function accountIds(c: pg.PoolClient): Promise<Map<string, string>> {
-  const codes = [POSTING_ACCOUNTS.bank, POSTING_ACCOUNTS.tenantCredit, ...Object.values(POSTING_ACCOUNTS.income)];
+  const codes = [POSTING_ACCOUNTS.bank, POSTING_ACCOUNTS.tenantCredit, ...INCOME_ACCOUNTS];
   const rows = (await c.query<{ code: string; id: string }>("SELECT code, id FROM account WHERE code = ANY($1::text[])", [codes])).rows;
   const map = new Map(rows.map((r) => [r.code, r.id]));
   const missing = codes.filter((code) => !map.has(code));

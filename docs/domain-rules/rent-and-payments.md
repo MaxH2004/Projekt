@@ -10,7 +10,7 @@ implemented.
 | Step | Rule | Where |
 | --- | --- | --- |
 | Charge | For every month, each rent component valid in that month becomes one charge per tenancy (`base_rent`, `operating_cost_advance`, `heating_cost_advance`). Running a month again only adds what is missing. | `apps/api/src/modules/finance/monthly-charges.ts`, table `rent_charge` |
-| Proration | A component that applies for only part of a month (move-in, move-out, change of amount) is charged for the days it applies over the days of the calendar month. Rounding goes through `allocate`. | same |
+| Proration | A component that applies for only part of a month (move-in, move-out, change of amount) is charged by the tenancy's `proration`, as the contract says: `calendar_days` (default), the days it applies over the days of the calendar month; or `thirty_days`, every day 1/30, the 31st not counted and the last day of February counted up to the 30th, so a full month is 30/30. Rounding goes through `allocate`. Neither method is prescribed by law. | `packages/settlement-engine/src/rent.ts`, `packages/db/src/charges.ts` |
 | Due date | The first day of the month, or the first day of the tenancy if it starts later. | same |
 | Payment | Recorded against one tenancy. The caller may say which charges it covers; otherwise it covers the oldest open charges first, within a due date in the order base rent, operating cost advance, heating cost advance. | `finance.service.ts`, tables `payment`, `payment_allocation` |
 | Overpayment | What a payment does not cover stays as credit of the tenancy. | same |
@@ -48,12 +48,12 @@ arrives, dated with the day it was received.
 
 | Event | Debit | Credit |
 | --- | --- | --- |
-| Payment covering base rent | 180000 Bank | 410500 Rent for apartments |
+| Payment covering base rent | 180000 Bank | by the unit's usage: 410500 Rent for apartments, 410690 Rent for garages, 410600 Rent for other rooms |
 | Payment covering an operating or heating cost advance | 180000 Bank | 410800 Advance payments for operating costs |
 | Part of a payment not covering a charge | 180000 Bank | 350000 Other liabilities (tenant credit) |
 | Expense paid from the bank | expense account of each line | 180000 Bank |
 | Expense paid from private money | expense account of each line | 218000 Private contributions |
-| Tenant credit applied to a charge later | 350000 Other liabilities | 410500 / 410800 by charge |
+| Tenant credit applied to a charge later | 350000 Other liabilities | base rent account by usage / 410800 by charge |
 | Overpayment paid back | 350000 Other liabilities | 180000 Bank |
 | Settlement credit paid back | 410850 Settlement payments and refunds | 180000 Bank |
 | Other bank booking (deposit, refund, private) | 180000 Bank or the chosen account, by direction | the other one |
@@ -68,11 +68,11 @@ and private contribution lines of an expense carry none. The accounts are in
 
 1. **Tax adviser:** whether an overpayment belongs on 350000 or is income when
    received; regularly recurring payments around the turn of the year
-   (§ 11 (1) sentence 2 EStG) are not treated specially; units are all treated
-   as apartments (410500), garages and commercial rooms would need 410690 and
-   410600.
+   (§ 11 (1) sentence 2 EStG) are not treated specially; whether 410690
+   (garages) and 410600 (other rooms) are the right accounts for units let as
+   such, VAT-exempt.
 2. **Lawyer:** the order in which a payment covers debts when the tenant does
    not say (§ 366 BGB) is simplified to "oldest first". The statutory due date
    of rent (§ 556b (1) BGB: third working day) is not used; the due date is the
-   first day of the month. Proration by calendar days may differ from what a
-   contract agrees.
+   first day of the month. Proration offers calendar days and 1/30 per day;
+   other contractual rules cannot be represented.

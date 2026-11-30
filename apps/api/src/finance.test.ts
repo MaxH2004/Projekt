@@ -235,3 +235,48 @@ describe("database guards", () => {
     expect(await asApp("DELETE FROM payment WHERE id = $1", [allocation!.payment_id])).toBe("42501");
   });
 });
+
+describe("unit usage and proration", () => {
+  let garageTenancy: string;
+  let garageUnit: string;
+
+  beforeAll(async () => {
+    const building = await ok(anna, "POST", `/properties/${property}/buildings`, { street: "Linden Street 7", postalCode: "12345", city: "Sampletown" });
+    const garage = await ok(anna, "POST", `/buildings/${building.id}/units`, { label: "Garage 1", usage: "garage" });
+    expect(garage.usage).toBe("garage");
+    garageUnit = garage.id;
+    const person = await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Driver" });
+    // Moves in on 16 January 2026, 1/30 per day: 80.00 base rent.
+    const created = await ok(anna, "POST", "/tenancies", {
+      unitId: garage.id,
+      startDate: "2026-01-16",
+      proration: "thirty_days",
+      personIds: [person.id],
+      baseRentCents: 8000,
+    });
+    expect(created.proration).toBe("thirty_days");
+    garageTenancy = created.id;
+  });
+
+  it("charges a partial month with 1/30 per day when the contract says so", async () => {
+    // January 16th–31st → days 16–30 = 15 of 30: 8 000 × 15 / 30 = 4 000 (by calendar days it would be 16/31: 4 129)
+    await ok(anna, "POST", "/charges/generate", { month: "2026-01" });
+    const january = await ok(anna, "GET", `/charges?month=2026-01&tenancyId=${garageTenancy}`);
+    expect(january.map((c: { kind: string; amountCents: number }) => [c.kind, c.amountCents])).toEqual([["base_rent", 4000]]);
+  });
+
+  it("books the base rent of a garage to 410690", async () => {
+    const payment = await ok(anna, "POST", "/payments", { tenancyId: garageTenancy, receivedOn: "2026-01-20", amountCents: 4000 });
+    const lines = await linesOf((await entryOf(payment.id)).journal_entry_id);
+    expect(lines.map((l) => [l.code, l.amount])).toEqual([
+      ["180000", "4000"],
+      ["410690", "-4000"],
+    ]);
+  });
+
+  it("rejects an unknown usage or proration", async () => {
+    expect((await call(anna, "PATCH", `/units/${garageUnit}`, { label: "Garage 1", usage: "castle" })).body).toEqual({ code: "validation_failed", fields: ["usage"] });
+    const tenancyBody = { unitId: garageUnit, startDate: "2027-01-01", proration: "weekly", personIds: [], baseRentCents: 1 };
+    expect((await call(anna, "POST", "/tenancies", tenancyBody)).body.fields).toContain("proration");
+  });
+});

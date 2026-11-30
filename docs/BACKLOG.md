@@ -36,10 +36,10 @@ sessions deleted at login and by `deleteExpiredSessions`.
   it needs the verification mail.
 - The login lock (5 failures, 15 minutes) still lets a third party lock an
   account; the rate limit only slows this down.
-- Rate limits are counted in memory per API process; several processes or a
-  restart reset them. The client address comes from `X-Forwarded-For` only
-  when `TRUST_PROXY` is set, which the deployment must do (the web app
-  forwards the header it receives).
+- The client address for rate limits comes from `X-Forwarded-For` only when
+  `TRUST_PROXY` is set, which the deployment must do (the web app forwards the
+  header it receives). Limits are counted in the database, so all API
+  processes share them; every counted request costs one write.
 - The interface's Content-Security-Policy does not restrict scripts; Next.js
   inlines scripts and would need a nonce per request.
 - CSRF protection: `SameSite=Lax` cookies plus the origin check of Next.js
@@ -97,9 +97,14 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
   or lawyer.
 - A payment without explicit allocation covers the oldest charges first; § 366
   BGB is not modelled.
-- Due date is the first day of the month, not the third working day.
-- Every unit books base rent to the apartment account; units have no type of
-  use (apartment, garage, commercial).
+- Due date is the first day of the month, not the third working day. The
+  rule needs sources in `docs/domain-rules/` (§ 556b and § 193 BGB, case law
+  on Saturdays, public holidays per state), which could not be fetched from
+  the development environment. Buildings record their federal state already;
+  buildings created before have none until it is entered.
+- A unit's usage (apartment, garage, other room) decides the base rent
+  account (410500, 410690, 410600) for postings made after it is set; earlier
+  entries are not rebooked. Commercial letting with VAT is not covered.
 - Charges are not corrected when the rent is changed retroactively after they
   were created; a cancelled charge is never created again for the same month,
   and there is no manual charge for a single month.

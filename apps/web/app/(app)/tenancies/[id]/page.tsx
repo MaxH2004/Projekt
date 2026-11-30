@@ -39,6 +39,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
     [t("field.startDate"), formatDate(tenancy.startDate, locale)],
     [t("field.endDate"), tenancy.endDate ? formatDate(tenancy.endDate, locale) : t("tenancies.ongoing")],
     [t("field.rentType"), t(`rentType.${tenancy.rentType}`)],
+    [t("field.proration"), t(`proration.${tenancy.proration}`)],
     [t("field.deposit"), tenancy.depositCents === null ? "–" : `${money(tenancy.depositCents)}${tenancy.depositHeld ? ` · ${tenancy.depositHeld}` : ""}`],
     [t("field.occupants"), tenancy.occupants === null ? "–" : String(tenancy.occupants)],
     ...RENT_COMPONENT_KINDS.map((kind): [string, string] => [t(`rentComponent.${kind}`), tenancy.rent[kind] === undefined ? "–" : money(tenancy.rent[kind]!)]),

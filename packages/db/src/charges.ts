@@ -1,4 +1,4 @@
-import { monthlyCharges, monthPeriod } from "@hv/settlement-engine";
+import { monthlyCharges, monthPeriod, type ProrationMethod } from "@hv/settlement-engine";
 import type { PoolClient } from "pg";
 
 /**
@@ -12,8 +12,8 @@ import type { PoolClient } from "pg";
 export async function generateRentCharges(client: PoolClient, tenantId: string, month: string): Promise<string[]> {
   const period = monthPeriod(month);
   const tenancies = (
-    await client.query<{ id: string; from: string; to: string | null }>(
-      `SELECT id, lower(term)::text AS from, (upper(term) - 1)::text AS to FROM tenancy
+    await client.query<{ id: string; from: string; to: string | null; proration: ProrationMethod }>(
+      `SELECT id, lower(term)::text AS from, (upper(term) - 1)::text AS to, proration FROM tenancy
        WHERE term && daterange($1::date, $2::date, '[]') ORDER BY lower(term), id`,
       [period.from, period.to],
     )
@@ -33,7 +33,7 @@ export async function generateRentCharges(client: PoolClient, tenantId: string, 
     const own = versions
       .filter((v) => v.tenancyId === tenancy.id)
       .map((v) => ({ kind: v.kind, amountCents: BigInt(v.amountCents), from: v.from, to: v.to }));
-    for (const charge of monthlyCharges(month, tenancy, own)) {
+    for (const charge of monthlyCharges(month, tenancy, own, tenancy.proration)) {
       const row = (
         await client.query<{ id: string }>(
           `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date)

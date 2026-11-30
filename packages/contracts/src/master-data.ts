@@ -26,23 +26,34 @@ export interface Property {
   readonly ownershipForm: "rental" | "weg";
 }
 
-export const buildingInputSchema = z.object({ street: text(), postalCode: text(20), city: text() });
+/** German federal states, ISO 3166-2:DE codes without the "DE-" prefix. */
+export const FEDERAL_STATES = ["BW", "BY", "BE", "BB", "HB", "HH", "HE", "MV", "NI", "NW", "RP", "SL", "SN", "ST", "SH", "TH"] as const;
+export type FederalState = (typeof FEDERAL_STATES)[number];
+
+export const buildingInputSchema = z.object({ street: text(), postalCode: text(20), city: text(), state: z.enum(FEDERAL_STATES).nullish() });
 export interface Building {
   readonly id: string;
   readonly propertyId: string;
   readonly street: string;
   readonly postalCode: string;
   readonly city: string;
+  /** Needed for public holidays and with them due dates in working days; null until entered. */
+  readonly state: FederalState | null;
 }
 
 /** Area in hundredths of a square metre: 54.37 m2 = 5437. */
 export const unitAreaInputSchema = z.object({ areaCentiSqm: z.number().int().min(1).max(100_000_000), validFrom: isoDateSchema });
-export const unitInputSchema = z.object({ label: text(), area: unitAreaInputSchema.optional() });
-export const unitPatchSchema = z.object({ label: text() });
+/** What a unit is let as; decides the income account of its base rent. */
+export const UNIT_USAGES = ["apartment", "garage", "other"] as const;
+export type UnitUsage = (typeof UNIT_USAGES)[number];
+export const unitInputSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).default("apartment"), area: unitAreaInputSchema.optional() });
+/** A new usage applies to postings made from then on. */
+export const unitPatchSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).optional() });
 export interface Unit {
   readonly id: string;
   readonly buildingId: string;
   readonly label: string;
+  readonly usage: UnitUsage;
   /** Area valid today, or null if none is recorded for today. */
   readonly areaCentiSqm: number | null;
 }
@@ -76,6 +87,10 @@ export type RentComponentKind = (typeof RENT_COMPONENT_KINDS)[number];
 export const CHARGE_KINDS = [...RENT_COMPONENT_KINDS, "settlement_balance"] as const;
 export type ChargeKind = (typeof CHARGE_KINDS)[number];
 export const RENT_TYPES = ["fixed", "graduated", "indexed"] as const;
+/** How a month the tenancy covers only partly is charged: by calendar days, or 1/30 per day. The contract decides. */
+export const PRORATION_METHODS = ["calendar_days", "thirty_days"] as const;
+export type ProrationMethod = (typeof PRORATION_METHODS)[number];
+export const prorationChangeSchema = z.object({ proration: z.enum(PRORATION_METHODS) });
 
 export const tenancyInputSchema = z
   .object({
@@ -84,6 +99,7 @@ export const tenancyInputSchema = z
     /** Last day of the tenancy; omit for an open-ended one. */
     endDate: isoDateSchema.nullish(),
     rentType: z.enum(RENT_TYPES).default("fixed"),
+    proration: z.enum(PRORATION_METHODS).default("calendar_days"),
     personIds: z.array(idSchema).min(1).max(20),
     baseRentCents: centsSchema,
     operatingCostAdvanceCents: centsSchema.default(0),
@@ -102,6 +118,7 @@ export interface Tenancy {
   /** Last day of the tenancy; null = ongoing. */
   readonly endDate: string | null;
   readonly rentType: (typeof RENT_TYPES)[number];
+  readonly proration: ProrationMethod;
   readonly personIds: readonly string[];
   /** Monthly amounts valid on the requested day; a component without an amount is missing. */
   readonly rent: Partial<Record<RentComponentKind, number>>;

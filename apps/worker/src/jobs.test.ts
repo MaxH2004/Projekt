@@ -49,7 +49,11 @@ describe("rent charges job", () => {
 });
 
 describe("session cleanup job", () => {
-  it("deletes only expired sessions", async () => {
+  it("deletes only expired sessions and ended rate-limit windows", async () => {
+    await admin.query(
+      `INSERT INTO rate_limit_window (bucket, client, count, reset_at) VALUES
+         ('credentials', '192.0.2.1', 3, now() - interval '1 second'), ('credentials', '192.0.2.2', 1, now() + interval '1 minute')`,
+    );
     const user = (await admin.query<{ id: string }>("INSERT INTO app_user (email, password_hash) VALUES ('a@example.com', 'x') RETURNING id")).rows[0]!.id;
     const org = (await admin.query<{ id: string }>("SELECT id FROM organization LIMIT 1")).rows[0]!.id;
     await admin.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [user, org]);
@@ -58,8 +62,9 @@ describe("session cleanup job", () => {
          ('\\x01', $1, $2, now() - interval '1 minute'), ('\\x02', $1, $2, now() + interval '1 day')`,
       [user, org],
     );
-    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions deleted");
+    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions and 1 ended rate-limit windows deleted");
     expect((await admin.query("SELECT 1 FROM session")).rowCount).toBe(1);
+    expect((await admin.query("SELECT client FROM rate_limit_window")).rows).toEqual([{ client: "192.0.2.2" }]);
   });
 });
 
@@ -73,7 +78,7 @@ describe("runExclusive", () => {
       await other.query("SELECT pg_advisory_lock($1)", [key]);
       expect(await runExclusive(pool, sessionCleanupJob, new Date())).toBeNull();
       await other.query("SELECT pg_advisory_unlock($1)", [key]);
-      expect(await runExclusive(pool, sessionCleanupJob, new Date())).toMatch(/expired sessions deleted/);
+      expect(await runExclusive(pool, sessionCleanupJob, new Date())).toMatch(/expired sessions and \d+ ended rate-limit windows deleted/);
     } finally {
       other.release();
     }
