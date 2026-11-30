@@ -1,7 +1,8 @@
-// Entry point for background jobs. For now one job: rent charges of the
-// current month, checked every hour. A job queue (pg-boss) comes with jobs
+// Entry point for background jobs, run every hour: rent charges of the
+// current month, and deleting expired sessions and old rate-limit records. A job queue (pg-boss) comes with jobs
 // that need retries or run on demand.
 import pg from "pg";
+import { cleanUpIdentity } from "@hv/db";
 import { runChargeGeneration } from "./jobs/rent-charges.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -20,6 +21,11 @@ async function tick(): Promise<void> {
     console.log(JSON.stringify({ job: "rent-charges", ...result }));
   } catch (err) {
     console.error(JSON.stringify({ job: "rent-charges", error: String(err) }));
+  }
+  try {
+    console.log(JSON.stringify({ job: "identity-cleanup", ...(await cleanUpIdentity(pool)) }));
+  } catch (err) {
+    console.error(JSON.stringify({ job: "identity-cleanup", error: String(err) }));
   }
 }
 

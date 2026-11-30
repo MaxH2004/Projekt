@@ -11,7 +11,7 @@ import { configureApp } from "./common/http.js";
 export interface TestApp {
   readonly app: INestApplication;
   /** Sends a JSON request; `cookie` is the value returned by `sessionCookie`. */
-  request(method: string, path: string, options?: { body?: unknown; cookie?: string }): Promise<Response>;
+  request(method: string, path: string, options?: { body?: unknown; cookie?: string; headers?: Record<string, string> }): Promise<Response>;
   /** Runs SQL with full rights, bypassing the application roles. */
   sql<T extends pg.QueryResultRow = pg.QueryResultRow>(text: string, params?: unknown[]): Promise<T[]>;
   close(): Promise<void>;
@@ -26,7 +26,7 @@ export function sessionCookie(res: Response): string {
 }
 
 /** Resets the test database and starts the API on a random port. */
-export async function createTestApp(): Promise<TestApp> {
+export async function createTestApp(env: Readonly<Record<string, string>> = {}): Promise<TestApp> {
   const url = process.env.TEST_DATABASE_URL;
   if (!url) throw new Error("TEST_DATABASE_URL is not set");
   if (!new URL(url).pathname.endsWith("_test")) {
@@ -35,6 +35,9 @@ export async function createTestApp(): Promise<TestApp> {
   process.env.DATABASE_URL = url;
   process.env.AUTH_SECRET_KEY = randomBytes(32).toString("base64");
   delete process.env.COOKIE_SECURE;
+  // Tests log in far more often than people; the rate limit has its own test.
+  process.env.AUTH_RATE_LIMIT = "10000";
+  Object.assign(process.env, env);
 
   const admin = new pg.Client({ connectionString: url });
   await admin.connect();
@@ -55,6 +58,7 @@ export async function createTestApp(): Promise<TestApp> {
         headers: {
           ...(options.body === undefined ? {} : { "content-type": "application/json" }),
           ...(options.cookie ? { cookie: options.cookie } : {}),
+          ...options.headers,
         },
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
       }),

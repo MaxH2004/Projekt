@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
-import type { ErrorCode, LoginRequest, MeResponse, RegisterRequest, TotpSetupResponse } from "@hv/contracts";
+import type { ErrorCode, LoginRequest, MeResponse, RecoveryCodesResponse, RegisterRequest, TotpSetupResponse } from "@hv/contracts";
 import { enterTenant, seedChartOfAccounts, SKR04_RENTAL_2026, withIdentity } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
@@ -24,8 +24,21 @@ export interface NewSession {
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
+const AUTH_WINDOW_MINUTES = 15;
+const RECOVERY_CODE_COUNT = 10;
+// Without 0/O and 1/I, so codes can be read aloud and typed from paper.
+const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 const hashToken = (token: string): Buffer => createHash("sha256").update(token).digest();
+const normalizeRecoveryCode = (code: string): string => code.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const hashRecoveryCode = (userId: string, code: string): Buffer =>
+  createHash("sha256").update(`${userId}:${normalizeRecoveryCode(code)}`).digest();
+
+/** Ten characters from a 32-letter alphabet: 50 random bits, shown as XXXXX-XXXXX. */
+function newRecoveryCode(): string {
+  const chars = [...randomBytes(10)].map((b) => RECOVERY_ALPHABET[b & 31]).join("");
+  return `${chars.slice(0, 5)}-${chars.slice(5)}`;
+}
 
 @Injectable()
 export class IdentityService {
@@ -38,6 +51,28 @@ export class IdentityService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {
     this.box = new SecretBox(config.authSecretKey);
+  }
+
+  /**
+   * Counts a request to an authentication route for the client address and
+   * refuses it with `rate_limited` above the limit. Runs in its own
+   * transaction, so the count holds even when the request itself fails.
+   */
+  async throttle(ip: string): Promise<void> {
+    const allowed = await withIdentity(this.pool, async (c) => {
+      const recent = Number(
+        (
+          await c.query<{ n: string }>("SELECT count(*) AS n FROM auth_attempt WHERE ip = $1 AND at > now() - make_interval(mins => $2)", [
+            ip,
+            AUTH_WINDOW_MINUTES,
+          ])
+        ).rows[0]!.n,
+      );
+      if (recent >= this.config.authAttemptsPerWindow) return false;
+      await c.query("INSERT INTO auth_attempt (ip) VALUES ($1)", [ip]);
+      return true;
+    });
+    if (!allowed) throw new ApiError("rate_limited");
   }
 
   /** Creates the organization with its first user and chart of accounts, and logs the user in. */
@@ -97,17 +132,16 @@ export class IdentityService {
       }
 
       if (user.totp_enabled_at && user.totp_secret) {
-        if (!input.totpCode) return "totp_required";
-        const lastStep = user.totp_last_step === null ? null : Number(user.totp_last_step);
-        const step = verifyTotp(this.box.open(user.totp_secret), input.totpCode, this.now(), lastStep);
-        if (step === null) {
+        const code = input.totpCode ?? input.recoveryCode;
+        if (!code) return "totp_required";
+        if (!(await this.checkSecondFactor(c, user.id, user.totp_secret, user.totp_last_step, code))) {
           await this.recordFailure(c, user.id);
           return "invalid_totp";
         }
-        await c.query("UPDATE app_user SET totp_last_step = $2 WHERE id = $1", [user.id, step]);
       }
 
       await c.query("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
+      await c.query("DELETE FROM session WHERE user_id = $1 AND expires_at <= now()", [user.id]);
       const membership = (
         await c.query<{ tenant_id: string }>("SELECT tenant_id FROM membership WHERE user_id = $1 ORDER BY created_at LIMIT 1", [user.id])
       ).rows[0];
@@ -166,17 +200,87 @@ export class IdentityService {
     return { secret, uri: otpauthUri(secret, email, this.config.totpIssuer) };
   }
 
-  async enableTotp(auth: AuthContext, code: string): Promise<void> {
-    const error = await withIdentity(this.pool, async (c): Promise<ErrorCode | null> => {
+  /** Switches two-factor authentication on and returns the first recovery codes. */
+  async enableTotp(auth: AuthContext, code: string): Promise<RecoveryCodesResponse> {
+    const result = await withIdentity(this.pool, async (c): Promise<ErrorCode | RecoveryCodesResponse> => {
       const user = (await c.query<{ totp_secret: string | null; enabled: boolean }>("SELECT totp_secret, totp_enabled_at IS NOT NULL AS enabled FROM app_user WHERE id = $1 FOR UPDATE", [auth.userId])).rows[0]!;
       if (user.enabled) return "totp_already_enabled";
       if (!user.totp_secret) return "totp_not_set_up";
       const step = verifyTotp(this.box.open(user.totp_secret), code, this.now(), null);
       if (step === null) return "invalid_totp";
       await c.query("UPDATE app_user SET totp_enabled_at = now(), totp_last_step = $2 WHERE id = $1", [auth.userId, step]);
+      return { recoveryCodes: await this.replaceRecoveryCodes(c, auth.userId) };
+    });
+    if (typeof result === "string") throw new ApiError(result);
+    return result;
+  }
+
+  /** New recovery codes; all earlier ones stop working. Needs a current TOTP code or an unused recovery code. */
+  async regenerateRecoveryCodes(auth: AuthContext, code: string): Promise<RecoveryCodesResponse> {
+    const result = await withIdentity(this.pool, async (c): Promise<ErrorCode | RecoveryCodesResponse> => {
+      const user = await this.lockUser(c, auth.userId);
+      if (!user.totp_enabled_at || !user.totp_secret) return "totp_not_set_up";
+      if (!(await this.checkSecondFactor(c, auth.userId, user.totp_secret, user.totp_last_step, code))) return "invalid_totp";
+      return { recoveryCodes: await this.replaceRecoveryCodes(c, auth.userId) };
+    });
+    if (typeof result === "string") throw new ApiError(result);
+    return result;
+  }
+
+  /** Switches two-factor authentication off. Needs the password and a TOTP or recovery code. */
+  async disableTotp(auth: AuthContext, password: string, code: string): Promise<void> {
+    const error = await withIdentity(this.pool, async (c): Promise<ErrorCode | null> => {
+      const user = await this.lockUser(c, auth.userId);
+      if (!user.totp_enabled_at || !user.totp_secret) return "totp_not_set_up";
+      if (!(await verifyPassword(password, user.password_hash))) return "invalid_credentials";
+      if (!(await this.checkSecondFactor(c, auth.userId, user.totp_secret, user.totp_last_step, code))) return "invalid_totp";
+      await c.query("UPDATE app_user SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = $1", [auth.userId]);
+      await c.query("DELETE FROM recovery_code WHERE user_id = $1", [auth.userId]);
       return null;
     });
     if (error) throw new ApiError(error);
+  }
+
+  private async lockUser(
+    c: pg.PoolClient,
+    userId: string,
+  ): Promise<{ password_hash: string; totp_secret: string | null; totp_enabled_at: Date | null; totp_last_step: string | null }> {
+    return (
+      await c.query<{ password_hash: string; totp_secret: string | null; totp_enabled_at: Date | null; totp_last_step: string | null }>(
+        "SELECT password_hash, totp_secret, totp_enabled_at, totp_last_step FROM app_user WHERE id = $1 FOR UPDATE",
+        [userId],
+      )
+    ).rows[0]!;
+  }
+
+  /**
+   * Checks a second factor: six digits are a TOTP code (each time step is
+   * accepted once), anything else is a recovery code, which is used up.
+   */
+  private async checkSecondFactor(c: pg.PoolClient, userId: string, sealedSecret: string, lastStepText: string | null, code: string): Promise<boolean> {
+    const trimmed = code.trim();
+    if (/^\d{6}$/.test(trimmed)) {
+      const lastStep = lastStepText === null ? null : Number(lastStepText);
+      const step = verifyTotp(this.box.open(sealedSecret), trimmed, this.now(), lastStep);
+      if (step === null) return false;
+      await c.query("UPDATE app_user SET totp_last_step = $2 WHERE id = $1", [userId, step]);
+      return true;
+    }
+    const used = await c.query(
+      "UPDATE recovery_code SET used_at = now() WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL RETURNING id",
+      [userId, hashRecoveryCode(userId, trimmed)],
+    );
+    return (used.rowCount ?? 0) === 1;
+  }
+
+  private async replaceRecoveryCodes(c: pg.PoolClient, userId: string): Promise<string[]> {
+    await c.query("DELETE FROM recovery_code WHERE user_id = $1", [userId]);
+    const codes = Array.from({ length: RECOVERY_CODE_COUNT }, newRecoveryCode);
+    await c.query("INSERT INTO recovery_code (user_id, code_hash) SELECT $1, h FROM unnest($2::bytea[]) AS h", [
+      userId,
+      codes.map((code) => hashRecoveryCode(userId, code)),
+    ]);
+    return codes;
   }
 
   private async createSession(c: pg.PoolClient, userId: string, tenantId: string): Promise<NewSession> {

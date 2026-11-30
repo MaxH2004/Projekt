@@ -22,7 +22,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
         </label>
         <label>
           {t("field.totpCode")}
-          <input name="totpCode" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" />
+          <input name="totpCode" autoComplete="one-time-code" />
           <small className="muted">{t("auth.totpHint")}</small>
         </label>
         <button type="submit">{t("auth.login")}</button>

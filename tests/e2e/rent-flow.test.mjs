@@ -4,7 +4,7 @@
 // Needs built apps (`pnpm build`) and TEST_DATABASE_URL (name ending in _test;
 // the schema is reset). Run with `pnpm e2e`.
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -29,6 +29,19 @@ const OWN_IBAN = "DE89370400440532013000";
 const TENANT_IBAN = "DE02120300000000202051";
 
 const children = [];
+
+/** RFC 6238 code for a base32 secret, computed independently of the API's implementation. */
+function totp(secret, now = Date.now()) {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  let bits = "";
+  for (const ch of secret.replace(/=+$/, "")) bits += alphabet.indexOf(ch).toString(2).padStart(5, "0");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(now / 30_000)));
+  const hmac = createHmac("sha1", key).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 15;
+  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
+}
 let browser;
 
 function start(command, args, options) {
@@ -170,6 +183,7 @@ test("a landlord records a tenancy and assigns a rent payment", async () => {
   // Undo the assignment: everything is open again.
   await page.goto("/bank/transactions?status=assigned");
   await page.getByRole("button", { name: "Rückgängig" }).click();
+  await page.getByText("Keine Kontobewegungen.").waitFor();
   await page.goto("/open-items");
   assert.match(await text("main"), /Summe offen: 1\.440,32 €/);
 
@@ -182,5 +196,50 @@ test("a landlord records a tenancy and assigns a rent payment", async () => {
 
   await page.goto(tenancyUrl);
   await page.screenshot({ path: join(root, "tests/e2e/last-run.png"), fullPage: true });
+  await context.close();
+});
+
+test("two-factor login with a recovery code, and security headers", async () => {
+  const context = await browser.newContext({ locale: "de-DE", baseURL: WEB });
+  const page = await context.newPage();
+
+  const response = await page.goto("/login");
+  const headers = response.headers();
+  assert.match(headers["content-security-policy"], /frame-ancestors 'none'/);
+  assert.equal(headers["x-content-type-options"], "nosniff");
+  assert.equal(headers["x-powered-by"], undefined);
+
+  await page.goto("/register");
+  await page.getByLabel("Name (Sie oder Ihre Firma)").fill("Bert");
+  await page.getByLabel("E-Mail").fill("bert@example.com");
+  await page.getByLabel("Passwort").fill("a long enough password");
+  await page.getByRole("button", { name: "Konto anlegen" }).click();
+  await page.waitForURL("**/open-items");
+
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Einrichten" }).click();
+  const secret = await page.locator("code").innerText();
+  await page.getByLabel("Code aus der Authenticator-App").fill(totp(secret));
+  await page.getByRole("button", { name: "Bestätigen und einschalten" }).click();
+  await page.locator(".codes li").first().waitFor();
+  const codes = await page.locator(".codes li").allInnerTexts();
+  assert.equal(codes.length, 10);
+
+  await page.getByRole("button", { name: "Abmelden" }).click();
+  await page.waitForURL("**/login");
+  await page.getByLabel("E-Mail").fill("bert@example.com");
+  await page.getByLabel("Passwort").fill("a long enough password");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await page.getByText("Bitte geben Sie zusätzlich den Code aus Ihrer Authenticator-App ein.").waitFor();
+
+  await page.getByLabel("E-Mail").fill("bert@example.com");
+  await page.getByLabel("Passwort").fill("a long enough password");
+  await page.getByLabel("Code aus der Authenticator-App").fill(codes[0]);
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await page.waitForURL("**/open-items");
+
+  // The audit log shows the chart of accounts created at registration.
+  await page.goto("/settings/audit-log");
+  await page.getByText("INSERT account").first().waitFor();
   await context.close();
 });

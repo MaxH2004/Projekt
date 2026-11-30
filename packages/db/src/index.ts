@@ -19,3 +19,4 @@ export {
   type TenancyAssignmentResult,
   type UnitUsage,
 } from "./finance.js";
+export { cleanUpIdentity } from "./maintenance.js";

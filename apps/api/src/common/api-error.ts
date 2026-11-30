@@ -12,6 +12,7 @@ const STATUS: Record<ErrorCode, number> = {
   totp_not_set_up: 409,
   totp_already_enabled: 409,
   email_taken: 409,
+  rate_limited: 429,
   not_found: 404,
   conflict: 409,
   invalid_bank_file: 400,

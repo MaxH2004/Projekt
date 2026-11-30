@@ -20,11 +20,12 @@ async function startSession(res: Response, back: string): Promise<never> {
 }
 
 export async function login(form: FormData): Promise<void> {
+  // One field for both: six digits are a TOTP code, anything else a recovery code.
   const code = field(form, "totpCode");
   const res = await apiRaw("POST", "/auth/login", {
     email: field(form, "email"),
     password: form.get("password") ?? "",
-    ...(code ? { totpCode: code } : {}),
+    ...(code ? (/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) : {}),
   });
   await startSession(res, "/login");
 }

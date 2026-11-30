@@ -3,6 +3,7 @@ import { idSchema } from "@hv/contracts";
 import { withTenant } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "./api-error.js";
+import { currentActor } from "./request-context.js";
 import { PG_POOL } from "./tokens.js";
 
 /** Access to tenant data. Every call is one transaction limited to the given tenant. */
@@ -17,7 +18,12 @@ export class TenantDb {
    */
   async run<T>(tenantId: string, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
     try {
-      return await withTenant(this.pool, tenantId, fn);
+      return await withTenant(this.pool, tenantId, async (client) => {
+        // The audit log triggers record this user; without one the change counts as the system's.
+        const userId = currentActor()?.userId;
+        if (userId) await client.query("SELECT set_config('app.user_id', $1, true)", [userId]);
+        return fn(client);
+      });
     } catch (err) {
       const code = typeof err === "object" && err !== null ? (err as { code?: string }).code : undefined;
       const detail = String((err as { detail?: string }).detail ?? "");

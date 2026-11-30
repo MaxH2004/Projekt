@@ -19,11 +19,25 @@ export const loginRequestSchema = z.object({
   // No length rule on login: old passwords must stay usable if the rule changes.
   password: z.string().min(1).max(200),
   totpCode: totpCodeSchema.optional(),
+  /** Instead of a TOTP code: one of the recovery codes, each usable once. */
+  recoveryCode: z.string().trim().min(1).max(40).optional(),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
 export const totpEnableRequestSchema = z.object({ code: totpCodeSchema });
 export type TotpEnableRequest = z.infer<typeof totpEnableRequestSchema>;
+
+/** A current TOTP code or a recovery code proves the second factor. */
+const secondFactorSchema = z.string().trim().min(6).max(40);
+
+/** New recovery codes replace all earlier ones. */
+export const recoveryCodesRequestSchema = z.object({ code: secondFactorSchema });
+export interface RecoveryCodesResponse {
+  /** Shown once; only hashes are stored. */
+  readonly recoveryCodes: readonly string[];
+}
+
+export const totpDisableRequestSchema = z.object({ password: z.string().min(1).max(200), code: secondFactorSchema });
 
 export interface MeResponse {
   readonly userId: string;

@@ -12,6 +12,7 @@ export const ERROR_CODES = [
   "totp_not_set_up",
   "totp_already_enabled",
   "email_taken",
+  "rate_limited",
   "not_found",
   "conflict",
   "invalid_bank_file",

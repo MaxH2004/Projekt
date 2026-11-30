@@ -121,6 +121,7 @@ describe("two-factor authentication", () => {
   let cookie: string;
   let secret: string;
   let clock: number;
+  let recoveryCodes: string[];
 
   beforeAll(async () => {
     cookie = sessionCookie(await register({ ...dora, organizationName: "Dora" }));
@@ -151,7 +152,10 @@ describe("two-factor authentication", () => {
 
   it("is required at login once enabled", async () => {
     const enable = await api.request("POST", "/auth/totp/enable", { cookie, body: { code: totpCode(secret, timeStep(clock)) } });
-    expect(enable.status).toBe(204);
+    expect(enable.status).toBe(200);
+    recoveryCodes = ((await enable.json()) as { recoveryCodes: string[] }).recoveryCodes;
+    expect(recoveryCodes).toHaveLength(10);
+    for (const c of recoveryCodes) expect(c).toMatch(/^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/);
     expect((await (await api.request("GET", "/auth/me", { cookie })).json()).totpEnabled).toBe(true);
 
     const withoutCode = await login(dora);
@@ -170,5 +174,40 @@ describe("two-factor authentication", () => {
 
   it("cannot be set up again once enabled", async () => {
     expect(await code(await api.request("POST", "/auth/totp/setup", { cookie }))).toBe("totp_already_enabled");
+  });
+
+  it("accepts each recovery code once, in any spelling, and stores only hashes", async () => {
+    expect((await login({ ...dora, recoveryCode: recoveryCodes[0] })).status).toBe(204);
+    expect(await code(await login({ ...dora, recoveryCode: recoveryCodes[0] }))).toBe("invalid_totp");
+    expect((await login({ ...dora, recoveryCode: ` ${recoveryCodes[1]!.toLowerCase().replace("-", " ")} ` })).status).toBe(204);
+    const rows = await api.sql<{ total: number; used: number; plain: number }>(
+      `SELECT count(*)::int AS total, count(used_at)::int AS used,
+              count(*) FILTER (WHERE encode(code_hash, 'escape') LIKE '%' || $1 || '%')::int AS plain
+       FROM recovery_code r JOIN app_user u ON u.id = r.user_id WHERE u.email = 'dora@example.com'`,
+      [recoveryCodes[2]!.replace("-", "")],
+    );
+    expect(rows[0]).toEqual({ total: 10, used: 2, plain: 0 });
+  });
+
+  it("replaces the recovery codes when asked with a current code", async () => {
+    expect(await code(await api.request("POST", "/auth/totp/recovery-codes", { cookie, body: { code: "000000" } }))).toBe("invalid_totp");
+    clock += 30_000;
+    const res = await api.request("POST", "/auth/totp/recovery-codes", { cookie, body: { code: totpCode(secret, timeStep(clock)) } });
+    expect(res.status).toBe(200);
+    const fresh = ((await res.json()) as { recoveryCodes: string[] }).recoveryCodes;
+    expect(fresh).toHaveLength(10);
+    expect(await code(await login({ ...dora, recoveryCode: recoveryCodes[2] }))).toBe("invalid_totp");
+    recoveryCodes = fresh;
+  });
+
+  it("is switched off only with password and second factor", async () => {
+    const disable = (body: object) => api.request("POST", "/auth/totp/disable", { cookie, body });
+    expect(await code(await disable({ password: "wrong password 123", code: recoveryCodes[0] }))).toBe("invalid_credentials");
+    expect(await code(await disable({ password, code: "ABCDE-FGHJK" }))).toBe("invalid_totp");
+    expect((await disable({ password, code: recoveryCodes[0] })).status).toBe(204);
+    expect((await (await api.request("GET", "/auth/me", { cookie })).json()).totpEnabled).toBe(false);
+    expect((await login(dora)).status).toBe(204);
+    expect(await api.sql("SELECT 1 FROM recovery_code r JOIN app_user u ON u.id = r.user_id WHERE u.email = 'dora@example.com'")).toEqual([]);
+    expect(await code(await disable({ password, code: "123456" }))).toBe("totp_not_set_up");
   });
 });

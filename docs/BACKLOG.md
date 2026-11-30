@@ -25,17 +25,20 @@ Last full review: 2026-11-16.
 
 - No e-mail verification on registration.
 - No password reset, no password or e-mail change.
-- No recovery codes for two-factor authentication and no way to switch it off.
-  A user who loses the authenticator is locked out.
 - Registration reveals whether an e-mail address is already registered.
-- The login lock (5 failures, 15 minutes) lets a third party lock an account.
-  No rate limit per IP address on any route.
-- CSRF protection relies on `SameSite=Lax` alone. No security headers, no CORS
-  configuration.
-- No audit log. The plan requires one for changes to financial data from
-  stage 1.
-- Sessions are never cleaned up after they expire.
-- No penetration test, no dependency or secret scanning in CI.
+- The login lock (5 failures, 15 minutes) still lets a third party lock an
+  account; the rate limit per address (ADR 0004) only slows this down.
+- The rate limit covers authentication routes only. Other routes need a
+  session, but have no limit per client.
+- The content security policy allows inline scripts (Next.js hydration);
+  nonces would need per-request rendering of every page.
+- The audit log covers financial tables only (see ADR 0004), not master data
+  such as persons and properties, and shows records by id, not by name.
+- Losing both the authenticator and the recovery codes still locks the user
+  out; recovery needs e-mail or support.
+- No penetration test. No secret scanning in CI (GitHub's secret scanning is a
+  repository setting); dependency updates come from Dependabot, `pnpm audit`
+  runs in CI without failing the build.
 
 ## 3. Simplifications in what exists
 

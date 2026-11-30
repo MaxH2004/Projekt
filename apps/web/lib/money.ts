@@ -40,3 +40,8 @@ export function parseEuroToCents(input: string): number | null {
 export function formatHundredths(value: number, locale: Locale): string {
   return new Intl.NumberFormat(FORMAT_LOCALE[locale], { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value / 100);
 }
+
+/** Formats an ISO timestamp in German time for the locale. */
+export function formatDateTime(iso: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(FORMAT_LOCALE[locale], { timeZone: "Europe/Berlin", dateStyle: "short", timeStyle: "medium" }).format(new Date(iso));
+}

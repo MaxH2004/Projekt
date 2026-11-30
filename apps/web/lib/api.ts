@@ -1,5 +1,5 @@
 import { ERROR_CODES, type ErrorCode, type ErrorResponse } from "@hv/contracts";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 /**
@@ -32,11 +32,16 @@ function toErrorResponse(value: unknown): ErrorResponse {
 
 export async function apiRaw(method: string, path: string, body?: unknown): Promise<Response> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  // The API limits login attempts per client address. Next.js fills this header from the
+  // connection, or keeps the one set by the reverse proxy in front of it; the API trusts it
+  // only from configured proxies (TRUST_PROXY).
+  const forwardedFor = (await headers()).get("x-forwarded-for");
   return fetch(`${API_URL}${path}`, {
     method,
     headers: {
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(token ? { cookie: `${SESSION_COOKIE}=${token}` } : {}),
+      ...(forwardedFor ? { "x-forwarded-for": forwardedFor } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",

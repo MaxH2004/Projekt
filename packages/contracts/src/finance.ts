@@ -134,3 +134,16 @@ export interface TransactionPosting {
 export interface UndoResult {
   readonly reversalEntryIds: readonly string[];
 }
+
+// --- Audit log ---
+
+export interface AuditEntry {
+  readonly id: string;
+  readonly at: string;
+  /** null = done by the system (the worker). */
+  readonly userId: string | null;
+  readonly tableName: string;
+  readonly operation: "INSERT" | "UPDATE" | "DELETE";
+  readonly rowId: string;
+  readonly data: Readonly<Record<string, unknown>>;
+}
