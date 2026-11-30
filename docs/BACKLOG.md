@@ -40,8 +40,10 @@ sessions deleted at login and by `deleteExpiredSessions`.
   `TRUST_PROXY` is set, which the deployment must do (the web app forwards the
   header it receives). Limits are counted in the database, so all API
   processes share them; every counted request costs one write.
-- The interface's Content-Security-Policy does not restrict scripts; Next.js
-  inlines scripts and would need a nonce per request.
+- The interface's Content-Security-Policy limits everything to the own
+  origin but allows inline scripts and styles; Next.js inlines its own and a
+  nonce would need per-request rendering. An injected inline script could run
+  but cannot load code from or send data to other hosts.
 - CSRF protection: `SameSite=Lax` cookies plus the origin check of Next.js
   server actions; the API itself has no CSRF token.
 - The data export reads each table with its own snapshot; changes during an

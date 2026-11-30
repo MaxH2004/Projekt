@@ -45,8 +45,12 @@ The roles:
 | `FILE_STORAGE`, `FILE_STORAGE_DIR` | API | Uploaded files: `local` with a directory (a volume in the container), `none` to refuse uploads. `s3` is prepared but not connected. |
 | `WORKER_INTERVAL_MINUTES` | worker | How often the jobs run (default 60). |
 
-The reverse proxy in front of the web interface must set `X-Forwarded-For`;
-the web server passes it on to the API.
+The reverse proxy in front of the web interface must set or append
+`X-Forwarded-For` (nginx: `proxy_set_header X-Forwarded-For
+$proxy_add_x_forwarded_for;`, Caddy does it by default); the web server passes
+it on to the API, which takes the address the nearest untrusted hop reported.
+Never publish the web interface without such a proxy: a client could then
+send its own `X-Forwarded-For` and choose the address it is rate-limited by.
 
 ## Whole stack with Docker Compose
 
