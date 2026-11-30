@@ -261,6 +261,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
       <div className="columns">
         <details className="card">
           <summary>{t("tenancies.changeRent")}</summary>
+          <p className="muted small">{t("tenancies.changeRentHint")}</p>
           <Form action={changeRent.bind(null, id)} submit={t("action.save")}>
             <Field label={t("field.component")}>
               <select name="kind">

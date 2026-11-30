@@ -492,5 +492,6 @@
   "proration.thirty_days": "1/30 par jour",
   "tenancies.prorationHint": "Comment le bail calcule une entrée, une sortie ou un changement de loyer en cours de mois.",
   "tenancies.prorationChangeHint": "Les appels déjà générés sont corrigés automatiquement ; un trop-perçu devient un avoir.",
-  "buildings.stateMissing": "Land manquant : tant qu’il n’est pas saisi sous « Modifier l'adresse », les jours fériés de tous les Länder comptent pour l’échéance du loyer."
+  "buildings.stateMissing": "Land manquant : tant qu’il n’est pas saisi sous « Modifier l'adresse », les jours fériés de tous les Länder comptent pour l’échéance du loyer.",
+  "tenancies.changeRentHint": "S'applique à partir du jour choisi ; les appels déjà générés sont corrigés, un trop-perçu devient un avoir. Une date passée sert uniquement à corriger une saisie erronée : une augmentation de loyer n'a en principe pas d'effet rétroactif."
 }
