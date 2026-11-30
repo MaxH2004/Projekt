@@ -28,14 +28,14 @@ export class IdentityController {
 
   @Post("register")
   async register(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
-    this.limiter.hit("register", clientOf(req));
+    await this.limiter.hit("register", clientOf(req));
     this.setCookie(res, await this.identity.register(parseBody(registerRequestSchema, body)));
   }
 
   @Post("login")
   @HttpCode(204)
   async login(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
-    this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("credentials", clientOf(req));
     this.setCookie(res, await this.identity.login(parseBody(loginRequestSchema, body)));
   }
 
@@ -43,7 +43,7 @@ export class IdentityController {
   @HttpCode(204)
   @UseGuards(SessionGuard)
   async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
-    this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("credentials", clientOf(req));
     const input = parseBody(passwordChangeSchema, body);
     await this.identity.changePassword(req.auth!, req.sessionToken!, input.currentPassword, input.newPassword);
   }
@@ -52,7 +52,7 @@ export class IdentityController {
   @HttpCode(204)
   @UseGuards(SessionGuard)
   async changeEmail(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
-    this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("credentials", clientOf(req));
     const input = parseBody(emailChangeSchema, body);
     await this.identity.changeEmail(req.auth!, input.password, input.email);
   }
@@ -97,7 +97,7 @@ export class IdentityController {
   @HttpCode(204)
   @UseGuards(SessionGuard)
   async disableTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
-    this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("credentials", clientOf(req));
     const { password, ...factor } = parseBody(secondFactorConfirmSchema, body);
     await this.identity.disableTotp(req.auth!, password, factor);
   }
@@ -105,8 +105,8 @@ export class IdentityController {
   @Post("totp/recovery-codes")
   @HttpCode(200)
   @UseGuards(SessionGuard)
-  regenerateRecoveryCodes(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<RecoveryCodesResponse> {
-    this.limiter.hit("credentials", clientOf(req));
+  async regenerateRecoveryCodes(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<RecoveryCodesResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
     const { password, ...factor } = parseBody(secondFactorConfirmSchema, body);
     return this.identity.regenerateRecoveryCodes(req.auth!, password, factor);
   }

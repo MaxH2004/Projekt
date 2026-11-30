@@ -15,4 +15,4 @@ export {
   type SettlementUnit,
   type StatementLine,
 } from "./operating-costs.js";
-export { monthlyCharges, monthPeriod, type ComponentVersion, type MonthlyCharge } from "./rent.js";
+export { monthlyCharges, monthPeriod, PRORATION_METHODS, type ComponentVersion, type MonthlyCharge, type ProrationMethod } from "./rent.js";

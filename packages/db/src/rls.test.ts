@@ -11,7 +11,7 @@ let unitA: string;
 
 beforeAll(async () => {
   const seed = await resetDatabase(pool);
-  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql"]);
+  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql", "0017_rate_limit.sql", "0018_building_state.sql", "0019_unit_usage_and_proration.sql", "0020_charge_corrections.sql"]);
   tenantA = seed.a.org;
   tenantB = seed.b.org;
   unitA = seed.a.unit;
@@ -22,6 +22,43 @@ afterAll(() => pool.end());
 describe("migrations", () => {
   it("apply only once", async () => {
     expect(await asAdmin((admin) => migrate(admin))).toEqual([]);
+  });
+
+  it("store a checksum for every applied file", async () => {
+    const rows = await asAdmin((admin) => admin.query("SELECT count(*)::int AS n FROM schema_migration WHERE checksum IS NULL OR checksum !~ '^[0-9a-f]{64}$'"));
+    expect(rows.rows[0].n).toBe(0);
+  });
+
+  it("refuse to run when an applied file was changed", async () => {
+    const original = (await asAdmin((admin) => admin.query("SELECT checksum FROM schema_migration WHERE name = '0001_init.sql'"))).rows[0].checksum;
+    await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = repeat('0', 64) WHERE name = '0001_init.sql'"));
+    try {
+      await expect(asAdmin((admin) => migrate(admin))).rejects.toThrow("0001_init.sql was changed");
+    } finally {
+      await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = $1 WHERE name = '0001_init.sql'", [original]));
+    }
+  });
+
+  it("refuse to run when an applied file is missing", async () => {
+    await asAdmin((admin) => admin.query("INSERT INTO schema_migration (name, checksum) VALUES ('0000_gone.sql', repeat('0', 64))"));
+    try {
+      await expect(asAdmin((admin) => migrate(admin))).rejects.toThrow("0000_gone.sql was applied but its file is missing");
+    } finally {
+      await asAdmin((admin) => admin.query("DELETE FROM schema_migration WHERE name = '0000_gone.sql'"));
+    }
+  });
+
+  it("fill in checksums recorded before they existed", async () => {
+    await asAdmin((admin) => admin.query("UPDATE schema_migration SET checksum = NULL WHERE name = '0002_tenancy.sql'"));
+    expect(await asAdmin((admin) => migrate(admin))).toEqual([]);
+    const rows = await asAdmin((admin) => admin.query("SELECT checksum FROM schema_migration WHERE name = '0002_tenancy.sql'"));
+    expect(rows.rows[0].checksum).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("run one at a time", async () => {
+    // Two runs at once: the advisory lock makes the second wait and then find nothing to do.
+    const results = await Promise.all([asAdmin((admin) => migrate(admin)), asAdmin((admin) => migrate(admin))]);
+    expect(results).toEqual([[], []]);
   });
 });
 

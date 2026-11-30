@@ -1,13 +1,15 @@
 import { Injectable } from "@nestjs/common";
-import type { Building, Property, Unit, UnitAreaVersion } from "@hv/contracts";
+import type { Building, FederalState, Property, Unit, UnitAreaVersion, UnitUsage } from "@hv/contracts";
 import { setValueFrom } from "@hv/db";
 import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
 
 const PROPERTY = `id, name, ownership_form AS "ownershipForm"`;
-const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city`;
+type BuildingInput = { street: string; postalCode: string; city: string; state?: FederalState | null };
+
+const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city, state`;
 // The area valid today; versions are kept in unit_area.
-const UNIT = `u.id, u.building_id AS "buildingId", u.label,
+const UNIT = `u.id, u.building_id AS "buildingId", u.label, u.usage,
   (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> current_date) AS "areaCentiSqm"`;
 
 @Injectable()
@@ -43,26 +45,27 @@ export class PropertyService {
     });
   }
 
-  createBuilding(tenantId: string, propertyId: string, input: { street: string; postalCode: string; city: string }): Promise<Building> {
+  createBuilding(tenantId: string, propertyId: string, input: BuildingInput): Promise<Building> {
     return this.db.run(tenantId, async (c) =>
       (
         await c.query<Building>(
-          `INSERT INTO building (tenant_id, property_id, street, postal_code, city) VALUES ($1, $2, $3, $4, $5) RETURNING ${BUILDING}`,
-          [tenantId, propertyId, input.street, input.postalCode, input.city],
+          `INSERT INTO building (tenant_id, property_id, street, postal_code, city, state) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${BUILDING}`,
+          [tenantId, propertyId, input.street, input.postalCode, input.city, input.state ?? null],
         )
       ).rows[0]!,
     );
   }
 
-  updateBuilding(tenantId: string, id: string, input: { street: string; postalCode: string; city: string }): Promise<Building> {
+  updateBuilding(tenantId: string, id: string, input: BuildingInput): Promise<Building> {
     return this.db.run(tenantId, async (c) =>
       found(
         (
-          await c.query<Building>(`UPDATE building SET street = $2, postal_code = $3, city = $4 WHERE id = $1 RETURNING ${BUILDING}`, [
+          await c.query<Building>(`UPDATE building SET street = $2, postal_code = $3, city = $4, state = $5 WHERE id = $1 RETURNING ${BUILDING}`, [
             id,
             input.street,
             input.postalCode,
             input.city,
+            input.state ?? null,
           ])
         ).rows[0],
       ),
@@ -82,18 +85,29 @@ export class PropertyService {
     });
   }
 
-  createUnit(tenantId: string, buildingId: string, input: { label: string; area?: { areaCentiSqm: number; validFrom: string } }): Promise<Unit> {
+  createUnit(
+    tenantId: string,
+    buildingId: string,
+    input: { label: string; usage: UnitUsage; area?: { areaCentiSqm: number; validFrom: string } },
+  ): Promise<Unit> {
     return this.db.run(tenantId, async (c) => {
-      const id = (await c.query<{ id: string }>("INSERT INTO unit (tenant_id, building_id, label) VALUES ($1, $2, $3) RETURNING id", [tenantId, buildingId, input.label]))
-        .rows[0]!.id;
+      const id = (
+        await c.query<{ id: string }>("INSERT INTO unit (tenant_id, building_id, label, usage) VALUES ($1, $2, $3, $4) RETURNING id", [
+          tenantId,
+          buildingId,
+          input.label,
+          input.usage,
+        ])
+      ).rows[0]!.id;
       if (input.area) await this.writeArea(c, tenantId, id, input.area);
       return this.readUnit(c, id);
     });
   }
 
-  updateUnit(tenantId: string, id: string, input: { label: string }): Promise<Unit> {
+  /** A new usage applies to postings made from then on; earlier entries stay as they were booked. */
+  updateUnit(tenantId: string, id: string, input: { label: string; usage?: UnitUsage }): Promise<Unit> {
     return this.db.run(tenantId, async (c) => {
-      found((await c.query("UPDATE unit SET label = $2 WHERE id = $1 RETURNING id", [id, input.label])).rows[0]);
+      found((await c.query("UPDATE unit SET label = $2, usage = coalesce($3, usage) WHERE id = $1 RETURNING id", [id, input.label, input.usage ?? null])).rows[0]);
       return this.readUnit(c, id);
     });
   }

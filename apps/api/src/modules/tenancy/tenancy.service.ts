@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import type { Person, RentComponentKind, Tenancy } from "@hv/contracts";
-import { setValueFrom } from "@hv/db";
+import type { Person, ProrationMethod, RentComponentKind, Tenancy } from "@hv/contracts";
+import { correctCharges, setValueFrom, todayInGermany } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
@@ -16,6 +16,7 @@ export interface TenancyInput {
   startDate: string;
   endDate?: string | null;
   rentType: Tenancy["rentType"];
+  proration: Tenancy["proration"];
   personIds: string[];
   baseRentCents: number;
   operatingCostAdvanceCents: number;
@@ -81,9 +82,9 @@ export class TenancyService {
       found((await c.query("SELECT 1 FROM unit WHERE id = $1 FOR SHARE", [input.unitId])).rows[0]);
       const id = (
         await c.query<{ id: string }>(
-          `INSERT INTO tenancy (tenant_id, unit_id, term, rent_type)
-           VALUES ($1, $2, daterange($3::date, $4::date + 1), $5) RETURNING id`,
-          [tenantId, input.unitId, input.startDate, input.endDate ?? null, input.rentType],
+          `INSERT INTO tenancy (tenant_id, unit_id, term, rent_type, proration)
+           VALUES ($1, $2, daterange($3::date, $4::date + 1), $5, $6) RETURNING id`,
+          [tenantId, input.unitId, input.startDate, input.endDate ?? null, input.rentType, input.proration],
         )
       ).rows[0]!.id;
       for (const personId of input.personIds) {
@@ -109,6 +110,7 @@ export class TenancyService {
   /**
    * Sets the last day of the tenancy. Rent and occupant values after that day
    * are removed or cut off, so nothing remains dated beyond the tenancy.
+   * Charges already created are corrected.
    */
   endTenancy(tenantId: string, id: string, endDate: string): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
@@ -123,6 +125,7 @@ export class TenancyService {
           [id, endDate],
         );
       }
+      await correctCharges(c, tenantId, id, todayInGermany());
       return found((await this.read(c, "t.id = $2", [endDate, id]))[0]);
     });
   }
@@ -165,13 +168,24 @@ export class TenancyService {
     });
   }
 
-  /** Changes one rent component from `validFrom` on; earlier amounts stay as they were. */
+  /** Changes one rent component from `validFrom` on; earlier amounts stay as they were. Charges already created are corrected. */
   changeRent(tenantId: string, id: string, change: { kind: RentComponentKind; amountCents: number; validFrom: string }): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
       const row = found((await c.query<{ inside: boolean }>("SELECT term @> $2::date AS inside FROM tenancy WHERE id = $1 FOR UPDATE", [id, change.validFrom])).rows[0]);
       if (!row.inside) throw new ApiError("validation_failed", ["validFrom"]);
       await this.writeRent(c, tenantId, id, change.kind, change.amountCents, change.validFrom);
+      // Charges already created for months from validFrom on follow the new amount.
+      await correctCharges(c, tenantId, id, todayInGermany());
       return found((await this.read(c, "t.id = $2", [change.validFrom, id]))[0]);
+    });
+  }
+
+  /** Changes how partial months are charged; charges already created are corrected. */
+  setProration(tenantId: string, id: string, proration: ProrationMethod): Promise<Tenancy> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("UPDATE tenancy SET proration = $2 WHERE id = $1 RETURNING id", [id, proration])).rows[0]);
+      await correctCharges(c, tenantId, id, todayInGermany());
+      return found((await this.read(c, "t.id = $2", [todayInGermany(), id]))[0]);
     });
   }
 
@@ -184,7 +198,7 @@ export class TenancyService {
     const rows = (
       await c.query<Omit<Tenancy, "rent"> & { rent: Record<string, string> | null }>(
         `SELECT t.id, t.unit_id AS "unitId", lower(t.term)::text AS "startDate", (upper(t.term) - 1)::text AS "endDate",
-                t.rent_type AS "rentType",
+                t.rent_type AS "rentType", t.proration,
                 (SELECT coalesce(array_agg(p.person_id ORDER BY p.person_id), '{}') FROM tenancy_party p WHERE p.tenancy_id = t.id) AS "personIds",
                 (SELECT jsonb_object_agg(r.kind, r.amount_cents::text) FROM rent_component r WHERE r.tenancy_id = t.id AND r.valid @> $1::date) AS rent,
                 t.deposit_cents::int AS "depositCents", t.deposit_held AS "depositHeld",

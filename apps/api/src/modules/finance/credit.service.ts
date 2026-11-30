@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import { CHARGE_KINDS, type ChargeKind, type CreditRefund, type CreditRefundReason } from "@hv/contracts";
-import { postJournalEntry, reverseJournalEntry } from "@hv/db";
+import type { CreditRefund, CreditRefundReason, UnitUsage } from "@hv/contracts";
+import { applyTenancyCredit, postJournalEntry, reverseJournalEntry } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
@@ -16,8 +16,6 @@ export const CREDIT = `(
   - (SELECT coalesce(sum(r.amount_cents), 0) FROM credit_refund r
      WHERE r.tenancy_id = t.id AND r.reason = 'overpayment' AND r.reversal_entry_id IS NULL))`;
 
-const OPEN = `c.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
-  WHERE a.charge_id = c.id AND p.reversal_entry_id IS NULL), 0)`;
 
 export interface RefundInput {
   tenancyId: string;
@@ -42,65 +40,8 @@ export class CreditService {
    */
   applyCredit(tenantId: string, tenancyId: string, bookingDate: string): Promise<{ appliedCents: number }> {
     return this.db.run(tenantId, async (c) => {
-      const tenancy = await lockTenancy(c, tenancyId);
-      let available = tenancy.creditCents;
-      if (available <= 0) return { appliedCents: 0 };
-
-      const charges = (
-        await c.query<{ id: string; kind: ChargeKind; open: string }>(
-          `SELECT c.id, c.kind, (${OPEN})::text AS open FROM rent_charge c
-           WHERE c.tenancy_id = $1 AND c.cancelled_at IS NULL
-           ORDER BY c.due_date, c.period_month, array_position($2::text[], c.kind), c.id FOR UPDATE OF c`,
-          [tenancyId, CHARGE_KINDS],
-        )
-      ).rows.map((ch) => ({ ...ch, open: Number(ch.open) })).filter((ch) => ch.open > 0);
-      const payments = (
-        await c.query<{ id: string; unallocated: string }>(
-          `SELECT p.id, (p.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a WHERE a.payment_id = p.id), 0))::text AS unallocated
-           FROM payment p WHERE p.tenancy_id = $1 AND p.reversal_entry_id IS NULL ORDER BY p.received_on, p.created_at, p.id FOR UPDATE`,
-          [tenancyId],
-        )
-      ).rows.map((p) => ({ id: p.id, left: Number(p.unallocated) })).filter((p) => p.left > 0);
-
-      // Pair charges with payment credit, oldest of each first, up to the available credit.
-      const byPayment = new Map<string, { chargeId: string; kind: ChargeKind; amountCents: number }[]>();
-      for (const charge of charges) {
-        for (const payment of payments) {
-          if (charge.open === 0 || available === 0) break;
-          const take = Math.min(charge.open, payment.left, available);
-          if (take === 0) continue;
-          byPayment.set(payment.id, [...(byPayment.get(payment.id) ?? []), { chargeId: charge.id, kind: charge.kind, amountCents: take }]);
-          charge.open -= take;
-          payment.left -= take;
-          available -= take;
-        }
-      }
-
-      const accounts = await accountIds(c, [POSTING_ACCOUNTS.tenantCredit, ...Object.values(POSTING_ACCOUNTS.income)]);
-      let applied = 0;
-      for (const [paymentId, allocations] of byPayment) {
-        const total = allocations.reduce((sum, a) => sum + a.amountCents, 0);
-        const income = new Map<string, number>();
-        for (const a of allocations) income.set(POSTING_ACCOUNTS.income[a.kind], (income.get(POSTING_ACCOUNTS.income[a.kind]) ?? 0) + a.amountCents);
-        const entryId = await postJournalEntry(c, tenantId, {
-          bookingDate,
-          description: ENTRY_DESCRIPTION.creditApplied,
-          lines: [
-            { accountId: accounts.get(POSTING_ACCOUNTS.tenantCredit)!, amountCents: BigInt(total), propertyId: tenancy.propertyId },
-            ...[...income].map(([code, cents]) => ({ accountId: accounts.get(code)!, amountCents: -BigInt(cents), propertyId: tenancy.propertyId })),
-          ],
-        });
-        for (const a of allocations) {
-          await c.query(
-            `INSERT INTO payment_allocation (tenant_id, tenancy_id, payment_id, charge_id, amount_cents, journal_entry_id)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [tenantId, tenancyId, paymentId, a.chargeId, a.amountCents, entryId],
-          );
-        }
-        applied += total;
-      }
-      await c.query("SET CONSTRAINTS payment_allocation_within_amounts IMMEDIATE");
-      return { appliedCents: applied };
+      await lockTenancy(c, tenancyId);
+      return { appliedCents: await applyTenancyCredit(c, tenantId, tenancyId, bookingDate) };
     });
   }
 
@@ -176,18 +117,18 @@ export class CreditService {
 }
 
 /** Serialises credit changes of one tenancy and returns its property and credit. */
-export async function lockTenancy(c: pg.PoolClient, tenancyId: string): Promise<{ propertyId: string; creditCents: number }> {
+export async function lockTenancy(c: pg.PoolClient, tenancyId: string): Promise<{ propertyId: string; usage: UnitUsage; creditCents: number }> {
   const row = found(
     (
-      await c.query<{ propertyId: string; credit: string }>(
-        `SELECT b.property_id AS "propertyId", ${CREDIT}::text AS credit FROM tenancy t
+      await c.query<{ propertyId: string; usage: UnitUsage; credit: string }>(
+        `SELECT b.property_id AS "propertyId", u.usage, ${CREDIT}::text AS credit FROM tenancy t
          JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
          WHERE t.id = $1 FOR UPDATE OF t`,
         [tenancyId],
       )
     ).rows[0],
   );
-  return { propertyId: row.propertyId, creditCents: Number(row.credit) };
+  return { propertyId: row.propertyId, usage: row.usage, creditCents: Number(row.credit) };
 }
 
 async function accountIds(c: pg.PoolClient, codes: readonly string[]): Promise<Map<string, string>> {

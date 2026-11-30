@@ -1,4 +1,4 @@
-import { METER_KINDS, METER_MEASURES, type Building, type DocumentInfo, type Meter, type Property, type Unit, type UnitAreaVersion } from "@hv/contracts";
+import { FEDERAL_STATES, METER_KINDS, METER_MEASURES, UNIT_USAGES, type Building, type DocumentInfo, type Meter, type Property, type Unit, type UnitAreaVersion } from "@hv/contracts";
 import { Documents } from "../../../../components/documents";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -53,6 +53,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
         <section className="card" key={b.id}>
           <h2>
             {b.street}, {b.postalCode} {b.city}
+            {b.state ? ` · ${t(`state.${b.state}`)}` : ""}
           </h2>
           {units[i]!.length === 0 ? (
             <p className="muted">{t("units.empty")}</p>
@@ -69,7 +70,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                 {units[i]!.map((u) => (
                   <tr key={u.id}>
                     <td>
-                      {u.label}
+                      {u.label} <span className="muted small">{t(`usage.${u.usage}`)}</span>
                       {meterList(meters.filter((m) => m.unitId === u.id))}
                     </td>
                     <td className="num">{u.areaCentiSqm === null ? "–" : formatArea(u.areaCentiSqm, locale)}</td>
@@ -104,6 +105,15 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                             <Field label={t("field.unitLabel")}>
                               <input name="label" required maxLength={200} defaultValue={u.label} />
                             </Field>
+                            <Field label={t("field.usage")} hint={t("units.usageChangeHint")}>
+                              <select name="usage" defaultValue={u.usage}>
+                                {UNIT_USAGES.map((usage) => (
+                                  <option key={usage} value={usage}>
+                                    {t(`usage.${usage}`)}
+                                  </option>
+                                ))}
+                              </select>
+                            </Field>
                           </Form>
                         </div>
                       </details>
@@ -131,6 +141,18 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
               <Field label={t("field.city")}>
                 <input name="city" required maxLength={200} defaultValue={b.city} />
               </Field>
+              <Field label={t("field.state")} hint={t("buildings.stateHint")}>
+                <select name="state" defaultValue={b.state ?? ""} required>
+                  <option value="" disabled>
+                    {t("field.stateChoose")}
+                  </option>
+                  {FEDERAL_STATES.map((s) => (
+                    <option key={s} value={s}>
+                      {t(`state.${s}`)}
+                    </option>
+                  ))}
+                </select>
+              </Field>
             </Form>
           </details>
           <details>
@@ -138,6 +160,15 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
             <Form action={createUnit.bind(null, id, b.id)} submit={t("action.create")} className="form inline">
               <Field label={t("field.unitLabel")} hint={t("units.labelHint")}>
                 <input name="label" required maxLength={200} />
+              </Field>
+              <Field label={t("field.usage")}>
+                <select name="usage" defaultValue="apartment">
+                  {UNIT_USAGES.map((usage) => (
+                    <option key={usage} value={usage}>
+                      {t(`usage.${usage}`)}
+                    </option>
+                  ))}
+                </select>
               </Field>
               <Field label={t("field.areaSqm")}>
                 <input name="area" inputMode="decimal" data-field="area.areaCentiSqm" />
@@ -161,6 +192,18 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
           </Field>
           <Field label={t("field.city")}>
             <input name="city" required maxLength={200} />
+          </Field>
+          <Field label={t("field.state")} hint={t("buildings.stateHint")}>
+            <select name="state" defaultValue="" required>
+              <option value="" disabled>
+                {t("field.stateChoose")}
+              </option>
+              {FEDERAL_STATES.map((s) => (
+                <option key={s} value={s}>
+                  {t(`state.${s}`)}
+                </option>
+              ))}
+            </select>
           </Field>
         </Form>
       </section>

@@ -1,4 +1,4 @@
-import { RENT_TYPES } from "@hv/contracts";
+import { PRORATION_METHODS, RENT_TYPES } from "@hv/contracts";
 import Link from "next/link";
 import { Field } from "../../../components/field";
 import { Form } from "../../../components/form";
@@ -62,6 +62,15 @@ export default async function TenanciesPage() {
                 {RENT_TYPES.map((type) => (
                   <option key={type} value={type}>
                     {t(`rentType.${type}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label={t("field.proration")} hint={t("tenancies.prorationHint")}>
+              <select name="proration" defaultValue="calendar_days">
+                {PRORATION_METHODS.map((method) => (
+                  <option key={method} value={method}>
+                    {t(`proration.${method}`)}
                   </option>
                 ))}
               </select>

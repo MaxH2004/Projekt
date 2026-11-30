@@ -19,6 +19,16 @@ export interface MonthlyCharge<K extends RentComponentKind = RentComponentKind> 
   readonly dueDate: string;
 }
 
+/**
+ * How a month that a rent amount covers only partly is charged; the rental
+ * contract decides, neither is prescribed by law.
+ * - `calendar_days`: the days it applies over the days of the calendar month.
+ * - `thirty_days`: every day counts 1/30; the 31st does not count and the last
+ *   day of February counts up to the 30th, so a full month is always 30/30.
+ */
+export type ProrationMethod = "calendar_days" | "thirty_days";
+export const PRORATION_METHODS: readonly ProrationMethod[] = ["calendar_days", "thirty_days"];
+
 /** First and last day of a month given as YYYY-MM. */
 export function monthPeriod(month: string): Period {
   const from = `${month}-01`;
@@ -30,7 +40,8 @@ export function monthPeriod(month: string): Period {
  *
  * A monthly amount applies in full when it is valid for the whole month.
  * Otherwise it is prorated by the days it applies in that month (start or end
- * of the tenancy, change of the amount) over the days of the calendar month.
+ * of the tenancy, change of the amount), by calendar days or on a 30-day scale
+ * (see `ProrationMethod`).
  * Rounding goes through `allocate`, so the days a version applies and the
  * days it does not always add up to the monthly amount.
  */
@@ -38,9 +49,10 @@ export function monthlyCharges<K extends RentComponentKind>(
   month: string,
   tenancy: { from: string; to: string | null },
   versions: readonly ComponentVersion<K>[],
+  method: ProrationMethod = "calendar_days",
 ): MonthlyCharge<K>[] {
   const period = monthPeriod(month);
-  const monthDays = daysInclusive(period);
+  const monthDays = method === "calendar_days" ? daysInclusive(period) : 30;
   if (overlapDays(period, tenancy) === 0) return [];
   const dueDate = tenancy.from > period.from ? tenancy.from : period.from;
 
@@ -49,12 +61,29 @@ export function monthlyCharges<K extends RentComponentKind>(
     const from = v.from > tenancy.from ? v.from : tenancy.from;
     const to = v.to === null ? tenancy.to : tenancy.to === null || v.to < tenancy.to ? v.to : tenancy.to;
     if (to !== null && to < from) continue;
-    const days = overlapDays(period, { from, to });
-    if (days === 0 || v.amountCents === 0n) continue;
+    const calendarDays = overlapDays(period, { from, to });
+    if (calendarDays === 0 || v.amountCents === 0n) continue;
+    const days = method === "calendar_days" ? calendarDays : thirtyDayCount(from, period, calendarDays);
+    if (days === 0) continue;
     const amount = days === monthDays ? v.amountCents : allocate(v.amountCents, [BigInt(days), BigInt(monthDays - days)])[0]!;
     totals.set(v.kind, (totals.get(v.kind) ?? 0n) + amount);
   }
   return [...totals]
     .filter(([, amount]) => amount > 0n)
     .map(([kind, amountCents]) => ({ kind, amountCents, dueDate }));
+}
+
+/**
+ * Days a version applies within `period`, on the 30-day scale: day numbers
+ * above 30 do not count, and the last day of a shorter month counts as the 30th.
+ */
+function thirtyDayCount(from: string, period: Period, calendarDays: number): number {
+  const first = from > period.from ? from : period.from;
+  const last = fromDayNumber(toDayNumber(first) + calendarDays - 1);
+  const lastOfMonth = Number(period.to.slice(8));
+  const scaled = (date: string) => {
+    const day = Number(date.slice(8));
+    return day === lastOfMonth && lastOfMonth < 30 ? 30 : day;
+  };
+  return Math.max(0, Math.min(scaled(last), 30) - scaled(first) + 1);
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestApp, sessionCookie, type TestApp } from "../../test-support.js";
 import { RateLimiter } from "../../common/rate-limit.js";
+import { PG_POOL } from "../../common/tokens.js";
 import { IdentityService } from "./identity.service.js";
 import { timeStep, totpCode } from "./totp.js";
 
@@ -252,6 +253,12 @@ describe("protection", () => {
       for (let i = 0; i < 3; i++) expect((await login({ email: "nobody@example.com", password })).status).toBe(401);
       const blocked = await login(anna);
       expect([blocked.status, await code(blocked)]).toEqual([429, "rate_limited"]);
+      // The count lives in the database: a second API process (here: a second limiter) sees it.
+      const other = new RateLimiter(api.app.get(PG_POOL));
+      other.now = () => clock;
+      other.limits = limiter.limits;
+      const [window] = await api.sql<{ client: string }>("SELECT client FROM rate_limit_window WHERE bucket = 'credentials'");
+      await expect(other.hit("credentials", window!.client)).rejects.toMatchObject({ status: 429 });
       clock += 60_000;
       expect((await login(anna)).status).toBe(204);
     } finally {

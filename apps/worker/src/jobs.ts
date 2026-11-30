@@ -31,8 +31,11 @@ export const rentChargesJob: Job = {
 export const sessionCleanupJob: Job = {
   name: "session-cleanup",
   async run(pool) {
-    const deleted = (await withIdentity(pool, (c) => c.query("DELETE FROM session WHERE expires_at <= now()"))).rowCount ?? 0;
-    return `${deleted} expired sessions deleted`;
+    const [sessions, windows] = await withIdentity(pool, async (c) => [
+      (await c.query("DELETE FROM session WHERE expires_at <= now()")).rowCount ?? 0,
+      (await c.query("DELETE FROM rate_limit_window WHERE reset_at <= now()")).rowCount ?? 0,
+    ]);
+    return `${sessions} expired sessions and ${windows} ended rate-limit windows deleted`;
   },
 };
 
