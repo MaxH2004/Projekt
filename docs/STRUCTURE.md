@@ -69,6 +69,8 @@ of the API may import.
   deleted; a correction is a reversing entry. Every entry balances to zero.
 - Migrations are SQL files in `packages/db/migrations/`. Once a migration has
   run on a shared environment it is never changed; corrections are new files.
+  `migrate` stores a SHA-256 of every applied file and stops when one was
+  changed or removed; an advisory lock keeps two runs from overlapping.
 
 ## Languages
 
