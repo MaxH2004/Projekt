@@ -99,7 +99,11 @@ export const bankTransactionQuerySchema = z.object({
 
 const itemMoveSchema = z.object({ month: monthSchema, kind: z.enum(RENT_COMPONENT_KINDS), amountCents: z.number().int().min(1).max(100_000_000_000) });
 
-/** `designation`: what the tenant said the payment is for (§ 366 BGB). Without it the oldest items are paid first. */
+/**
+ * An incoming transaction is a payment; `designation` is what the tenant said it is for (§ 366 BGB),
+ * without it the oldest items are paid first. An outgoing transaction is a refund of the tenancy's credit
+ * and takes no designation.
+ */
 export const assignTransactionSchema = z.object({ tenancyId: idSchema, designation: z.array(itemMoveSchema).min(1).max(120).optional() });
 export interface PaymentAssignment {
   readonly assignmentId: string;

@@ -21,6 +21,8 @@ export const ERROR_CODES = [
   "designation_exceeds_payment",
   "account_not_postable",
   "assignment_already_undone",
+  "refund_exceeds_credit",
+  "assignment_has_refunds",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

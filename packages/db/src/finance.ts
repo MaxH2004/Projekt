@@ -33,7 +33,9 @@ export type FinanceErrorCode =
   | "designation_exceeds_open_item"
   | "designation_exceeds_payment"
   | "account_not_postable"
-  | "assignment_already_undone";
+  | "assignment_already_undone"
+  | "refund_exceeds_credit"
+  | "assignment_has_refunds";
 
 /** A refusal the caller can show; `code` is not a sentence. */
 export class FinanceError extends Error {
@@ -133,11 +135,16 @@ export interface TenancyAssignmentResult {
 }
 
 /**
- * Assigns an incoming transaction to a tenancy (ADR 0003). Without a
- * designation the payment settles the oldest open items first. With one, it
- * settles exactly the designated amounts (§ 366 BGB: the tenant decides); each
- * must fit the open amount. Whatever remains becomes the tenancy's credit on
- * account 350000 and is applied to open items automatically.
+ * Assigns a transaction to a tenancy (ADR 0003).
+ *
+ * Incoming, it is a payment. Without a designation it settles the oldest open
+ * items first. With one, it settles exactly the designated amounts (§ 366 BGB:
+ * the tenant decides); each must fit the open amount. Whatever remains becomes
+ * the tenancy's credit on account 350000 and is applied to open items
+ * automatically.
+ *
+ * Outgoing, it is a refund of credit to the tenant: it uses up the credit of
+ * earlier payments, oldest first, and must not exceed it.
  */
 export async function assignToTenancy(
   c: PoolClient,
@@ -148,7 +155,10 @@ export async function assignToTenancy(
 ): Promise<TenancyAssignmentResult> {
   const tenancy = await lockTenancy(c, tenancyId);
   const tx = await assignableTransaction(c, transactionId);
-  if (tx.amount <= 0n) throw new FinanceError("transaction_not_assignable");
+  if (tx.amount < 0n) {
+    if (designation) throw new FinanceError("transaction_not_assignable");
+    return refundCredit(c, tenantId, transactionId, tenancyId, tenancy, tx);
+  }
 
   const open = await openItems(c, tenancyId);
   let moves: ItemMove[];
@@ -194,6 +204,53 @@ export async function assignToTenancy(
 
   const net = await allocationsOf(c, assignmentId);
   return { assignmentId, journalEntryId, allocations: net, creditCents: tx.amount - net.reduce((s, m) => s + m.amountCents, 0n) };
+}
+
+/** Pays credit back: debit 350000, credit the bank, dated with the transfer. */
+async function refundCredit(
+  c: PoolClient,
+  tenantId: string,
+  transactionId: string,
+  tenancyId: string,
+  tenancy: LockedTenancy,
+  tx: { amount: bigint; bookingDate: string; description: string },
+): Promise<TenancyAssignmentResult> {
+  const refund = -tx.amount;
+  const credits = await paymentCredits(c, tenancyId);
+  if (credits.reduce((s, p) => s + p.creditCents, 0n) < refund) throw new FinanceError("refund_exceeds_credit");
+
+  const accounts = await accountIds(c);
+  const journalEntryId = await postJournalEntry(c, tenantId, {
+    bookingDate: tx.bookingDate,
+    description: tx.description,
+    lines: [
+      { accountId: accounts.get(FINANCE_ACCOUNTS.tenantCredit)!, amountCents: refund, propertyId: tenancy.propertyId },
+      { accountId: accounts.get(FINANCE_ACCOUNTS.bank)!, amountCents: tx.amount, propertyId: tenancy.propertyId },
+    ],
+  });
+  const assignmentId = (
+    await c.query<{ id: string }>(
+      `INSERT INTO transaction_assignment (tenant_id, bank_transaction_id, tenancy_id, property_id, journal_entry_id)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [tenantId, transactionId, tenancyId, tenancy.propertyId, journalEntryId],
+    )
+  ).rows[0]!.id;
+
+  let rest = refund;
+  for (const payment of credits) {
+    if (rest === 0n) break;
+    const used = payment.creditCents < rest ? payment.creditCents : rest;
+    if (used <= 0n) continue;
+    await c.query("INSERT INTO credit_refund (tenant_id, refund_assignment_id, payment_assignment_id, amount_cents) VALUES ($1, $2, $3, $4)", [
+      tenantId,
+      assignmentId,
+      payment.id,
+      used.toString(),
+    ]);
+    rest -= used;
+  }
+  const remaining = credits.reduce((s, p) => s + p.creditCents, 0n) - refund;
+  return { assignmentId, journalEntryId, allocations: [], creditCents: remaining };
 }
 
 /**
@@ -252,6 +309,11 @@ export async function undoAssignment(c: PoolClient, tenantId: string, assignment
     )
   ).rows[0]!;
   if (assignment.reversed) throw new FinanceError("assignment_already_undone");
+  // Credit of this payment that was paid back must be restored first, by undoing the refund.
+  const refunded = (
+    await c.query<{ n: string }>("SELECT coalesce(sum(amount_cents), 0)::text AS n FROM credit_refund WHERE payment_assignment_id = $1", [assignmentId])
+  ).rows[0]!.n;
+  if (BigInt(refunded) !== 0n) throw new FinanceError("assignment_has_refunds");
 
   const entries = (
     await c.query<{ id: string; booking_date: string; description: string }>(
@@ -272,6 +334,13 @@ export async function undoAssignment(c: PoolClient, tenantId: string, assignment
   if (assignment.tenancy_id) {
     const net = await allocationsOf(c, assignmentId);
     await insertAllocations(c, tenantId, assignmentId, assignment.tenancy_id, mainReversal, net.map((m) => ({ ...m, amountCents: -m.amountCents })));
+    // An undone refund gives the credit back to the payments it used.
+    await c.query(
+      `INSERT INTO credit_refund (tenant_id, refund_assignment_id, payment_assignment_id, amount_cents)
+       SELECT $1, refund_assignment_id, payment_assignment_id, -sum(amount_cents) FROM credit_refund
+       WHERE refund_assignment_id = $2 GROUP BY 2, 3 HAVING sum(amount_cents) <> 0`,
+      [tenantId, assignmentId],
+    );
   }
   await c.query("UPDATE transaction_assignment SET reversal_entry_id = $2, reversed_at = now() WHERE id = $1", [assignmentId, mainReversal]);
   if (assignment.tenancy_id) await rebalance(c, tenantId, assignment.tenancy_id);
@@ -296,12 +365,13 @@ export async function rebalance(c: PoolClient, tenantId: string, tenancyId: stri
       `SELECT a.id, a.journal_entry_id, t.amount_cents::text AS amount, t.booking_date::text,
               coalesce(nullif(trim(t.remittance_info), ''), nullif(trim(t.counterparty_name), ''), t.id::text) AS description
        FROM transaction_assignment a JOIN bank_transaction t ON t.id = a.bank_transaction_id
-       WHERE a.tenancy_id = $1 AND a.reversed_at IS NULL
+       WHERE a.tenancy_id = $1 AND a.reversed_at IS NULL AND t.amount_cents > 0
        ORDER BY t.booking_date, a.created_at, a.id`,
       [tenancyId],
     )
   ).rows;
   if (payments.length === 0) return;
+  const refunded = new Map((await paymentCredits(c, tenancyId)).map((p) => [p.id, p.refundedCents]));
 
   const owed = new Map<string, bigint>();
   for (const r of (
@@ -350,7 +420,7 @@ export async function rebalance(c: PoolClient, tenantId: string, tenancyId: stri
   // 2. Apply credit, oldest payment first.
   for (const p of payments) {
     const allocated = [...byPayment.get(p.id)!.values()].reduce((s, a) => s + a, 0n);
-    const credit = BigInt(p.amount) - allocated;
+    const credit = BigInt(p.amount) - allocated - (refunded.get(p.id) ?? 0n);
     if (credit <= 0n) continue;
     const items = [...keys]
       .map((key) => ({ key, month: parseKey(key).month, openCents: (owed.get(key) ?? 0n) - paid(key) }))
@@ -382,6 +452,26 @@ export async function rebalance(c: PoolClient, tenantId: string, tenancyId: stri
 }
 
 // --- Helpers ---
+
+/** Active payments of the tenancy, oldest first, with what is left of each as credit. */
+async function paymentCredits(c: PoolClient, tenancyId: string): Promise<{ id: string; creditCents: bigint; refundedCents: bigint }[]> {
+  const rows = (
+    await c.query<{ id: string; amount: string; allocated: string; refunded: string }>(
+      `SELECT a.id, t.amount_cents::text AS amount,
+              (SELECT coalesce(sum(amount_cents), 0) FROM payment_allocation WHERE assignment_id = a.id)::text AS allocated,
+              (SELECT coalesce(sum(amount_cents), 0) FROM credit_refund WHERE payment_assignment_id = a.id)::text AS refunded
+       FROM transaction_assignment a JOIN bank_transaction t ON t.id = a.bank_transaction_id
+       WHERE a.tenancy_id = $1 AND a.reversed_at IS NULL AND t.amount_cents > 0
+       ORDER BY t.booking_date, a.created_at, a.id`,
+      [tenancyId],
+    )
+  ).rows;
+  return rows.map((r) => ({
+    id: r.id,
+    creditCents: BigInt(r.amount) - BigInt(r.allocated) - BigInt(r.refunded),
+    refundedCents: BigInt(r.refunded),
+  }));
+}
 
 interface LockedTenancy {
   readonly from: string;

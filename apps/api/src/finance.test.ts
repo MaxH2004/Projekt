@@ -162,7 +162,9 @@ describe("bank accounts and import", () => {
 describe("posting other transactions", () => {
   it("posts an expense to an account with a property as cost centre", async () => {
     const water = await byAmount(-4_200);
-    expect((await call(anna, "POST", `/bank-transactions/${water.id}/assign`, { tenancyId: tenancy })).body.code).toBe("transaction_not_assignable");
+    // Outgoing to a tenancy would be a refund, and there is no credit yet.
+    expect((await call(anna, "POST", `/bank-transactions/${water.id}/assign`, { tenancyId: tenancy })).body.code).toBe("refund_exceeds_credit");
+    expect((await call(anna, "POST", `/bank-transactions/${water.id}/post`, { accountCode: "350000" })).body.code).toBe("account_not_postable");
     expect((await call(anna, "POST", `/bank-transactions/${water.id}/post`, { accountCode: "180000" })).body.code).toBe("account_not_postable");
     expect((await call(anna, "POST", `/bank-transactions/${water.id}/post`, { accountCode: "999999" })).body.code).toBe("account_not_postable");
     const posted = await ok(anna, "POST", `/bank-transactions/${water.id}/post`, { accountCode: "632800", propertyId: property });
@@ -319,6 +321,43 @@ describe("rent payments", () => {
     expect(await ok(anna, "POST", "/rent-charges/generate", { month: "2026-04" })).toEqual({ created: 0 });
   });
 
+  it("pays credit back to the tenant and undoes the refund", async () => {
+    // Credit 107 581. A refund of 2 000.00 is too much; 1 000.00 leaves 7 581.
+    await importEntries([
+      { ref: "R1", date: "2026-04-10", amount: "2000.00", credit: false, iban: TENANT_IBAN, text: "Refund" },
+      { ref: "R2", date: "2026-04-11", amount: "1000.00", credit: false, iban: TENANT_IBAN, text: "Refund credit" },
+    ]);
+    const tooMuch = await byAmount(-200_000);
+    expect((await call(anna, "POST", `/bank-transactions/${tooMuch.id}/assign`, { tenancyId: tenancy })).body.code).toBe("refund_exceeds_credit");
+    const refundTx = await byAmount(-100_000);
+    expect(
+      (await call(anna, "POST", `/bank-transactions/${refundTx.id}/assign`, {
+        tenancyId: tenancy,
+        designation: [{ month: "2026-03", kind: "base_rent", amountCents: 1 }],
+      })).body.code,
+    ).toBe("transaction_not_assignable");
+
+    const refund = await ok(anna, "POST", `/bank-transactions/${refundTx.id}/assign`, { tenancyId: tenancy });
+    expect([refund.allocations, refund.creditCents]).toEqual([[], 7_581]);
+    expect(await entryLines(refund.journalEntryId)).toEqual([
+      { code: "180000", amount: -100_000, date: "2026-04-11" },
+      { code: "350000", amount: 100_000, date: "2026-04-11" },
+    ]);
+    expect((await balance()).creditCents).toBe(7_581);
+
+    // The refund used the credit of the oldest payment (A, 2026-02-03): it cannot be undone before the refund.
+    const assignmentA = (await byAmount(100_000)).assignment.id;
+    expect((await call(anna, "POST", `/transaction-assignments/${assignmentA}/undo`)).body.code).toBe("assignment_has_refunds");
+
+    const undone = await ok(anna, "POST", `/transaction-assignments/${refund.assignmentId}/undo`);
+    expect(await entryLines(undone.reversalEntryIds[0])).toEqual([
+      { code: "180000", amount: 100_000, date: "2026-04-11" },
+      { code: "350000", amount: -100_000, date: "2026-04-11" },
+    ]);
+    expect((await balance()).creditCents).toBe(107_581);
+    expect((await byAmount(-100_000)).assignment).toBeNull();
+  });
+
   it("keeps tenants apart", async () => {
     const own = await ok(ben, "POST", "/bank-accounts", { name: "Ben", iban: "GB82WEST12345698765432" });
     await ok(ben, "POST", `/bank-accounts/${own.id}/imports`, {
@@ -334,6 +373,21 @@ describe("rent payments", () => {
 });
 
 describe("database guarantees", () => {
+  it("refuses a refund without the credit behind it", async () => {
+    const [r] = await api.sql(
+      `SELECT a.id, a.tenant_id FROM transaction_assignment a JOIN bank_transaction t ON t.id = a.bank_transaction_id
+       WHERE t.amount_cents = -100000 AND a.reversed_at IS NOT NULL`,
+    );
+    const [p] = await api.sql("SELECT id FROM transaction_assignment WHERE tenancy_id IS NOT NULL AND reversed_at IS NULL LIMIT 1");
+    await expect(
+      api.sql("INSERT INTO credit_refund (tenant_id, refund_assignment_id, payment_assignment_id, amount_cents) VALUES ($1, $2, $3, 1)", [
+        r!.tenant_id,
+        r!.id,
+        p!.id,
+      ]),
+    ).rejects.toThrow(/refund .* uses/);
+  });
+
   it("refuses to pay an item more than is owed", async () => {
     const [a] = await api.sql("SELECT id, tenant_id, tenancy_id, journal_entry_id FROM transaction_assignment WHERE tenancy_id IS NOT NULL AND reversed_at IS NULL LIMIT 1");
     await expect(
@@ -351,5 +405,6 @@ describe("database guarantees", () => {
     await expect(api.sql("UPDATE bank_transaction SET remittance_info = 'x'")).rejects.toThrow(/immutable/);
     await expect(api.sql("UPDATE transaction_assignment SET property_id = NULL")).rejects.toThrow(/can only be undone once/);
     await expect(api.sql("DELETE FROM transaction_assignment")).rejects.toThrow(/can only be undone once/);
+    await expect(api.sql("DELETE FROM credit_refund")).rejects.toThrow(/immutable/);
   });
 });

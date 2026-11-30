@@ -89,6 +89,10 @@ A transaction gets at most one active **assignment**:
     in full gets the rest split in proportion to the open amounts of its
     components (largest-remainder method, `allocate`).
   - What is left is the tenancy's **credit**.
+- **To a tenancy, outgoing:** a refund of credit to the tenant. It uses up
+  the credit of the tenancy's payments, oldest payment first, and may not
+  exceed the credit (`refund_exceeds_credit`). A payment whose credit was paid
+  back cannot be undone until the refund is undone (`assignment_has_refunds`).
 - **To an account** (incoming or outgoing): anything that is not a rent
   payment, such as an expense, with an optional property as cost centre. Not
   allowed: the bank account `180000` and the tenants' credit `350000`.
@@ -115,6 +119,7 @@ centre.
 | Rent payment assigned | `180000` Bank: amount | income account per item (below): settled part; `350000` Other liabilities: credit |
 | Credit applied to an item | `350000` | income account of the item |
 | Excess released after a correction | income account of the item | `350000` |
+| Credit refunded | `350000` | `180000` Bank (dated with the transfer) |
 | Transaction posted to an account | incoming: `180000` / outgoing: the account | incoming: the account / outgoing: `180000` |
 | Undo | the reversing entry of each entry above | |
 
@@ -154,13 +159,16 @@ The description of every entry is the transaction's remittance information
 
 ### 7. Database guarantees
 
-- Charge rows, allocations and bank transactions are insert-only.
+- Charge rows, allocations, credit refunds and bank transactions are
+  insert-only.
 - An assignment can change only once: from active to undone. At most one
   active assignment per transaction (unique index).
 - Checked at commit: no item owes less than zero or is paid more than it owes;
   no assignment allocates less than zero or more than its transaction, or
-  anything once undone; allocations belong to the assignment's tenancy; only
-  incoming transactions are assigned to a tenancy.
+  anything once undone; allocations belong to the assignment's tenancy; a
+  payment never gives more than its amount to items and refunds together; a
+  refund uses exactly its amount of credit (none once undone), only from
+  payments of its tenancy.
 - Every change to a tenancy's account runs under a row lock on the tenancy.
 
 ## Consequences

@@ -14,7 +14,7 @@ Last full review: 2026-11-16.
 | Area | Done | Open |
 | --- | --- | --- |
 | Master data | API for properties, buildings, units with area history, persons, tenancies with rent history, meters and readings | Interface · deposit (amount, where it is held, interest) · logic for graduated and indexed rent (only the type is stored) · number of persons per tenancy over time · rooms per unit · co-ownership shares · owner as an entity · meter replacement |
-| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges by calendar days or 1/30, corrected on rent changes, created hourly by the worker · bank accounts, CAMT.053 import with stored files · assigning payments to tenancies (oldest first or as designated), credit, undo · posting other transactions to accounts · open items and tenancy balance · posting rules (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property |
+| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges by calendar days or 1/30, corrected on rent changes, created hourly by the worker · bank accounts, CAMT.053 import with stored files · assigning payments to tenancies (oldest first or as designated), credit and its refund, undo · posting other transactions to accounts · open items and tenancy balance · posting rules (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property |
 | Receipts | Port for document extraction | Upload (web, app, e-mail forwarding) · file storage · extraction with user confirmation · assignment to property, cost type and allocability · invoice tables |
 | Settlements | Engine core for operating costs with two hand-calculated cases | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · cost types with BetrKV category per invoice · settlement run stored and frozen with rule set version · API and interface · statement as PDF · sending · the simplifications in section 3 |
 | Documents and deadlines | Template system with payment reminder in three languages | Document storage per property and tenancy · templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, graduated steps, contract end, maintenance, smoke detectors |
@@ -66,8 +66,6 @@ Finance, details in `docs/adr/0003-rent-charges-and-payments.md`:
   `docs/domain-rules/`. They could not be fetched from the development
   environment on 2026-11-30 (gesetze-im-internet.de, bundesgerichtshof.de and
   wikipedia.org unreachable); the building also needs its federal state.
-- Credit cannot be paid back: an outgoing transfer to the tenant cannot be
-  assigned to the tenancy, and account `350000` cannot be posted to directly.
 - Transactions are in the ledger only once assigned or posted; until then the
   bank account in the ledger lacks them.
 - The worker checks every hour in-process; there is no job queue, no retry and
