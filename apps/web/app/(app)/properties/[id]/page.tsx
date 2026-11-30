@@ -55,6 +55,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
             {b.street}, {b.postalCode} {b.city}
             {b.state ? ` · ${t(`state.${b.state}`)}` : ""}
           </h2>
+          {b.state ? null : <p className="muted small">{t("buildings.stateMissing")}</p>}
           {units[i]!.length === 0 ? (
             <p className="muted">{t("units.empty")}</p>
           ) : (

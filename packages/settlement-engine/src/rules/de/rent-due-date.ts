@@ -88,11 +88,28 @@ function repentanceDay(year: number): IsoDate {
   return fromDayNumber(nov23 - back);
 }
 
+/** Holidays per year and state; the rules are fixed, so each set is computed once. */
+const cache = new Map<string, ReadonlySet<IsoDate>>();
+
+function holidaySet(year: number, state: FederalState | null): ReadonlySet<IsoDate> {
+  const key = `${year}:${state ?? "*"}`;
+  let set = cache.get(key);
+  if (!set) {
+    set = new Set(computeHolidays(year, state));
+    cache.set(key, set);
+  }
+  return set;
+}
+
 /**
  * Public holidays of a year in a state, as sorted ISO dates. Without a state
  * every holiday of any state counts, so a due date is never too early.
  */
 export function publicHolidays(year: number, state: FederalState | null): IsoDate[] {
+  return [...holidaySet(year, state)];
+}
+
+function computeHolidays(year: number, state: FederalState | null): IsoDate[] {
   const easter = toDayNumber(easterSunday(year));
   const dates = new Set<IsoDate>();
   for (const rule of RULES) {
@@ -115,7 +132,7 @@ export function isWorkingDay(date: IsoDate, state: FederalState | null): boolean
   const day = toDayNumber(date);
   const wd = weekday(day);
   if (wd === 0 || wd === 6) return false;
-  return !publicHolidays(Number(date.slice(0, 4)), state).includes(date);
+  return !holidaySet(Number(date.slice(0, 4)), state).has(date);
 }
 
 /**

@@ -68,7 +68,7 @@ export async function refreshDueDates(client: PoolClient): Promise<number> {
     await client.query<{ id: string; start: string; state: FederalState | null; due: string }>(
       `SELECT c.id, greatest(c.period_month, lower(t.term))::text AS start, b.state, c.due_date::text AS due
        FROM rent_charge c JOIN tenancy t ON t.id = c.tenancy_id JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
-       WHERE c.kind <> 'settlement_balance'`,
+       WHERE c.kind <> 'settlement_balance' AND c.cancelled_at IS NULL`,
     )
   ).rows;
   let changed = 0;

@@ -191,7 +191,8 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
     )
   ).rows.map((v) => ({ kind: v.kind, amountCents: BigInt(v.amountCents), from: v.from, to: v.to }));
 
-  const accounts = await accountIds(c);
+  // Loaded on first use: most corrections post nothing.
+  let accounts: Map<string, string> | undefined;
   let changed = 0;
   for (const month of [...new Set(charges.map((ch) => ch.month))].sort()) {
     const targets = new Map(monthlyCharges(month, tenancy, versions, tenancy.proration).map((t) => [t.kind, t]));
@@ -221,7 +222,10 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
       if (charge.amount === targetCents) continue;
 
       const excess = Number(charge.covered) - targetCents;
-      if (excess > 0) await releaseFromCharge(c, tenantId, tenancy, charge.id, charge.kind, excess, bookingDate, accounts);
+      if (excess > 0) {
+        accounts ??= await accountIds(c);
+        await releaseFromCharge(c, tenantId, tenancy, charge.id, charge.kind, excess, bookingDate, accounts);
+      }
       if (targetCents > 0) {
         await c.query("UPDATE rent_charge SET amount_cents = $2 WHERE id = $1", [charge.id, targetCents]);
       } else {
