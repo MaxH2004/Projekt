@@ -1,4 +1,4 @@
-import { monthlyCharges, monthPeriod, type ProrationMethod } from "@hv/settlement-engine";
+import { monthlyCharges, monthPeriod, rentDueDate, type FederalState, type ProrationMethod } from "@hv/settlement-engine";
 import type { PoolClient } from "pg";
 import { postJournalEntry } from "./ledger.js";
 import { ENTRY_DESCRIPTION, incomeAccount, INCOME_ACCOUNTS, POSTING_ACCOUNTS, type ChargeKind, type UnitUsage } from "./posting-rules.js";
@@ -24,13 +24,14 @@ interface Tenancy {
   readonly proration: ProrationMethod;
   readonly usage: UnitUsage;
   readonly propertyId: string;
+  readonly state: FederalState | null;
 }
 
 /** Locks the tenancy: every change to its credit runs one at a time. */
 async function lockTenancy(c: PoolClient, tenancyId: string): Promise<Tenancy> {
   const row = (
     await c.query<Tenancy>(
-      `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to, t.proration, u.usage, b.property_id AS "propertyId"
+      `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to, t.proration, u.usage, b.property_id AS "propertyId", b.state
        FROM tenancy t JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
        WHERE t.id = $1 FOR UPDATE OF t`,
       [tenancyId],
@@ -204,7 +205,7 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
         if (targetCents > 0) {
           await c.query(
             `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date) VALUES ($1, $2, $3, $4, $5, $6)`,
-            [tenantId, tenancyId, monthPeriod(month).from, kind, targetCents, target!.dueDate],
+            [tenantId, tenancyId, monthPeriod(month).from, kind, targetCents, rentDueDate(target!.dueDate, tenancy.state)],
           );
           changed += 1;
         }

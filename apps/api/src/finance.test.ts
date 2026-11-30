@@ -57,12 +57,13 @@ afterAll(() => api.close());
 
 describe("rent charges", () => {
   it("are prorated in the first month", async () => {
-    // February 2026: 14 of 28 days, exactly half of each amount.
+    // February 2026: 14 of 28 days, exactly half of each amount. Due on the third working day from
+    // the move-in on Sunday 15 February: Mon 16, Tue 17, Wed 18 (§ 556b (1) BGB).
     const charges = await ok(anna, "POST", "/charges/generate", { month: "2026-02" });
     expect(charges.map((c: { kind: string; amountCents: number; dueDate: string; openCents: number }) => [c.kind, c.amountCents, c.dueDate, c.openCents])).toEqual([
-      ["base_rent", 35000, "2026-02-15", 35000],
-      ["operating_cost_advance", 7500, "2026-02-15", 7500],
-      ["heating_cost_advance", 4000, "2026-02-15", 4000],
+      ["base_rent", 35000, "2026-02-18", 35000],
+      ["operating_cost_advance", 7500, "2026-02-18", 7500],
+      ["heating_cost_advance", 4000, "2026-02-18", 4000],
     ]);
   });
 
@@ -377,5 +378,21 @@ describe("charge corrections", () => {
     expect(await january()).toEqual([20645]);
     expect((await call(anna, "PUT", `/tenancies/${other}/proration`, { proration: "weekly" })).body).toEqual({ code: "validation_failed", fields: ["proration"] });
     expect((await call(ben, "PUT", `/tenancies/${other}/proration`, { proration: "thirty_days" })).status).toBe(404);
+  });
+});
+
+describe("due dates (§ 556b BGB)", () => {
+  it("follow the holidays of the building's state and change with it", async () => {
+    // January 2027: Fri 1 holiday, Mon 4 = 1, Tue 5 = 2, Wed 6 Epiphany in BY, Thu 7 = 3.
+    // In NW Epiphany is no holiday: Wed 6 = 3.
+    const building = await ok(anna, "POST", `/properties/${property}/buildings`, { street: "Linden Street 13", postalCode: "12345", city: "Sampletown", state: "BY" });
+    const unit = await ok(anna, "POST", `/buildings/${building.id}/units`, { label: "Ground floor" });
+    const person = await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Bavarian" });
+    const t = (await ok(anna, "POST", "/tenancies", { unitId: unit.id, startDate: "2026-12-01", personIds: [person.id], baseRentCents: 50000 })).id;
+    await ok(anna, "POST", "/charges/generate", { month: "2027-01" });
+    const due = async () => (await ok(anna, "GET", `/charges?tenancyId=${t}&month=2027-01`)).map((c: { dueDate: string }) => c.dueDate);
+    expect(await due()).toEqual(["2027-01-07"]);
+    await ok(anna, "PATCH", `/buildings/${building.id}`, { street: "Linden Street 13", postalCode: "12345", city: "Sampletown", state: "NW" });
+    expect(await due()).toEqual(["2027-01-06"]);
   });
 });

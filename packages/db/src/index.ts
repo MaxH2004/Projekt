@@ -4,7 +4,7 @@ export { postJournalEntry, reverseJournalEntry, type JournalEntryInput, type Jou
 export { SKR04_RENTAL_2026, type ChartAccount } from "./charts/skr04.js";
 export { seedChartOfAccounts } from "./charts/seed.js";
 export { setValueFrom, type VersionedTable } from "./versioned.js";
-export { generateRentCharges } from "./charges.js";
+export { generateRentCharges, refreshDueDates } from "./charges.js";
 export {
   BASE_RENT_ACCOUNT,
   ENTRY_DESCRIPTION,

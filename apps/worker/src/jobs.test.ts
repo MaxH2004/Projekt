@@ -1,7 +1,7 @@
 import { migrate } from "@hv/db";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { chartSyncJob, rentChargesJob, runExclusive, sessionCleanupJob } from "./jobs.js";
+import { chartSyncJob, dueDatesJob, rentChargesJob, runExclusive, sessionCleanupJob } from "./jobs.js";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !new URL(url).pathname.endsWith("_test")) throw new Error("TEST_DATABASE_URL must name a database ending in _test");
@@ -39,12 +39,25 @@ describe("rent charges job", () => {
     expect(await rentChargesJob.run(pool, new Date("2026-11-18T03:00:00Z"))).toBe("2 charges for 2026-11 in 1 organizations");
     const rows = await admin.query("SELECT kind, amount_cents::int AS amount, due_date::text AS due FROM rent_charge ORDER BY kind");
     expect(rows.rows).toEqual([
-      { kind: "base_rent", amount: 37333, due: "2026-11-15" },
-      { kind: "operating_cost_advance", amount: 8000, due: "2026-11-15" },
+      // Due on the third working day from the move-in on Sunday 15 November: Mon 16, Tue 17, and – the
+      // building has no state, so every state's holidays count – Wed 18 is Repentance Day (SN): Thu 19.
+      { kind: "base_rent", amount: 37333, due: "2026-11-19" },
+      { kind: "operating_cost_advance", amount: 8000, due: "2026-11-19" },
     ]);
     expect(await rentChargesJob.run(pool, new Date("2026-11-19T03:00:00Z"))).toBe("0 charges for 2026-11 in 1 organizations");
     // December in full.
     expect(await rentChargesJob.run(pool, new Date("2026-12-01T03:00:00Z"))).toBe("2 charges for 2026-12 in 1 organizations");
+  });
+});
+
+describe("due dates job", () => {
+  it("recalculates due dates once the building's state is known", async () => {
+    // In BY Repentance Day is no holiday: Mon 16, Tue 17, Wed 18 November.
+    await admin.query("UPDATE building SET state = 'BY'");
+    await dueDatesJob.run(pool, new Date());
+    const rows = await admin.query("SELECT DISTINCT due_date::text AS due FROM rent_charge WHERE period_month = '2026-11-01'");
+    expect(rows.rows).toEqual([{ due: "2026-11-18" }]);
+    expect(await dueDatesJob.run(pool, new Date())).toBe("0 due dates corrected in 1 organizations");
   });
 });
 

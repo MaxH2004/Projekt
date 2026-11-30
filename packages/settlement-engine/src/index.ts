@@ -16,3 +16,11 @@ export {
   type StatementLine,
 } from "./operating-costs.js";
 export { monthlyCharges, monthPeriod, PRORATION_METHODS, type ComponentVersion, type MonthlyCharge, type ProrationMethod } from "./rent.js";
+export {
+  easterSunday,
+  FEDERAL_STATES,
+  isWorkingDay,
+  publicHolidays,
+  rentDueDate,
+  type FederalState,
+} from "./rules/de/rent-due-date.js";
