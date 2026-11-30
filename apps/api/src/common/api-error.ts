@@ -14,6 +14,10 @@ const STATUS: Record<ErrorCode, number> = {
   email_taken: 409,
   not_found: 404,
   conflict: 409,
+  invalid_bank_file: 400,
+  bank_account_mismatch: 409,
+  transaction_not_assignable: 409,
+  payment_exceeds_open_items: 409,
 };
 
 /** An error the client can act on. The body is `{ code, fields? }`, never a sentence. */

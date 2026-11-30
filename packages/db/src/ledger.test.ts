@@ -122,7 +122,8 @@ describe("immutability", () => {
           "DELETE FROM journal_line",
           "UPDATE journal_entry SET description = 'changed'",
           "DELETE FROM journal_entry",
-          "TRUNCATE journal_entry, journal_line",
+          // Tables that reference the journal have to be named too, or the foreign keys refuse first.
+          "TRUNCATE journal_entry, journal_line, bank_transaction, payment_allocation",
         ]) {
           await expect(admin.query(sql), sql).rejects.toThrow(/ledger is immutable/);
         }

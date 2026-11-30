@@ -14,7 +14,7 @@ Last full review: 2026-11-16.
 | Area | Done | Open |
 | --- | --- | --- |
 | Master data | API for properties, buildings, units with area history, persons, tenancies with rent history, meters and readings | Interface · deposit (amount, where it is held, interest) · logic for graduated and indexed rent (only the type is stored) · number of persons per tenancy over time · rooms per unit · co-ownership shares · owner as an entity · meter replacement |
-| Finance | Ledger with immutable balanced entries and reversal · chart of accounts | Monthly rent charges · bank statement import (CAMT/CSV) · matching payments to charges · open items · payment reminder by e-mail · income and expenses per property · posting rules: which event books to which account · API and interface for all of it |
+| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · monthly rent charges exact to the day · bank accounts and CAMT.053 import · assigning incoming payments to a tenancy with posting · open items · posting rules for rent payments (ADR 0003) · API for all of it | Interface · CSV import of bank-specific formats · see "Finance" in section 3 · payment reminder by e-mail · income and expenses per property · expenses from outgoing transactions |
 | Receipts | Port for document extraction | Upload (web, app, e-mail forwarding) · file storage · extraction with user confirmation · assignment to property, cost type and allocability · invoice tables |
 | Settlements | Engine core for operating costs with two hand-calculated cases | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · cost types with BetrKV category per invoice · settlement run stored and frozen with rule set version · API and interface · statement as PDF · sending · the simplifications in section 3 |
 | Documents and deadlines | Template system with payment reminder in three languages | Document storage per property and tenancy · templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, graduated steps, contract end, maintenance, smoke detectors |
@@ -59,6 +59,33 @@ Master data:
   `lc_messages` would answer `not_found` where `conflict` is right.
 - Meter readings are not checked for plausibility (a lower reading than the
   previous one is accepted).
+
+Finance, details in `docs/adr/0003-rent-charges-and-payments.md`:
+
+- Charges are created on request per month; nothing creates them
+  automatically (the worker has no job queue).
+- Charges are immutable. A rent change entered after a month's charges exist
+  does not correct them; there is no way to cancel or correct a charge.
+- Partial months are charged by calendar days; a contract with another rule
+  (e.g. 1/30 per day) cannot be represented.
+- No due date per charge; the statutory due date (§ 556b BGB) needs a source
+  in `docs/domain-rules/` first.
+- A payment is allocated oldest month first, within a month in proportion to
+  the open amounts. The tenant's own designation (§ 366 BGB) cannot be
+  entered; there is no manual allocation.
+- A payment larger than everything open is refused; there are no credit
+  balances or prepayments.
+- An assignment cannot be undone (needs a reversing entry and releasing the
+  allocations).
+- Only incoming payments to tenancies are posted. Outgoing transactions and
+  other income stay unposted, so the bank account in the ledger shows only
+  assigned rent payments.
+- Every unit is booked as an apartment (`410500`); garages and other rooms
+  need a unit type.
+- Transactions without a bank reference are recognized again by their fields;
+  partly overlapping files can produce duplicates on days with identical
+  entries.
+- Statement files are sent as JSON text and not stored.
 
 Ledger and chart of accounts, details in `docs/domain-rules/chart-of-accounts.md`:
 
@@ -115,7 +142,9 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 - Reviewed settlement cases from a property manager or lawyer (20–30 planned).
 - Lawyer: persons key and vacancy, contract templates, terms and conditions,
   liability, whether the product counts as legal advice.
-- Tax adviser: posting rules, Anlage V mapping, § 35a.
+- Tax adviser: posting rules (ADR 0003: rent payments on `410500` and
+  `410800`, cash principle, ledger without receivables), Anlage V mapping,
+  § 35a.
 - DATEV: licence for account numbers and names inside the product; yearly
   update of the chart.
 - Providers for the four integrations.
