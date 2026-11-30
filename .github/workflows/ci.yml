@@ -93,13 +93,12 @@ jobs:
           node tests/e2e/account-security.mjs
       - name: Backup and restore check
         run: |
-          # Dump and restore with the server's major version: a newer pg_dump writes settings
-          # (e.g. transaction_timeout) that PostgreSQL 16 rejects on restore.
-          sudo apt-get install -y -q postgresql-client-16 > /dev/null
-          export PATH=/usr/lib/postgresql/16/bin:$PATH
-          pg_dump --version
-          DATABASE_URL=postgres://hv_backup:ci-backup@127.0.0.1:5432/hv_e2e infra/scripts/backup.sh backups
-          ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres infra/scripts/restore-check.sh backups/*.dump
+          # Dump and restore with the server's major version, from the postgres:16 image: the
+          # runner's newer pg_dump writes settings (e.g. transaction_timeout) that 16 rejects.
+          docker run --rm --network host -v "$PWD:/work" -w /work postgres:16 bash -c '
+            pg_dump --version &&
+            DATABASE_URL=postgres://hv_backup:ci-backup@127.0.0.1:5432/hv_e2e infra/scripts/backup.sh backups &&
+            ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres infra/scripts/restore-check.sh backups/*.dump'
       - if: failure()
         run: tail -n 100 api.log web.log
 
