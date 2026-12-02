@@ -28,7 +28,8 @@ setup but a small copy of production.
   one instance per environment, reached with TLS (`sslmode=verify-full`).
   Its backups are the provider's.
 - **Files: S3-compatible object storage** (STACKIT Object Storage), one bucket
-  per environment with credentials limited to it. The `s3` file storage in
+  per environment. STACKIT credentials reach every bucket of their project;
+  one project per environment keeps staging away from production data. The `s3` file storage in
   `packages/integrations` is real now (AWS SDK for JavaScript). A put never
   replaces an object (`If-None-Match: *`), as on the local disk.
 - **Images are built once, by CI.** On `main`, after unit, API and
