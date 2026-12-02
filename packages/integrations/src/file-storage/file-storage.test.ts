@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createFileStorage, detectFileType, FileStorageNotConnectedError, LocalFileStorage } from "../index.js";
+import { createFileStorage, detectFileType, LocalFileStorage, ObjectStorage } from "../index.js";
 
 let dir: string;
 beforeAll(async () => {
@@ -30,9 +30,15 @@ describe("local file storage", () => {
   });
 
   it("is chosen by configuration", async () => {
-    expect(createFileStorage("none")).toBeNull();
-    expect(() => createFileStorage("local")).toThrow(/FILE_STORAGE_DIR/);
-    await expect(createFileStorage("s3")!.get("a")).rejects.toBeInstanceOf(FileStorageNotConnectedError);
+    expect(createFileStorage({ kind: "none" })).toBeNull();
+    expect(() => createFileStorage({ kind: "local" })).toThrow(/FILE_STORAGE_DIR/);
+    expect(createFileStorage({ kind: "local", directory: dir })).toBeInstanceOf(LocalFileStorage);
+    expect(() => createFileStorage({ kind: "s3", s3: { endpoint: "http://127.0.0.1:1", region: "eu01" } })).toThrow(
+      "FILE_STORAGE=s3 needs S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY",
+    );
+    const s3 = { endpoint: "http://127.0.0.1:1", region: "eu01", bucket: "b", accessKeyId: "k", secretAccessKey: "s" };
+    expect(createFileStorage({ kind: "s3", s3 })).toBeInstanceOf(ObjectStorage);
+    expect(() => createFileStorage({ kind: "ftp" })).toThrow(/Unknown FILE_STORAGE/);
   });
 });
 

@@ -1,5 +1,3 @@
-import { IntegrationNotConnectedError } from "../not-connected.js";
-
 /**
  * Port for storing uploaded files. Keys are chosen by the application and
  * contain no user input. The provider behind it (local disk, an S3-compatible
@@ -11,13 +9,6 @@ export interface FileStorage {
   /** Null if there is no file under the key. */
   get(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
-}
-
-export class FileStorageNotConnectedError extends IntegrationNotConnectedError {
-  constructor(kind: string) {
-    super("file-storage", kind);
-    this.name = "FileStorageNotConnectedError";
-  }
 }
 
 /** Keys are ids joined by slashes: letters, digits and dashes only, no "..". */

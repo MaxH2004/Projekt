@@ -24,7 +24,8 @@ Software for rental property management, first for private landlords in Germany.
 - `pnpm verify` – structure, build, types, boundaries, tests
 - `pnpm db:migrate` – needs `DATABASE_URL`
 - Tests in `packages/db` and `apps/api` need `TEST_DATABASE_URL`; the database name must end in
-  `_test` because the tests reset the schema. Local database:
+  `_test` because the tests reset the schema. Tests in `packages/integrations` need
+  `TEST_S3_ENDPOINT` (`http://127.0.0.1:8333`). Local database and object store:
   `docker compose -f infra/compose.yaml up -d`
 
 ## Conventions

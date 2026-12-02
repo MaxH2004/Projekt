@@ -1,4 +1,5 @@
-# Local development: database only. The apps run directly via pnpm.
+# Local development: database and an S3-compatible object store for the
+# tests (TEST_S3_ENDPOINT=http://127.0.0.1:8333). The apps run directly via pnpm.
 services:
   postgres:
     image: postgres:16
@@ -8,5 +9,10 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+  s3:
+    image: chrislusf/seaweedfs:4.53
+    command: server -s3 -dir=/data -ip.bind=0.0.0.0
+    ports:
+      - "127.0.0.1:8333:8333"
 volumes:
   pgdata:

@@ -21,6 +21,7 @@ jobs:
           --health-retries 10
     env:
       TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/hv_test
+      TEST_S3_ENDPOINT: http://127.0.0.1:8333
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -28,6 +29,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      # S3-compatible server for the object storage tests (packages/integrations).
+      # Started here, not as a service: it needs a command line.
+      - name: Start object storage
+        run: |
+          docker run -d --name s3 -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:4.53 server -s3 -dir=/data -ip.bind=0.0.0.0
+          for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
 
@@ -102,9 +109,15 @@ jobs:
       - if: failure()
         run: tail -n 100 api.log web.log
 
+  # Builds the images on every push. On main, once every test passed, they go
+  # to the GitHub container registry, tagged sha-<commit> and main; staging and
+  # production run exactly these (docs/adr/0004-staging-and-production-on-stackit.md).
   images:
     runs-on: ubuntu-latest
-    needs: verify
+    needs: [verify, e2e]
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - name: Build the container images
@@ -112,3 +125,18 @@ jobs:
           for target in migrate api worker web; do
             docker build -f infra/docker/Dockerfile --target $target -t hv/$target:ci .
           done
+      - name: Push to the registry
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="sha-${GITHUB_SHA::7}"
+          for target in migrate api worker web; do
+            for t in "$tag" main; do
+              docker tag hv/$target:ci "$registry/$target:$t"
+              docker push -q "$registry/$target:$t"
+            done
+          done
+          echo "Pushed $registry/{migrate,api,worker,web}:$tag" >> "$GITHUB_STEP_SUMMARY"

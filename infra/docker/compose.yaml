@@ -1,5 +1,6 @@
 # The whole stack: database, migration, API, worker and web interface.
-# For a test server or a local check of the images, see docs/OPERATIONS.md.
+# For a local check of the images, see docs/OPERATIONS.md. Staging and
+# production use compose.deploy.yaml instead.
 #
 #   cp infra/docker/.env.example infra/docker/.env   # then set every secret
 #   docker compose -f infra/docker/compose.yaml --env-file infra/docker/.env up --build

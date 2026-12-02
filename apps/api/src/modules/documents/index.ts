@@ -12,7 +12,7 @@ export { DocumentsService } from "./documents.service.js";
   controllers: [DocumentsController],
   providers: [
     DocumentsService,
-    { provide: FILE_STORAGE, inject: [APP_CONFIG], useFactory: (config: AppConfig) => createFileStorage(config.fileStorage, config.fileStorageDir) },
+    { provide: FILE_STORAGE, inject: [APP_CONFIG], useFactory: (config: AppConfig) => createFileStorage(config.fileStorage) },
   ],
   exports: [DocumentsService],
 })
