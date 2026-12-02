@@ -1,6 +1,6 @@
 # Reverse proxy for a server: HTTPS with an automatic certificate (Let's
 # Encrypt) for $DOMAIN, forwarding to the web interface. Used by
-# compose.server.yaml; see docs/OPERATIONS.md, "Test server".
+# compose.deploy.yaml; see docs/OPERATIONS.md, "Staging and production".
 #
 # Caddy replaces any X-Forwarded-For the client sends with the client's real
 # address (it trusts no proxy in front of it), which the API's rate limits
@@ -12,11 +12,9 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# A test server is not public: one shared login in front of everything.
-	# The hash comes from `caddy hash-password` (see docs/OPERATIONS.md).
-	basic_auth {
-		{$GATE_USER} {$GATE_PASSWORD_HASH}
-	}
+	# GATE=on (staging): one shared login in front of everything.
+	# GATE=off: public. Any other value fails at start.
+	import gate-{$GATE}.caddy
 
 	reverse_proxy web:3000
 

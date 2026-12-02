@@ -1,7 +1,8 @@
 # Operations
 
-How to run an environment (test server, later production). Decisions behind
-it are in `docs/adr/0003-containers-and-operations.md`.
+How to run an environment (staging and production). Decisions behind it are
+in `docs/adr/0003-containers-and-operations.md` and
+`docs/adr/0004-staging-and-production-on-stackit.md`.
 
 ## Parts
 
@@ -42,7 +43,8 @@ The roles:
 | `TRUST_PROXY` | API | Proxies whose `X-Forwarded-For` the API believes, e.g. `loopback` or `uniquelocal`. Rate limits are keyed by the client address it yields. |
 | `API_URL` | web | Where the web server reaches the API. The browser never talks to the API. |
 | `HOST`, `PORT` | API | Listen address. |
-| `FILE_STORAGE`, `FILE_STORAGE_DIR` | API | Uploaded files: `local` with a directory (a volume in the container), `none` to refuse uploads. `s3` is prepared but not connected. |
+| `FILE_STORAGE`, `FILE_STORAGE_DIR` | API | Uploaded files: `local` with a directory (a volume in the container), `s3` for object storage, `none` to refuse uploads. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | API | With `FILE_STORAGE=s3`: the bucket. STACKIT: endpoint `https://object.storage.eu01.onstackit.cloud`, region `eu01`. Path style only for stores that need it. |
 | `WORKER_INTERVAL_MINUTES` | worker | How often the jobs run (default 60). |
 
 The reverse proxy in front of the web interface must set or append
@@ -63,61 +65,84 @@ The database container creates the roles on first start
 (`infra/docker/init-roles.sh`). Only the web interface is published, on
 `127.0.0.1:${WEB_PORT}`.
 
-## Test server (e.g. on STACKIT)
+## Staging and production (STACKIT)
 
-One virtual machine runs the whole Compose stack; Caddy in front of it gets a
-certificate from Let's Encrypt and asks for one shared login, so the test
-server is not open to the public. Files: `infra/docker/compose.server.yaml`,
-`infra/docker/Caddyfile`, `infra/scripts/setup-server.sh`,
-`infra/scripts/backup-server.sh`. The STACKIT steps below are described in
-general terms; the names in their portal may differ.
+Staging and production are the same setup with different credentials
+(`docs/adr/0004-staging-and-production-on-stackit.md`). One server runs Caddy
+and the application containers from `infra/docker/compose.deploy.yaml`; it
+keeps no data. The database is a managed PostgreSQL, the files are in object
+storage. Staging has a shared login in front of it (`GATE=on`).
 
-1. **Server.** In the STACKIT portal create a server with Ubuntu 24.04, at
-   least 2 vCPUs, 4 GB RAM (building the web image needs it) and 40 GB disk,
-   with an SSH key and a public IP address. Its security group allows inbound
-   TCP 22, 80 and 443 (and UDP 443 for HTTP/3).
-2. **Domain.** Point a DNS A record (e.g. `test.example.de`) to the public IP.
-   Caddy can only get a certificate once the name resolves.
-3. **Code.** On the server, as a normal user with sudo:
+The STACKIT steps are described in general terms; names in the portal may
+differ. Create everything in region `eu01` and in one STACKIT project per
+environment, so staging credentials can never reach production data.
+
+1. **Database.** Create a PostgreSQL Flex instance, version 16, with the
+   smallest size that has backups. Allow access only from the server's
+   public IP address (the ACL), once the server exists. Create a user with
+   the most rights offered and a database `hv`.
+2. **Check the database rights** before anything else, from any machine with
+   access:
+   ```bash
+   psql "postgres://<user>:<password>@<host>:5432/hv?sslmode=verify-full" -f infra/scripts/check-database-privileges.sql
+   ```
+   It changes nothing. If the verdict says `create-roles.sql` cannot run, stop
+   here: the ADR lists what to do. Otherwise run `create-roles.sql` with that
+   user, as in "First setup of a database".
+3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
+   credentials (a credentials group) for it. Note access key and secret; the
+   secret is shown once.
+4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
+   IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
+   longer builds images, so less memory would do; 4 GB leaves room.
+5. **Domain.** A DNS A record (e.g. `staging.example.de`) to the server's IP.
+6. **Prepare the server:**
    ```bash
    sudo git clone https://github.com/MaxH2004/Projekt.git /opt/hv
+   sudo bash /opt/hv/infra/scripts/setup-server.sh
    ```
-   The repository is private: create a read-only deploy key on GitHub for the
-   server, or a fine-grained token with read access, and use it for the clone.
-4. **Prepare the machine:** `sudo bash /opt/hv/infra/scripts/setup-server.sh`
-   (Docker, firewall, automatic security updates, nightly backup).
-5. **Secrets.** `sudo cp /opt/hv/infra/docker/.env.example /opt/hv/infra/docker/.env`,
-   `sudo chmod 600` it, and fill in every value: passwords and
-   `AUTH_SECRET_KEY` with `openssl rand -base64 32`, `DOMAIN`, `ACME_EMAIL`,
-   `GATE_USER`, and `GATE_PASSWORD_HASH` from
-   `docker run --rm caddy:2 caddy hash-password --plaintext '<password>'`
-   (in single quotes). Keep a copy of `.env` outside the server:
-   without `AUTH_SECRET_KEY` nobody can log in with two-factor authentication.
-6. **Start:**
+   The repository is private: use a read-only deploy key. The server needs
+   only `infra/docker/` from it.
+7. **Registry access.** The images are private packages on GitHub. Create a
+   fine-grained or classic token with only `read:packages` and log in once:
+   ```bash
+   sudo docker login ghcr.io -u <github-user>
+   ```
+8. **Secrets.** `sudo cp /opt/hv/infra/docker/deploy.env.example /opt/hv/infra/docker/.env`,
+   `sudo chmod 600` it and fill in every value. `TAG` is a `sha-` tag from a
+   green CI run on `main` (the run summary names it). Keep a copy of `.env`
+   outside the server.
+9. **Check the bucket** with the settings from `.env`:
    ```bash
    cd /opt/hv
-   sudo docker compose -f infra/docker/compose.yaml -f infra/docker/compose.server.yaml --env-file infra/docker/.env up --build -d
+   sudo docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env run --rm --no-deps api node /app/infra/scripts/check-object-storage.mjs
    ```
-   The first build takes several minutes.
-7. **Check:** `https://<domain>` asks for the shared login, then shows the
-   login page of the application. `sudo docker compose … ps` lists all
-   services as running or healthy (`migrate` as exited 0).
-8. **Backups** run nightly into `/var/backups/hv` (database dump and uploaded
-   files, 14 days). Copy them off the server as well, e.g. to STACKIT object
-   storage. Test a restore with `infra/scripts/restore-check.sh`.
+10. **Start:**
+    ```bash
+    sudo docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env up -d
+    ```
+    `https://<domain>` asks for the shared login, then shows the application's
+    login page. `… ps` lists all services as running or healthy (`migrate` as
+    exited 0).
 
-**Update** to a new version: `cd /opt/hv && sudo git pull`, then the command
-of step 6 again. Migrations run before the API starts.
+**Update:** set the new `TAG` in `.env`, then the command of step 10 again.
+Migrations run before the API starts. **Roll back** by setting the previous
+tag; this works only while the newer migrations are compatible with the old
+code, so a migration must never break the version before it.
 
-**Restore** on a new server: steps 1–7, then
-`sudo docker compose … exec -T postgres pg_restore --username=postgres --dbname=hv --disable-triggers < hv-<time>.dump`
-into the empty database before the API starts, and unpack `files-<time>.tar.gz`
-into the `files` volume.
+**Replace the server:** steps 4–10 on a new machine with the same `.env`;
+nothing is lost, because nothing is stored on it. Update the database ACL to
+the new IP address.
+
+**Production:** the same steps in a second project, with `GATE=off` only
+once e-mail verification and password reset exist (`docs/BACKLOG.md`).
 
 ## Backups
 
-Two things need backing up: the database and the directory of uploaded files
-(`FILE_STORAGE_DIR`, in Compose the volume `files`). Files are never changed
+Two things need backing up: the database and the uploaded files (the bucket,
+or with `FILE_STORAGE=local` the directory `FILE_STORAGE_DIR`). On staging and
+production the managed database is backed up by the provider; bucket backups
+and an independent dump are not set up yet (`docs/BACKLOG.md`). Files are never changed
 after upload, so copying new files incrementally is enough; a file without a
 row in `document` can be deleted, a row without a file is a loss.
 
@@ -147,4 +172,6 @@ row again.
 `.github/workflows/ci.yml` runs on every push: `pnpm verify`, a dependency
 audit (failing on known vulnerabilities in production dependencies), the
 end-to-end tests against real servers connected as `hv_login`, backup and
-restore check, and a build of all images.
+restore check, and a build of all images. On `main`, once all of it passed,
+the images are pushed to `ghcr.io/maxh2004/projekt/<target>` with the tags
+`sha-<commit>` and `main`.

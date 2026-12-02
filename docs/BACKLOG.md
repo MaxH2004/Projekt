@@ -15,7 +15,7 @@ Last full review: 2026-11-18 (second pass the same day).
 | --- | --- | --- |
 | Master data | API and interface for properties, buildings, units with area history, persons, tenancies with rent changes, end and deletion, deposit (amount, where held), occupants over time, meters with plausible readings | Interest on deposits · logic for graduated and indexed rent (only the type is stored) · rooms per unit · co-ownership shares · owner as an entity · meter replacement as one meter (now a new meter) |
 | Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053) with suggested tenancies and booking as payment · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Bank statement import from CSV · loan repayments split into interest and principal (no loan accounts in the chart yet) · payment reminder by e-mail |
-| Receipts | Port for document extraction · file storage (local disk) · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable | Upload by app or e-mail forwarding · receipts without an expense yet (inbox) · extraction with user confirmation · invoice tables |
+| Receipts | Port for document extraction · file storage (local disk or S3-compatible object storage) · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable | Upload by app or e-mail forwarding · receipts without an expense yet (inbox) · extraction with user confirmation · invoice tables |
 | Settlements | Engine core for operating costs with three hand-calculated cases · settlement per property from expenses, tenancies and paid advances, with preview, final storage with rule set, balance charges, credits paid out, cancellation, interface and statement as a printable page | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · consumption key from meter readings · statement as a real PDF file (printed from the browser now) · sending · the simplifications in section 3 |
 | Documents and deadlines | Deadlines overview: settlements missing for the last two calendar years, tenancy ends and rent changes of the next six months · documents per property and tenancy (contract, correspondence, other) with upload, download and deletion · template system with payment reminder and operating cost statement in three languages · payment reminder for the overdue items of a tenancy as a printable page · sender and bank details of the organization on letters | Templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, maintenance, smoke detectors (need data that is not recorded) · reminders by e-mail |
 | Tax | Chart of accounts maps to the lines of the § 21 EStG statement | Anlage V export · separate reporting under § 35a EStG |
@@ -188,7 +188,8 @@ Ledger and chart of accounts, details in `docs/domain-rules/chart-of-accounts.md
 ## 5. Integrations
 
 All four are ports with a placeholder that rejects every call, plus a fake for
-tests. Nothing is connected.
+tests. Nothing is connected. (File storage is not one of them: it works on a
+local disk and on S3-compatible object storage.)
 
 | Integration | Suggested provider | Waiting for |
 | --- | --- | --- |
@@ -209,8 +210,9 @@ tests. Nothing is connected.
   sending e-mails or rendering PDFs. Charges are created automatically for the
   current month for every organization; there is no setting to switch that
   off.
-- File storage is a local directory; the S3-compatible store is a placeholder.
-  No virus scan of uploads (only PDF, JPEG, PNG and WebP are accepted, by
+- File storage: local directory or S3-compatible object storage (tested
+  against SeaweedFS, not yet against STACKIT). Objects are not encrypted by
+  the application (only whatever the provider does at rest). No virus scan of uploads (only PDF, JPEG, PNG and WebP are accepted, by
   their content). No PDF rendering.
 - The end-to-end tests run in CI as a separate job, not in `pnpm verify`;
   Playwright is installed there globally, not as a dependency of the
@@ -218,15 +220,30 @@ tests. Nothing is connected.
 - No OpenAPI description of the API, although ADR 0001 planned one.
 - Container images exist, but API, worker and migration images carry the
   development dependencies (about 1.4 GB); the web image is small.
-- Test server: setup for one VM (e.g. STACKIT) with Caddy, HTTPS, a shared
-  login, firewall and nightly backups is prepared (docs/OPERATIONS.md, "Test
-  server") but not tried on a real machine yet. No production setup: managed
-  database and S3 object storage (the `s3` file storage is a placeholder),
-  off-site backups, monitoring and error tracking.
+- Staging and production on STACKIT (ADR 0004, docs/OPERATIONS.md, "Staging
+  and production"): images from CI in the GitHub registry, managed
+  PostgreSQL, object storage, a server without data. Prepared and run
+  locally against stand-ins, not tried on STACKIT yet. Open before the first
+  real run:
+  - Whether PostgreSQL Flex allows creating roles, `BYPASSRLS` and changing
+    owners; `infra/scripts/check-database-privileges.sql` checks it. If not,
+    our own PostgreSQL server (ADR 0004).
+  - Whether `sslmode=verify-full` works with the certificate of the Flex
+    instance, or its CA must be given to Node (`NODE_EXTRA_CA_CERTS`).
+  - Whether STACKIT Object Storage honours `If-None-Match: *` on put
+    (`infra/scripts/check-object-storage.mjs`); without it an upload under an
+    existing key would replace the file. Keys are random ids, so this only
+    matters on a bug.
+- No backup of the bucket (versioning or a copy) and no independent database
+  dump next to the provider's backups; `backup.sh` needs `hv_backup` with
+  `BYPASSRLS`, and a restore of our own dump needs a superuser.
+- No monitoring and no error tracking.
+- Deployment is by hand: set `TAG` in `.env` and restart. No automatic
+  deployment of `main` to staging, no infrastructure as code.
+- Images are pushed to the GitHub container registry, outside the EU; they
+  carry no personal data. The STACKIT registry is the alternative.
 - Unit and API tests still run as superuser; the end-to-end job runs as
   `hv_login`.
-- On the test server backups run nightly by cron and stay on the machine;
-  copying them off it is a manual step so far.
 - TypeScript is pinned to 5.9; version 7 was not tried.
 
 ## 7. Deviations from earlier decisions
@@ -250,7 +267,8 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 - DATEV: licence for account numbers and names inside the product; yearly
   update of the chart.
 - Providers for the four integrations.
-- Test server: provider, domain, deploy access.
+- Staging on STACKIT: a STACKIT account with two projects (staging,
+  production), a domain, a deploy key and a registry token (docs/OPERATIONS.md).
 - Data protection: processing agreements, privacy notice, record of
   processing activities, deletion concept, hosting in the EU.
 - Company form and liability insurance.

@@ -1,0 +1,6 @@
+# Imported by the Caddyfile when GATE=on: one shared login in front of the
+# whole site, so staging is not public. The hash comes from
+# `caddy hash-password` (see docs/OPERATIONS.md).
+basic_auth {
+	{$GATE_USER} {$GATE_PASSWORD_HASH}
+}
