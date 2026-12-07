@@ -90,12 +90,17 @@ environment, so staging credentials can never reach production data.
    here: the ADR lists what to do. Otherwise run `create-roles.sql` with that
    user, as in "First setup of a database".
 3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
-   credentials (a credentials group) for it. Note access key and secret; the
-   secret is shown once.
+   credentials (a credentials group). They reach every bucket of the project,
+   which is why each environment has its own project. Note access key and
+   secret; the secret is shown once.
 4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
    IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
    longer builds images, so less memory would do; 4 GB leaves room.
 5. **Domain.** A DNS A record (e.g. `staging.example.de`) to the server's IP.
+   Staging can do without a domain: `<ip-with-dashes>.sslip.io` (e.g.
+   `203-0-113-10.sslip.io`) resolves to that IP through a free public
+   service, and Let's Encrypt issues certificates for it. Production needs a
+   domain of its own.
 6. **Prepare the server:**
    ```bash
    sudo git clone https://github.com/MaxH2004/Projekt.git /opt/hv

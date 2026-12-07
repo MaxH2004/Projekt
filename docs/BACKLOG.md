@@ -240,6 +240,8 @@ local disk and on S3-compatible object storage.)
 - No monitoring and no error tracking.
 - Deployment is by hand: set `TAG` in `.env` and restart. No automatic
   deployment of `main` to staging, no infrastructure as code.
+- Staging may run under an sslip.io name (a free third-party DNS service)
+  until there is a domain; production needs its own domain.
 - Images are pushed to the GitHub container registry, outside the EU; they
   carry no personal data. The STACKIT registry is the alternative.
 - Unit and API tests still run as superuser; the end-to-end job runs as
