@@ -73,7 +73,9 @@ GRANT hv_privilege_check TO hv_privilege_check_owner WITH ADMIN OPTION;
 
 \echo '== 8 GRANT hv_privilege_check_owner TO <this login> (a CREATEROLE login must join a role before handing it ownership)'
 -- The login by name: some providers refuse CURRENT_USER in GRANT ROLE.
-SELECT format('GRANT hv_privilege_check_owner TO %I', current_user) \gexec
+-- WITH SET TRUE: a provider may already have made the login a member
+-- without the right to switch to the role (Scaleway does); this adds it.
+SELECT format('GRANT hv_privilege_check_owner TO %I WITH SET TRUE', current_user) \gexec
 \if :ERROR
   \echo '   FAILED'
   \set failed true
@@ -81,17 +83,19 @@ SELECT format('GRANT hv_privilege_check_owner TO %I', current_user) \gexec
   \echo '   ok'
 \endif
 
-\echo '== 9 ALTER DATABASE (current) OWNER TO hv_privilege_check_owner'
-SELECT format('ALTER DATABASE %I OWNER TO hv_privilege_check_owner', current_database()) \gexec
-\if :ERROR
-  \echo '   FAILED'
-  \set failed true
-\else
-  \echo '   ok'
-\endif
-
-\echo '== 10 ALTER SCHEMA public OWNER TO hv_privilege_check_owner'
+\echo '== 9 ALTER SCHEMA public OWNER TO hv_privilege_check_owner'
+-- Before the database: once the login no longer owns the database it may
+-- not change the schema either.
 ALTER SCHEMA public OWNER TO hv_privilege_check_owner;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 10 ALTER DATABASE (current) OWNER TO hv_privilege_check_owner'
+SELECT format('ALTER DATABASE %I OWNER TO hv_privilege_check_owner', current_database()) \gexec
 \if :ERROR
   \echo '   FAILED'
   \set failed true
