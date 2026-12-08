@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import {
+  CreateBucketCommand,
+  DeleteBucketCommand,
+  DeleteObjectCommand,
+  ListObjectsV2Command,
+  PutBucketLifecycleConfigurationCommand,
+  PutBucketVersioningCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ObjectStorage, type ObjectStorageConfig } from "../index.js";
+import { expireOldVersions, ObjectStorage, OLD_VERSIONS_RULE_ID, type ObjectStorageConfig } from "../index.js";
 
 // Runs against a real S3-compatible server (infra/compose.yaml starts one).
 // Each run uses its own bucket and removes it afterwards.
@@ -61,5 +69,35 @@ describe("object storage", () => {
       await expect(storage.put(key, new Uint8Array([1])), key).rejects.toThrow(/Unsafe storage key/);
       await expect(storage.get(key), key).rejects.toThrow(/Unsafe storage key/);
     }
+  });
+});
+
+describe("bucket lifecycle", () => {
+  // A bucket of its own without objects, so it can be removed although versioned.
+  const lifecycle = { ...config, bucket: `hv-test-lc-${randomUUID()}` };
+
+  beforeAll(async () => {
+    await admin.send(new CreateBucketCommand({ Bucket: lifecycle.bucket }));
+    await admin.send(new PutBucketVersioningCommand({ Bucket: lifecycle.bucket, VersioningConfiguration: { Status: "Enabled" } }));
+  });
+  afterAll(() => admin.send(new DeleteBucketCommand({ Bucket: lifecycle.bucket })));
+
+  it("expires old versions after the given days, keeps other rules and can run again", async () => {
+    const other = { ID: "set-elsewhere", Status: "Enabled" as const, Filter: { Prefix: "tmp/" }, Expiration: { Days: 7 } };
+    await admin.send(new PutBucketLifecycleConfigurationCommand({ Bucket: lifecycle.bucket, LifecycleConfiguration: { Rules: [other] } }));
+
+    await expireOldVersions(lifecycle, 60);
+    const state = await expireOldVersions(lifecycle, 30);
+
+    expect(state.versioning).toBe("Enabled");
+    expect(state.rules.map((rule) => rule.ID).sort()).toEqual([OLD_VERSIONS_RULE_ID, "set-elsewhere"]);
+    const ours = state.rules.find((rule) => rule.ID === OLD_VERSIONS_RULE_ID);
+    expect(ours?.Status).toBe("Enabled");
+    expect(ours?.NoncurrentVersionExpiration?.NoncurrentDays).toBe(30);
+  });
+
+  it("refuses a period that is not a positive number of days", async () => {
+    await expect(expireOldVersions(lifecycle, 0)).rejects.toThrow(RangeError);
+    await expect(expireOldVersions(lifecycle, 1.5)).rejects.toThrow(RangeError);
   });
 });

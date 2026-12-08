@@ -80,6 +80,20 @@ export interface ObjectStorageConfig {
   readonly forcePathStyle: boolean;
 }
 
+/** An SDK client for the bucket's endpoint; also used by bucket-lifecycle.ts. */
+export function createS3Client(config: ObjectStorageConfig): S3Client {
+  return new S3Client({
+    endpoint: config.endpoint,
+    region: config.region,
+    forcePathStyle: config.forcePathStyle,
+    credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
+    // Checksums only where S3 requires them: not every compatible store
+    // accepts the flexible checksums the SDK would add by default.
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
+  });
+}
+
 /**
  * Files as objects in one bucket. Keys are used as object names unchanged.
  * Like the local disk, a put never replaces an existing object: it is sent
@@ -93,16 +107,7 @@ export class ObjectStorage implements FileStorage {
 
   constructor(config: ObjectStorageConfig) {
     this.bucket = config.bucket;
-    this.client = new S3Client({
-      endpoint: config.endpoint,
-      region: config.region,
-      forcePathStyle: config.forcePathStyle,
-      credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
-      // Checksums only where S3 requires them: not every compatible store
-      // accepts the flexible checksums the SDK would add by default.
-      requestChecksumCalculation: "WHEN_REQUIRED",
-      responseChecksumValidation: "WHEN_REQUIRED",
-    });
+    this.client = createS3Client(config);
   }
 
   async put(key: string, bytes: Uint8Array): Promise<void> {
@@ -169,7 +174,8 @@ export function createFileStorage({ kind, directory, s3 }: FileStorageSettings):
   }
 }
 
-function objectStorageConfig(s3: Partial<ObjectStorageConfig>): ObjectStorageConfig {
+/** Checks that every S3 setting is present; the message names the missing variables. */
+export function objectStorageConfig(s3: Partial<ObjectStorageConfig>): ObjectStorageConfig {
   const { endpoint, region, bucket, accessKeyId, secretAccessKey } = s3;
   const missing = Object.entries({ S3_ENDPOINT: endpoint, S3_REGION: region, S3_BUCKET: bucket, S3_ACCESS_KEY_ID: accessKeyId, S3_SECRET_ACCESS_KEY: secretAccessKey })
     .filter(([, value]) => !value)
