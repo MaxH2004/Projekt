@@ -1,69 +1,130 @@
 -- Checks whether a database login can run infra/scripts/create-roles.sql:
 -- tries every statement it needs inside one transaction and rolls it back,
--- so nothing is changed. Use it on a managed database (e.g. STACKIT
--- PostgreSQL Flex) before the first deployment, with the most privileged
--- login the provider hands out:
+-- so nothing is changed. Use it on a managed database (e.g. Scaleway or
+-- STACKIT) before the first deployment, with the most privileged login the
+-- provider hands out:
 --
 --   psql "$ADMIN_URL" -f infra/scripts/check-database-privileges.sql
 --
--- Every line is reported as ok or FAILED; the last line says whether
--- create-roles.sql can run as it is.
+-- Every step is a plain top-level statement (no DO block): some providers
+-- treat statements inside functions differently. psql runs each one in a
+-- savepoint (ON_ERROR_ROLLBACK), so a failing step is reported and the rest
+-- still run. Needs psql 10 or newer (\if).
 
-\set ON_ERROR_STOP on
+\set ON_ERROR_STOP off
+\set ON_ERROR_ROLLBACK on
 \set QUIET on
+\set failed false
+\pset footer off
+
 BEGIN;
 
-CREATE TEMPORARY TABLE privilege_check (step int, name text, ok boolean, detail text) ON COMMIT DROP;
+\echo '== 1 server version (16 or newer needed)'
+SELECT current_setting('server_version') AS server_version,
+       current_setting('server_version_num')::int >= 160000 AS ok;
 
-DO $check$
-DECLARE
-  step int := 0;
-  probe text := 'hv_privilege_check';
-  probe_owner text := 'hv_privilege_check_owner';
-  -- Runs one statement in a subtransaction and records the outcome.
-  ok boolean;
-  detail text;
-BEGIN
-  INSERT INTO privilege_check
-  SELECT 1, 'server version 16 or newer', current_setting('server_version_num')::int >= 160000, current_setting('server_version');
+\echo '== 2 attributes of this login'
+SELECT current_user AS login, rolsuper AS superuser, rolcreaterole AS createrole,
+       rolcreatedb AS createdb, rolbypassrls AS bypassrls
+FROM pg_roles WHERE rolname = current_user;
 
-  INSERT INTO privilege_check
-  SELECT 2, 'login attributes', true,
-         format('%s: superuser=%s createrole=%s createdb=%s bypassrls=%s', rolname, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls)
-  FROM pg_roles WHERE rolname = current_user;
+\echo '== 3 CREATE ROLE hv_privilege_check NOLOGIN'
+CREATE ROLE hv_privilege_check NOLOGIN;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
 
-  FOR step, detail IN VALUES
-    (3, format('CREATE ROLE %I NOLOGIN', probe)),
-    (4, format('CREATE ROLE %I LOGIN NOINHERIT', probe_owner)),
-    (5, format('ALTER ROLE %I BYPASSRLS', probe)),
-    (6, format('GRANT pg_read_all_data TO %I', probe)),
-    (7, format('GRANT %I TO %I WITH ADMIN OPTION', probe, probe_owner)),
-    (8, format('ALTER DATABASE %I OWNER TO %I', current_database(), probe_owner)),
-    (9, format('ALTER SCHEMA public OWNER TO %I', probe_owner)),
-    (10, 'CREATE EXTENSION IF NOT EXISTS btree_gist'),
-    (11, 'REVOKE CREATE ON SCHEMA public FROM PUBLIC')
-  LOOP
-    BEGIN
-      EXECUTE detail;
-      ok := true;
-    EXCEPTION WHEN OTHERS THEN
-      ok := false;
-      detail := detail || ': ' || SQLERRM;
-    END;
-    INSERT INTO privilege_check VALUES (step, split_part(detail, ':', 1), ok, CASE WHEN ok THEN NULL ELSE detail END);
-  END LOOP;
+\echo '== 4 CREATE ROLE hv_privilege_check_owner LOGIN NOINHERIT'
+CREATE ROLE hv_privilege_check_owner LOGIN NOINHERIT;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
 
-  INSERT INTO privilege_check
-  SELECT 12, 'roles of the application already present', true,
-         coalesce(string_agg(rolname, ', ' ORDER BY rolname), 'none')
-  FROM pg_roles WHERE rolname IN ('hv_owner', 'hv_login', 'hv_app', 'hv_auth', 'hv_backup');
-END
-$check$;
+\echo '== 5 ALTER ROLE hv_privilege_check BYPASSRLS (backup role; expected to fail on managed databases)'
+ALTER ROLE hv_privilege_check BYPASSRLS;
+\if :ERROR
+  \echo '   FAILED (expected on managed databases)'
+\else
+  \echo '   ok'
+\endif
 
-\pset footer off
-SELECT step, CASE WHEN ok THEN 'ok' ELSE 'FAILED' END AS result, name, detail FROM privilege_check ORDER BY step;
-SELECT CASE WHEN bool_and(ok) THEN 'create-roles.sql can run with this login'
-            ELSE 'create-roles.sql cannot run as it is: see docs/adr/0004-staging-and-production-on-stackit.md' END AS verdict
-FROM privilege_check;
+\echo '== 6 GRANT pg_read_all_data TO hv_privilege_check (backup role; may fail on managed databases)'
+GRANT pg_read_all_data TO hv_privilege_check;
+\if :ERROR
+  \echo '   FAILED (expected on managed databases)'
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 7 GRANT hv_privilege_check TO hv_privilege_check_owner WITH ADMIN OPTION'
+GRANT hv_privilege_check TO hv_privilege_check_owner WITH ADMIN OPTION;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 8 GRANT hv_privilege_check_owner TO CURRENT_USER (a CREATEROLE login must join a role before handing it ownership)'
+GRANT hv_privilege_check_owner TO CURRENT_USER;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 9 ALTER DATABASE (current) OWNER TO hv_privilege_check_owner'
+SELECT format('ALTER DATABASE %I OWNER TO hv_privilege_check_owner', current_database()) \gexec
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 10 ALTER SCHEMA public OWNER TO hv_privilege_check_owner'
+ALTER SCHEMA public OWNER TO hv_privilege_check_owner;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 11 CREATE EXTENSION IF NOT EXISTS btree_gist'
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 12 REVOKE CREATE ON SCHEMA public FROM PUBLIC'
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+\if :ERROR
+  \echo '   FAILED'
+  \set failed true
+\else
+  \echo '   ok'
+\endif
+
+\echo '== 13 roles of the application already present'
+SELECT coalesce(string_agg(rolname, ', ' ORDER BY rolname), 'none') AS present
+FROM pg_roles WHERE rolname IN ('hv_owner', 'hv_login', 'hv_app', 'hv_auth', 'hv_backup');
 
 ROLLBACK;
+
+\echo
+\if :failed
+  \echo 'VERDICT: the roles of the application cannot be set up with this login (see the FAILED steps).'
+\else
+  \echo 'VERDICT: the roles of the application can be set up with this login. Steps 5 and 6 concern only the backup role.'
+\endif

@@ -228,6 +228,10 @@ local disk and on S3-compatible object storage.)
   - Whether PostgreSQL Flex allows creating roles, `BYPASSRLS` and changing
     owners; `infra/scripts/check-database-privileges.sql` checks it. If not,
     our own PostgreSQL server (ADR 0004).
+  - `create-roles.sql` assumes a superuser: on a managed database with only
+    `CREATEROLE` it must grant the new roles to the admin login before
+    changing owners, and leave out `hv_backup` (`BYPASSRLS`,
+    `pg_read_all_data`). The check script already models this.
   - Whether `sslmode=verify-full` works with the certificate of the Flex
     instance, or its CA must be given to Node (`NODE_EXTRA_CA_CERTS`).
   - Whether STACKIT Object Storage honours `If-None-Match: *` on put
