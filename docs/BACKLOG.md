@@ -240,7 +240,12 @@ local disk and on S3-compatible object storage.)
     (`infra/scripts/check-object-storage.mjs`); without it an upload under an
     existing key would replace the file. Keys are random ids, so this only
     matters on a bug.
-- No backup of the bucket (versioning or a copy) and no independent database
+- The staging bucket has versioning on: a deleted or replaced file stays as
+  an older version. Production needs a lifecycle rule that removes old
+  versions after a fixed period, or deleting a document (and later deleting
+  an account) does not really delete it (GDPR); the period has to fit the
+  retention duties for receipts.
+- No copy of the bucket elsewhere and no independent database
   dump next to the provider's backups; `backup.sh` needs `hv_backup` with
   `BYPASSRLS`, and a restore of our own dump needs a superuser.
 - No monitoring and no error tracking.
