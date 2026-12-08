@@ -122,6 +122,11 @@ environment, so staging credentials can never reach production data.
    cd /opt/hv
    sudo docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env run --rm --no-deps api node /app/infra/scripts/check-object-storage.mjs
    ```
+    Then set the rule that removes old versions of deleted or replaced files
+    for good after 30 days (needed when the bucket has versioning):
+    ```bash
+    sudo docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env run --rm --no-deps api node /app/infra/scripts/apply-bucket-lifecycle.mjs
+    ```
 10. **Start:**
     ```bash
     sudo docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env up -d
