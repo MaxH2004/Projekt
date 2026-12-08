@@ -71,8 +71,9 @@ GRANT hv_privilege_check TO hv_privilege_check_owner WITH ADMIN OPTION;
   \echo '   ok'
 \endif
 
-\echo '== 8 GRANT hv_privilege_check_owner TO CURRENT_USER (a CREATEROLE login must join a role before handing it ownership)'
-GRANT hv_privilege_check_owner TO CURRENT_USER;
+\echo '== 8 GRANT hv_privilege_check_owner TO <this login> (a CREATEROLE login must join a role before handing it ownership)'
+-- The login by name: some providers refuse CURRENT_USER in GRANT ROLE.
+SELECT format('GRANT hv_privilege_check_owner TO %I', current_user) \gexec
 \if :ERROR
   \echo '   FAILED'
   \set failed true
