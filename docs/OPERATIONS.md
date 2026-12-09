@@ -146,6 +146,18 @@ Migrations run before the API starts. **Roll back** by setting the previous
 tag; this works only while the newer migrations are compatible with the old
 code, so a migration must never break the version before it.
 
+**Automatic updates (staging only):** once step 10 works,
+```bash
+sudo bash /opt/hv/infra/scripts/install-auto-deploy.sh
+```
+installs a systemd timer that runs `infra/scripts/auto-deploy.sh` every five
+minutes. CI moves the image tag `main` only after verify and e2e are green;
+the script reads the commit from that image's label, checks out the same
+commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`. Log:
+`journalctl -u hv-auto-deploy`; off: `sudo systemctl disable --now
+hv-auto-deploy.timer`. `/opt/hv` is then on a detached commit; for manual
+work, `git -C /opt/hv checkout main` first. Production stays on a fixed `TAG`.
+
 **Replace the server:** steps 4–10 on a new machine with the same `.env`;
 nothing is lost, because nothing is stored on it. Update the database ACL to
 the new IP address.

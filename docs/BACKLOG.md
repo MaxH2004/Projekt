@@ -250,8 +250,14 @@ local disk and on S3-compatible object storage.)
   dump next to the provider's backups; `backup.sh` needs `hv_backup` with
   `BYPASSRLS`, and a restore of our own dump needs a superuser.
 - No monitoring and no error tracking.
-- Deployment is by hand: set `TAG` in `.env` and restart. No automatic
-  deployment of `main` to staging, no infrastructure as code.
+- Production deployment is by hand (set `TAG` in `.env`, restart); staging
+  follows green `main` through a timer (`infra/scripts/auto-deploy.sh`),
+  tested only with a stubbed `docker`, not yet on the server. Nobody is
+  told when an automatic deployment fails (only the journal), and there is
+  no health check after it and no automatic rollback. No infrastructure as
+  code.
+- The registry token on the staging server (`read:packages`, classic) expires
+  after a year; renew it before then.
 - Staging may run under an sslip.io name (a free third-party DNS service)
   until there is a domain; production needs its own domain.
 - Images are pushed to the GitHub container registry, outside the EU; they
