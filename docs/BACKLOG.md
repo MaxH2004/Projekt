@@ -220,17 +220,15 @@ local disk and on S3-compatible object storage.)
 - No OpenAPI description of the API, although ADR 0001 planned one.
 - Container images exist, but API, worker and migration images carry the
   development dependencies (about 1.4 GB); the web image is small.
-- Staging and production on STACKIT (ADR 0004, docs/OPERATIONS.md, "Staging
-  and production"): images from CI in the GitHub registry, managed
-  PostgreSQL, object storage, a server without data. Prepared and run
-  locally against stand-ins, not tried on STACKIT yet. Open before the first
-  real run:
-  - Whether PostgreSQL Flex allows creating roles, `BYPASSRLS` and changing
-    owners; `infra/scripts/check-database-privileges.sql` checks it. If not,
-    our own PostgreSQL server (ADR 0004).
+- Staging runs on Scaleway (Paris): managed PostgreSQL 17, Object Storage,
+  one instance with Ubuntu 26.04, under an sslip.io name behind the shared
+  login; first started with `sha-751f177`. ADR 0004 and docs/OPERATIONS.md
+  still name STACKIT as the provider (PostgreSQL Flex, region `eu01`) and
+  must be superseded by a Scaleway ADR. `setup-server.sh` was written for
+  Ubuntu 24.04 and worked unchanged on 26.04. Production is not set up.
   - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
-    staging database (PostgreSQL 17); migrations as `hv_owner` there are
-    still to come. Without a superuser there is no
+    staging database, and the migrations ran there as `hv_owner`. Scaleway
+    refuses `BYPASSRLS` and `pg_read_all_data`. Without a superuser there is no
     `hv_backup`, so `infra/scripts/backup.sh` and `restore-check.sh` do not
     work against managed databases: backups and restore tests rely on the
     provider; an own logical dump needs another design.
