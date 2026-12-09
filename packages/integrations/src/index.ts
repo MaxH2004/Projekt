@@ -59,6 +59,15 @@ export {
   expireOldVersions,
   OLD_BACKUPS_RULE_ID,
   OLD_VERSIONS_RULE_ID,
+  readLifecycle,
   type BucketLifecycleState,
 } from "./file-storage/bucket-lifecycle.js";
+export {
+  backupBucketProblems,
+  copyMissingObjects,
+  keysCanDelete,
+  listKeys,
+  setUpBackupBucket,
+  type CopyResult,
+} from "./file-storage/backup-bucket.js";
 export { ACCEPTED_FILE_TYPES, detectFileType, type AcceptedFileType } from "./file-storage/content-type.js";

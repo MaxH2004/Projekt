@@ -242,11 +242,21 @@ local disk and on S3-compatible object storage.)
   reports it back). Not checked: that Scaleway really deletes them on
   time, and the empty delete markers that stay behind. Whether 30 days fits
   the retention duties for receipts needs the tax adviser.
-- No copy of the file bucket elsewhere. The nightly database dump
-  (`backup-to-bucket.sh`) goes to a second bucket in the same project and
-  with the same keys, so whoever has the application's keys can delete it;
-  a manual run works on Scaleway staging, where the nightly timer is set up. No regular
-  restore check of the uploaded dumps.
+- Backup bucket (`backup-to-bucket.sh`, `restore-check-from-bucket.sh`): a
+  project of its own in Amsterdam, keys without delete rights, versioning,
+  nightly dumps plus copies of uploaded files, a weekly restore check on the
+  server. Tested locally against SeaweedFS with a stubbed `docker compose`;
+  not yet on Scaleway (the separate project, the restricted policy, the
+  `AccessDenied` answer to a delete). Open:
+  - Same provider and organization: whoever controls the Scaleway account
+    can still delete it. A second provider, or Object Lock, would not.
+  - SeaweedFS refuses every write once a bucket has an expiration rule, so
+    the rules and the copy are tested on separate buckets locally.
+  - The files copy and the dump download hold each object in memory.
+  - A copy of a deleted document stays in the backup bucket for up to 60
+    days; the deletion concept must say so.
+  - The restore check fills no test data and only proves the newest dump;
+    it needs about 300 MB of memory on the server while it runs.
 - No monitoring and no error tracking.
 - Production deployment is by hand (set `TAG` in `.env`, restart); staging
   follows green `main` through a timer (`infra/scripts/auto-deploy.sh`) with a

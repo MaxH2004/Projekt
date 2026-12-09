@@ -109,8 +109,7 @@ environment, so staging credentials can never reach production data.
    secret key; the secret is shown once). If the bucket encrypts with a Key
    Manager key, the policy also needs the Key Manager permission to use that
    key; without it every upload is refused with `Forbidden`.
-   Create a second bucket for database dumps, e.g. `hv-staging-backups`,
-   without versioning (`BACKUP_S3_BUCKET`, see "Backups").
+   The backup bucket lives in a project of its own, see "Backups".
 4. **Server.** An instance in `fr-par-1` with 2 vCPUs and 2 GB memory or
    more (1 GB is too little), Ubuntu 26.04 LTS (24.04 works too), 20 GB disk,
    your SSH key, a public IPv4. A security group with inbound policy drop,
@@ -202,20 +201,59 @@ once e-mail verification and password reset exist (`docs/BACKLOG.md`).
 
 Two things need backing up: the database and the uploaded files (the bucket,
 or with `FILE_STORAGE=local` the directory `FILE_STORAGE_DIR`). On staging and
-production the managed database is backed up by the provider, and every
-night `infra/scripts/backup-to-bucket.sh` writes an independent dump as
-`hv_backup` and uploads it to a second bucket (`BACKUP_S3_BUCKET`), where it
-is removed after 30 days; the server keeps the last seven days in
-`/var/lib/hv/backups`. The upload runs in the api image of the commit
-auto-deploy records in `/var/lib/hv/deployed-commit`, not `TAG` from `.env`.
-Set it up once a first run by hand works:
-```bash
-sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh
-sudo bash /opt/hv/infra/scripts/install-backup.sh
-```
-A copy of the file bucket elsewhere is not set up yet (`docs/BACKLOG.md`). Files are never changed
-after upload, so copying new files incrementally is enough; a file without a
-row in `document` can be deleted, a row without a file is a loss.
+production the managed database is backed up by the provider. Next to that,
+every night `infra/scripts/backup-to-bucket.sh` writes an independent dump as
+`hv_backup`, uploads it to the backup bucket and copies every uploaded file
+that is not there yet to `files/<key>` in it; the server keeps the last seven
+dumps in `/var/lib/hv/backups`. Every Sunday
+`infra/scripts/restore-check-from-bucket.sh` downloads the newest dump from the
+backup bucket, restores it into a throwaway `postgres:17` container on the
+server and runs `restore-check.sh` there; it fails when the newest dump is
+older than two days. Both post failures to `NOTIFY_URL`. They run in the api
+image of the commit auto-deploy records in `/var/lib/hv/deployed-commit`, not
+`TAG` from `.env`.
+
+The backup bucket is out of reach of the application's keys: it lives in a
+Scaleway project of its own, in another region, and the server's keys for it
+may write and read but neither delete nor change the bucket. Versioning keeps
+the old version when an object is overwritten. The bucket removes every object
+30 days after it was written (`BACKUP_DAYS`) and each replaced version 30 days
+later; a file that still exists in the application is copied again the next
+night, so only deleted files vanish, after at most 60 days. Each nightly run
+checks the rules and that the keys cannot delete, and reports otherwise.
+
+Setting it up, once per environment:
+
+1. In the console: Organization, Projects, create a project, e.g.
+   `hv-staging-backups`. Switch to it.
+2. Object Storage: create a bucket in **Amsterdam (`nl-ams`)**, e.g.
+   `hv-staging-backup-<random>` (bucket names are global), with versioning
+   **on**.
+3. IAM: create an application, e.g. `hv-staging-backup`, and a policy for it
+   with a rule scoped to the new project and the permission set
+   `ObjectStorageFullAccess` (for the next step only). Create an API key of
+   the application.
+4. In `.env` on the server set `BACKUP_S3_ENDPOINT=https://s3.nl-ams.scw.cloud`,
+   `BACKUP_S3_REGION=nl-ams`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID` and
+   `BACKUP_S3_SECRET_ACCESS_KEY` (the key of step 3), then set the rules:
+   ```bash
+   sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh --set-up-bucket
+   ```
+5. Edit the policy of step 3: replace `ObjectStorageFullAccess` by
+   `ObjectStorageObjectsRead`, `ObjectStorageObjectsWrite` and
+   `ObjectStorageBucketsRead`. Changes take up to a minute.
+6. Run both by hand, then install the timers:
+   ```bash
+   sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh
+   sudo bash /opt/hv/infra/scripts/restore-check-from-bucket.sh
+   sudo bash /opt/hv/infra/scripts/install-backup.sh
+   ```
+   The backup ends with `ok:`; if it reports the bucket as not protected, the
+   policy of step 5 has not taken effect yet.
+
+Files are never changed after upload, so copying new files is enough; a file
+without a row in `document` can be deleted, a row without a file is a loss.
+Without a server, by hand:
 
 ```bash
 DATABASE_URL=postgres://hv_backup:...@host/hv infra/scripts/backup.sh /var/backups/hv
@@ -225,8 +263,8 @@ ADMIN_URL=postgres://postgres:...@host/postgres infra/scripts/restore-check.sh /
 `restore-check.sh` restores into a scratch database and checks that every
 journal entry balances, that row-level security is forced everywhere and that
 all triggers are enabled again; then it drops the scratch database. Run it
-after every change to the backup setup and regularly, e.g. weekly. CI runs
-both scripts on every push.
+after every change to the backup setup; on staging and production the timer
+above runs it weekly. CI runs both scripts on every push.
 
 Use `pg_dump` and `pg_restore` of the server's major version (16): a newer
 `pg_dump` writes settings such as `transaction_timeout` that an older server

@@ -34,8 +34,8 @@ export function expireOldVersions(config: ObjectStorageConfig, days: number): Pr
 }
 
 /**
- * For the backup bucket: removes every object under `prefix` a fixed number
- * of days after it was written. Running it again changes nothing.
+ * For the backup bucket: removes every object under `prefix` ("" for all) a
+ * fixed number of days after it was written. Running it again changes nothing.
  */
 export function expireBackups(config: ObjectStorageConfig, prefix: string, days: number): Promise<BucketLifecycleState> {
   return setRule(config, days, {
@@ -44,6 +44,17 @@ export function expireBackups(config: ObjectStorageConfig, prefix: string, days:
     Filter: { Prefix: prefix },
     Expiration: { Days: days },
   });
+}
+
+/** Reads versioning and rules without changing anything; needs only read access to the bucket. */
+export async function readLifecycle(config: ObjectStorageConfig): Promise<BucketLifecycleState> {
+  const client = createS3Client(config);
+  try {
+    const versioning = (await client.send(new GetBucketVersioningCommand({ Bucket: config.bucket }))).Status;
+    return { versioning, rules: await readRules(client, config.bucket) };
+  } finally {
+    client.destroy();
+  }
 }
 
 /** Replaces the rule with the same ID and keeps all other rules of the bucket. */

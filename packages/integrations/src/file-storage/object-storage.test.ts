@@ -4,12 +4,25 @@ import {
   DeleteBucketCommand,
   DeleteObjectCommand,
   ListObjectsV2Command,
+  ListObjectVersionsCommand,
   PutBucketLifecycleConfigurationCommand,
   PutBucketVersioningCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { expireBackups, expireOldVersions, ObjectStorage, OLD_BACKUPS_RULE_ID, OLD_VERSIONS_RULE_ID, type ObjectStorageConfig } from "../index.js";
+import {
+  backupBucketProblems,
+  copyMissingObjects,
+  expireBackups,
+  expireOldVersions,
+  keysCanDelete,
+  listKeys,
+  ObjectStorage,
+  OLD_BACKUPS_RULE_ID,
+  OLD_VERSIONS_RULE_ID,
+  setUpBackupBucket,
+  type ObjectStorageConfig,
+} from "../index.js";
 
 // Runs against a real S3-compatible server (infra/compose.yaml starts one).
 // Each run uses its own bucket and removes it afterwards.
@@ -111,5 +124,54 @@ describe("bucket lifecycle", () => {
     expect(backups?.Filter?.Prefix).toBe("database/");
     expect(state.rules.some((rule) => rule.ID === OLD_VERSIONS_RULE_ID)).toBe(true);
     await expect(expireBackups(lifecycle, "database/", 0)).rejects.toThrow(RangeError);
+  });
+});
+
+describe("backup bucket", () => {
+  // The local S3 server refuses every write once a bucket has an expiration
+  // rule, so the rules are tested on a bucket of their own.
+  const source = { ...config, bucket: `hv-test-src-${randomUUID()}` };
+  const target = { ...config, bucket: `hv-test-dst-${randomUUID()}` };
+  const backup = { ...config, bucket: `hv-test-bak-${randomUUID()}` };
+
+  beforeAll(async () => {
+    for (const bucket of [source.bucket, target.bucket, backup.bucket]) await admin.send(new CreateBucketCommand({ Bucket: bucket }));
+  });
+  afterAll(async () => {
+    for (const bucket of [source.bucket, target.bucket, backup.bucket]) {
+      const versions = await admin.send(new ListObjectVersionsCommand({ Bucket: bucket }));
+      for (const v of [...(versions.Versions ?? []), ...(versions.DeleteMarkers ?? [])]) {
+        await admin.send(new DeleteObjectCommand({ Bucket: bucket, Key: v.Key, VersionId: v.VersionId }));
+      }
+      await admin.send(new DeleteBucketCommand({ Bucket: bucket }));
+    }
+  });
+
+  it("reports a bucket without versioning and rules, and is fine once set up", async () => {
+    expect(await backupBucketProblems(backup, 30)).toHaveLength(3);
+    await admin.send(new PutBucketVersioningCommand({ Bucket: backup.bucket, VersioningConfiguration: { Status: "Enabled" } }));
+    const state = await setUpBackupBucket(backup, 30);
+    expect(state.rules.find((rule) => rule.ID === OLD_BACKUPS_RULE_ID)?.Expiration?.Days).toBe(30);
+    expect(await backupBucketProblems(backup, 30)).toEqual([]);
+    expect(await backupBucketProblems(backup, 31)).toHaveLength(2);
+  });
+
+  it("copies only the objects that are not there yet and lists keys in order", async () => {
+    const from = new ObjectStorage(source);
+    await from.put("org-1/doc-b", new Uint8Array([2]));
+    await from.put("org-1/doc-a", new Uint8Array([1]));
+    expect(await copyMissingObjects(source, target, "files/")).toEqual({ copied: 2, present: 0 });
+    await from.put("org-2/doc-c", new Uint8Array([3]));
+    expect(await copyMissingObjects(source, target, "files/")).toEqual({ copied: 1, present: 2 });
+    from.close();
+
+    expect(await listKeys(target, "files/")).toEqual(["files/org-1/doc-a", "files/org-1/doc-b", "files/org-2/doc-c"]);
+    const to = new ObjectStorage(target);
+    expect(await to.get("files/org-2/doc-c")).toEqual(new Uint8Array([3]));
+    to.close();
+  });
+
+  it("finds out that unrestricted keys may delete", async () => {
+    expect(await keysCanDelete(target)).toBe(true);
   });
 });

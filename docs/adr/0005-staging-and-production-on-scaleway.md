@@ -49,6 +49,10 @@ storage).
   the provider's, plus an own dump by a backup login that row-level security
   lets read everything through explicit policies (see `docs/OPERATIONS.md`,
   "Backups").
+- The own dumps and a copy of the uploaded files go to a bucket in a
+  separate Scaleway project in another region (Amsterdam), written with keys
+  that may not delete; a compromised server or application key cannot remove
+  them. Whoever controls the Scaleway account still can.
 - The risk section of ADR 0004 (PostgreSQL Flex roles) no longer applies.
 
 ## Not decided
