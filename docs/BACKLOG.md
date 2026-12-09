@@ -234,17 +234,13 @@ local disk and on S3-compatible object storage.)
     `hv_backup`, so `infra/scripts/backup.sh` and `restore-check.sh` do not
     work against managed databases: backups and restore tests rely on the
     provider; an own logical dump needs another design.
-  - The containers verify the database certificate against
-    `infra/docker/db-ca.pem` (`sslrootcert` in the URL); not yet tried
-    against Scaleway, whose certificate must name the host used in the URL.
-  - Whether STACKIT Object Storage honours `If-None-Match: *` on put
-    (`infra/scripts/check-object-storage.mjs`); without it an upload under an
-    existing key would replace the file. Keys are random ids, so this only
-    matters on a bug.
+  - Done on Scaleway staging: `sslmode=verify-full` with the downloaded CA
+    as `hv_login` (psql), and `check-object-storage.mjs` including the
+    refused overwrite (`If-None-Match: *`).
 - Buckets have versioning on: a deleted or replaced file stays as an older
   version. `infra/scripts/apply-bucket-lifecycle.mjs` sets a rule that
-  removes such versions after 30 days (tested against SeaweedFS, not yet
-  applied on Scaleway). Not checked: that Scaleway really deletes them on
+  removes such versions after 30 days (applied on Scaleway staging, which
+  reports it back). Not checked: that Scaleway really deletes them on
   time, and the empty delete markers that stay behind. Whether 30 days fits
   the retention duties for receipts needs the tax adviser.
 - No copy of the bucket elsewhere and no independent database

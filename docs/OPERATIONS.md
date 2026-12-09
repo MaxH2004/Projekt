@@ -98,7 +98,9 @@ environment, so staging credentials can never reach production data.
 3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
    credentials (a credentials group). They reach every bucket of the project,
    which is why each environment has its own project. Note access key and
-   secret; the secret is shown once.
+   secret; the secret is shown once. If the bucket encrypts with a Key Manager key,
+   the credentials also need the Key Manager permission to use that key;
+   without it every upload is refused with `Forbidden`.
 4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
    IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
    longer builds images, so less memory would do; 4 GB leaves room.
