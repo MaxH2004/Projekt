@@ -245,13 +245,16 @@ local disk and on S3-compatible object storage.)
   `BYPASSRLS`, and a restore of our own dump needs a superuser.
 - No monitoring and no error tracking.
 - Production deployment is by hand (set `TAG` in `.env`, restart); staging
-  follows green `main` through a timer (`infra/scripts/auto-deploy.sh`),
-  tested only with a stubbed `docker`, not yet on the server. Nobody is
-  told when an automatic deployment fails (only the journal), and there is
-  no health check after it and no automatic rollback. No infrastructure as
-  code.
+  follows green `main` through a timer (`infra/scripts/auto-deploy.sh`) with a
+  health check, a rollback to the previous commit and a message to
+  `NOTIFY_URL`. Health check, rollback, messages and the token warning are
+  tested only with stubbed `docker` and `curl`. A rollback does not undo
+  migrations; it relies on migrations staying compatible with the version
+  before. The health check does not open a page through Caddy. No
+  infrastructure as code.
 - The registry token on the staging server (`read:packages`, classic) expires
-  after a year; renew it before then.
+  after a year; `auto-deploy.sh` warns from 30 days before, but only with
+  `NOTIFY_URL` set. Renewing it is manual.
 - Staging may run under an sslip.io name (a free third-party DNS service)
   until there is a domain; production needs its own domain.
 - Images are pushed to the GitHub container registry, outside the EU; they

@@ -175,7 +175,14 @@ sudo bash /opt/hv/infra/scripts/install-auto-deploy.sh
 installs a systemd timer that runs `infra/scripts/auto-deploy.sh` every five
 minutes. CI moves the image tag `main` only after verify and e2e are green;
 the script reads the commit from that image's label, checks out the same
-commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`. Log:
+commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`.
+It then waits up to three minutes for `migrate` to exit 0, `api` to be healthy
+and the other services to run. If they do not, it starts the previous commit
+again and leaves the failed one alone until `main` moves on. With
+`NOTIFY_URL` set in `.env` (e.g. an ntfy.sh topic, read with the ntfy app) it
+posts a message then, when pulling from the registry fails, and once a day
+from 30 days before the registry token expires (it asks GitHub for the
+token's expiry once a day). Log:
 `journalctl -u hv-auto-deploy`; off: `sudo systemctl disable --now
 hv-auto-deploy.timer`. `/opt/hv` is then on a detached commit; for manual
 work, `git -C /opt/hv checkout main` first. Production stays on a fixed `TAG`.
