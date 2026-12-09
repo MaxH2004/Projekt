@@ -228,9 +228,9 @@ local disk and on S3-compatible object storage.)
   - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
     staging database, and the migrations ran there as `hv_owner`. Scaleway
     refuses `BYPASSRLS` and `pg_read_all_data`; `hv_backup` reads through
-    row-level security policies instead (migration 0022). Tested locally
-    with a CREATEROLE login (dump as `hv_backup`, restore check), not yet on
-    Scaleway. Restoring our own dump still needs a superuser, so it goes
+    row-level security policies instead (migration 0022). The dump as
+    `hv_backup` works on Scaleway staging; the restore check was run only
+    locally with a CREATEROLE login. Restoring our own dump still needs a superuser, so it goes
     into a self-run PostgreSQL; the managed database is restored from the
     provider's backups.
   - Done on Scaleway staging: `sslmode=verify-full` with the downloaded CA
@@ -245,8 +245,8 @@ local disk and on S3-compatible object storage.)
 - No copy of the file bucket elsewhere. The nightly database dump
   (`backup-to-bucket.sh`) goes to a second bucket in the same project and
   with the same keys, so whoever has the application's keys can delete it;
-  tested locally (dump in the `postgres:17` image, upload to SeaweedFS), not
-  yet on Scaleway. No regular restore check of the uploaded dumps.
+  a manual run works on Scaleway staging, where the nightly timer is set up. No regular
+  restore check of the uploaded dumps.
 - No monitoring and no error tracking.
 - Production deployment is by hand (set `TAG` in `.env`, restart); staging
   follows green `main` through a timer (`infra/scripts/auto-deploy.sh`) with a
