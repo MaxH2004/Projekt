@@ -120,7 +120,11 @@ environment, so staging credentials can never reach production data.
    sudo docker login ghcr.io -u <github-user>
    ```
 8. **Secrets.** `sudo cp /opt/hv/infra/docker/deploy.env.example /opt/hv/infra/docker/.env`,
-   `sudo chmod 600` it and fill in every value. `TAG` is a `sha-` tag from a
+   `sudo chmod 600` it and fill in every value. Put the database's CA
+   certificate (Scaleway: "Download TLS certificate" on the database page)
+   next to it as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is
+   public); the database URLs end in
+   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag from a
    green CI run on `main` (the run summary names it). Keep a copy of `.env`
    outside the server.
 9. **Check the bucket** with the settings from `.env`:

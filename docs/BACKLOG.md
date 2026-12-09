@@ -228,14 +228,15 @@ local disk and on S3-compatible object storage.)
   - Whether PostgreSQL Flex allows creating roles, `BYPASSRLS` and changing
     owners; `infra/scripts/check-database-privileges.sql` checks it. If not,
     our own PostgreSQL server (ADR 0004).
-  - `create-roles.sql` now runs with only `CREATEROLE` (tested locally on
-    PostgreSQL 16 with a CREATEROLE login, including migrations as
-    `hv_owner`), not yet on Scaleway itself. Without a superuser there is no
+  - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
+    staging database (PostgreSQL 17); migrations as `hv_owner` there are
+    still to come. Without a superuser there is no
     `hv_backup`, so `infra/scripts/backup.sh` and `restore-check.sh` do not
     work against managed databases: backups and restore tests rely on the
     provider; an own logical dump needs another design.
-  - Whether `sslmode=verify-full` works with the certificate of the Flex
-    instance, or its CA must be given to Node (`NODE_EXTRA_CA_CERTS`).
+  - The containers verify the database certificate against
+    `infra/docker/db-ca.pem` (`sslrootcert` in the URL); not yet tried
+    against Scaleway, whose certificate must name the host used in the URL.
   - Whether STACKIT Object Storage honours `If-None-Match: *` on put
     (`infra/scripts/check-object-storage.mjs`); without it an upload under an
     existing key would replace the file. Keys are random ids, so this only

@@ -8,3 +8,4 @@ next-env.d.ts
 !.env.example
 coverage/
 data/
+infra/docker/db-ca.pem
