@@ -32,6 +32,13 @@ fail() {
   exit 1
 }
 
+# Use the images that run now: on staging auto-deploy.sh starts the commit
+# it records there and ignores TAG in .env. An exported TAG wins over both.
+deployed=$(cat "${HV_STATE_DIR:-/var/lib/hv}/deployed-commit" 2>/dev/null || true)
+if [ -z "${TAG:-}" ] && [ -n "$deployed" ]; then
+  export TAG="sha-${deployed:0:7}"
+fi
+
 [ -n "$url" ] || fail "Database backup: BACKUP_DATABASE_URL is missing in .env."
 [ -n "$bucket" ] || fail "Database backup: BACKUP_S3_BUCKET is missing in .env."
 

@@ -206,7 +206,9 @@ production the managed database is backed up by the provider, and every
 night `infra/scripts/backup-to-bucket.sh` writes an independent dump as
 `hv_backup` and uploads it to a second bucket (`BACKUP_S3_BUCKET`), where it
 is removed after 30 days; the server keeps the last seven days in
-`/var/lib/hv/backups`. Set it up once a first run by hand works:
+`/var/lib/hv/backups`. The upload runs in the api image of the commit
+auto-deploy records in `/var/lib/hv/deployed-commit`, not `TAG` from `.env`.
+Set it up once a first run by hand works:
 ```bash
 sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh
 sudo bash /opt/hv/infra/scripts/install-backup.sh
