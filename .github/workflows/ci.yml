@@ -128,7 +128,7 @@ jobs:
       - name: Build the container images
         run: |
           for target in migrate api worker web; do
-            docker build -f infra/docker/Dockerfile --target $target -t hv/$target:ci .
+            docker build -f infra/docker/Dockerfile --target $target --label org.opencontainers.image.revision=$GITHUB_SHA -t hv/$target:ci .
           done
       - name: Push to the registry
         if: github.ref == 'refs/heads/main'

@@ -98,7 +98,9 @@ environment, so staging credentials can never reach production data.
 3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
    credentials (a credentials group). They reach every bucket of the project,
    which is why each environment has its own project. Note access key and
-   secret; the secret is shown once.
+   secret; the secret is shown once. If the bucket encrypts with a Key Manager key,
+   the credentials also need the Key Manager permission to use that key;
+   without it every upload is refused with `Forbidden`.
 4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
    IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
    longer builds images, so less memory would do; 4 GB leaves room.
@@ -120,7 +122,11 @@ environment, so staging credentials can never reach production data.
    sudo docker login ghcr.io -u <github-user>
    ```
 8. **Secrets.** `sudo cp /opt/hv/infra/docker/deploy.env.example /opt/hv/infra/docker/.env`,
-   `sudo chmod 600` it and fill in every value. `TAG` is a `sha-` tag from a
+   `sudo chmod 600` it and fill in every value. Put the database's CA
+   certificate (Scaleway: "Download TLS certificate" on the database page)
+   next to it as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is
+   public); the database URLs end in
+   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag from a
    green CI run on `main` (the run summary names it). Keep a copy of `.env`
    outside the server.
 9. **Check the bucket** with the settings from `.env`:
@@ -145,6 +151,18 @@ environment, so staging credentials can never reach production data.
 Migrations run before the API starts. **Roll back** by setting the previous
 tag; this works only while the newer migrations are compatible with the old
 code, so a migration must never break the version before it.
+
+**Automatic updates (staging only):** once step 10 works,
+```bash
+sudo bash /opt/hv/infra/scripts/install-auto-deploy.sh
+```
+installs a systemd timer that runs `infra/scripts/auto-deploy.sh` every five
+minutes. CI moves the image tag `main` only after verify and e2e are green;
+the script reads the commit from that image's label, checks out the same
+commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`. Log:
+`journalctl -u hv-auto-deploy`; off: `sudo systemctl disable --now
+hv-auto-deploy.timer`. `/opt/hv` is then on a detached commit; for manual
+work, `git -C /opt/hv checkout main` first. Production stays on a fixed `TAG`.
 
 **Replace the server:** steps 4–10 on a new machine with the same `.env`;
 nothing is lost, because nothing is stored on it. Update the database ACL to

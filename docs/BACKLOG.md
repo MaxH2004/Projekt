@@ -228,30 +228,33 @@ local disk and on S3-compatible object storage.)
   - Whether PostgreSQL Flex allows creating roles, `BYPASSRLS` and changing
     owners; `infra/scripts/check-database-privileges.sql` checks it. If not,
     our own PostgreSQL server (ADR 0004).
-  - `create-roles.sql` now runs with only `CREATEROLE` (tested locally on
-    PostgreSQL 16 with a CREATEROLE login, including migrations as
-    `hv_owner`), not yet on Scaleway itself. Without a superuser there is no
+  - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
+    staging database (PostgreSQL 17); migrations as `hv_owner` there are
+    still to come. Without a superuser there is no
     `hv_backup`, so `infra/scripts/backup.sh` and `restore-check.sh` do not
     work against managed databases: backups and restore tests rely on the
     provider; an own logical dump needs another design.
-  - Whether `sslmode=verify-full` works with the certificate of the Flex
-    instance, or its CA must be given to Node (`NODE_EXTRA_CA_CERTS`).
-  - Whether STACKIT Object Storage honours `If-None-Match: *` on put
-    (`infra/scripts/check-object-storage.mjs`); without it an upload under an
-    existing key would replace the file. Keys are random ids, so this only
-    matters on a bug.
+  - Done on Scaleway staging: `sslmode=verify-full` with the downloaded CA
+    as `hv_login` (psql), and `check-object-storage.mjs` including the
+    refused overwrite (`If-None-Match: *`).
 - Buckets have versioning on: a deleted or replaced file stays as an older
   version. `infra/scripts/apply-bucket-lifecycle.mjs` sets a rule that
-  removes such versions after 30 days (tested against SeaweedFS, not yet
-  applied on Scaleway). Not checked: that Scaleway really deletes them on
+  removes such versions after 30 days (applied on Scaleway staging, which
+  reports it back). Not checked: that Scaleway really deletes them on
   time, and the empty delete markers that stay behind. Whether 30 days fits
   the retention duties for receipts needs the tax adviser.
 - No copy of the bucket elsewhere and no independent database
   dump next to the provider's backups; `backup.sh` needs `hv_backup` with
   `BYPASSRLS`, and a restore of our own dump needs a superuser.
 - No monitoring and no error tracking.
-- Deployment is by hand: set `TAG` in `.env` and restart. No automatic
-  deployment of `main` to staging, no infrastructure as code.
+- Production deployment is by hand (set `TAG` in `.env`, restart); staging
+  follows green `main` through a timer (`infra/scripts/auto-deploy.sh`),
+  tested only with a stubbed `docker`, not yet on the server. Nobody is
+  told when an automatic deployment fails (only the journal), and there is
+  no health check after it and no automatic rollback. No infrastructure as
+  code.
+- The registry token on the staging server (`read:packages`, classic) expires
+  after a year; renew it before then.
 - Staging may run under an sslip.io name (a free third-party DNS service)
   until there is a domain; production needs its own domain.
 - Images are pushed to the GitHub container registry, outside the EU; they

@@ -1,7 +1,7 @@
 # Staging and production: the same images from the registry, built and tested
 # once in CI, with no state on the machine. The database is a managed
-# PostgreSQL (e.g. STACKIT PostgreSQL Flex), uploaded files go to an
-# S3-compatible bucket (e.g. STACKIT Object Storage). Staging and production
+# PostgreSQL (e.g. Scaleway Managed Database), uploaded files go to an
+# S3-compatible bucket (e.g. Scaleway Object Storage). Staging and production
 # differ only in their .env. See docs/adr/0004-staging-and-production-on-stackit.md
 # and docs/OPERATIONS.md, "Staging and production".
 #
@@ -16,6 +16,10 @@ services:
     image: ${IMAGE_REGISTRY:?set in .env}/migrate:${TAG:?set in .env}
     environment:
       DATABASE_URL: ${OWNER_DATABASE_URL:?set in .env}
+    volumes:
+      # The CA of the managed database (docs/OPERATIONS.md); the database
+      # URLs name it with sslrootcert=/etc/hv/db-ca.pem.
+      - ./db-ca.pem:/etc/hv/db-ca.pem:ro
     restart: "no"
 
   api:
@@ -35,6 +39,8 @@ services:
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in .env}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+    volumes:
+      - ./db-ca.pem:/etc/hv/db-ca.pem:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
@@ -43,6 +49,8 @@ services:
     image: ${IMAGE_REGISTRY}/worker:${TAG}
     environment:
       DATABASE_URL: ${LOGIN_DATABASE_URL}
+    volumes:
+      - ./db-ca.pem:/etc/hv/db-ca.pem:ro
     depends_on:
       migrate: { condition: service_completed_successfully }
     restart: unless-stopped
