@@ -206,6 +206,7 @@ row again.
 `.github/workflows/ci.yml` runs on every push: `pnpm verify`, a dependency
 audit (failing on known vulnerabilities in production dependencies), the
 end-to-end tests against real servers connected as `hv_login`, backup and
-restore check, and a build of all images. On `main`, once all of it passed,
-the images are pushed to `ghcr.io/maxh2004/projekt/<target>` with the tags
-`sha-<commit>` and `main`.
+restore check, and a build of all images. The jobs run side by side; on
+`main` the `images` job waits until `verify` and `e2e` of the same run have
+passed and only then pushes to `ghcr.io/maxh2004/projekt/<target>` with the
+tags `sha-<commit>` and `main`. If a test fails, nothing is pushed.
