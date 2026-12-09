@@ -50,10 +50,12 @@ if ! file=$(DATABASE_URL="$url" docker run --rm -e DATABASE_URL \
   fail "Database backup failed: pg_dump did not finish. Log: journalctl -u hv-backup"
 fi
 name=$(basename "$file")
+# The api image runs as user node and cannot enter the root-only $dir, so it
+# gets just this file.
 chmod 644 "$dir/$name"
 
 if ! docker compose -f "$repo/infra/docker/compose.deploy.yaml" --env-file "$env_file" \
-    run --rm --no-deps -e BACKUP_S3_BUCKET="$bucket" -v "$dir:/backups:ro" \
+    run --rm --no-deps -e BACKUP_S3_BUCKET="$bucket" -v "$dir/$name:/backups/$name:ro" \
     api node /app/infra/scripts/upload-backup.mjs "/backups/$name"; then
   fail "Database backup: $name was written but not uploaded. Log: journalctl -u hv-backup"
 fi
