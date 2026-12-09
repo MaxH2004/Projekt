@@ -109,6 +109,8 @@ environment, so staging credentials can never reach production data.
    secret key; the secret is shown once). If the bucket encrypts with a Key
    Manager key, the policy also needs the Key Manager permission to use that
    key; without it every upload is refused with `Forbidden`.
+   Create a second bucket for database dumps, e.g. `hv-staging-backups`,
+   without versioning (`BACKUP_S3_BUCKET`, see "Backups").
 4. **Server.** An instance in `fr-par-1` with 2 vCPUs and 2 GB memory or
    more (1 GB is too little), Ubuntu 26.04 LTS (24.04 works too), 20 GB disk,
    your SSH key, a public IPv4. A security group with inbound policy drop,
@@ -200,8 +202,16 @@ once e-mail verification and password reset exist (`docs/BACKLOG.md`).
 
 Two things need backing up: the database and the uploaded files (the bucket,
 or with `FILE_STORAGE=local` the directory `FILE_STORAGE_DIR`). On staging and
-production the managed database is backed up by the provider; bucket backups
-and an independent dump are not set up yet (`docs/BACKLOG.md`). Files are never changed
+production the managed database is backed up by the provider, and every
+night `infra/scripts/backup-to-bucket.sh` writes an independent dump as
+`hv_backup` and uploads it to a second bucket (`BACKUP_S3_BUCKET`), where it
+is removed after 30 days; the server keeps the last seven days in
+`/var/lib/hv/backups`. Set it up once a first run by hand works:
+```bash
+sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh
+sudo bash /opt/hv/infra/scripts/install-backup.sh
+```
+A copy of the file bucket elsewhere is not set up yet (`docs/BACKLOG.md`). Files are never changed
 after upload, so copying new files incrementally is enough; a file without a
 row in `document` can be deleted, a row without a file is a loss.
 
@@ -221,7 +231,10 @@ Use `pg_dump` and `pg_restore` of the server's major version (16): a newer
 refuses when the dump is restored.
 
 Restoring for real: create the roles first (`create-roles.sql`), then
-`pg_restore --disable-triggers` as a superuser into an empty database.
+`pg_restore --disable-triggers` as a superuser into an empty database. A
+managed database has no superuser: restore it from the provider's backups,
+and use our own dump with a PostgreSQL of our own (e.g. the `postgres:17`
+image), for instance to check it or to move providers.
 Triggers must stay off while loading, because the ledger accepts journal lines
 only in the transaction of their entry and the audit log would record every
 row again.

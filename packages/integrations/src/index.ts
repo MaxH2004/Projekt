@@ -54,5 +54,11 @@ export {
   type FileStorageSettings,
   type ObjectStorageConfig,
 } from "./file-storage/providers.js";
-export { expireOldVersions, OLD_VERSIONS_RULE_ID, type BucketLifecycleState } from "./file-storage/bucket-lifecycle.js";
+export {
+  expireBackups,
+  expireOldVersions,
+  OLD_BACKUPS_RULE_ID,
+  OLD_VERSIONS_RULE_ID,
+  type BucketLifecycleState,
+} from "./file-storage/bucket-lifecycle.js";
 export { ACCEPTED_FILE_TYPES, detectFileType, type AcceptedFileType } from "./file-storage/content-type.js";

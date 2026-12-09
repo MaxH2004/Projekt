@@ -242,7 +242,11 @@ local disk and on S3-compatible object storage.)
   reports it back). Not checked: that Scaleway really deletes them on
   time, and the empty delete markers that stay behind. Whether 30 days fits
   the retention duties for receipts needs the tax adviser.
-- No copy of the bucket elsewhere.
+- No copy of the file bucket elsewhere. The nightly database dump
+  (`backup-to-bucket.sh`) goes to a second bucket in the same project and
+  with the same keys, so whoever has the application's keys can delete it;
+  tested locally (dump in the `postgres:17` image, upload to SeaweedFS), not
+  yet on Scaleway. No regular restore check of the uploaded dumps.
 - No monitoring and no error tracking.
 - Production deployment is by hand (set `TAG` in `.env`, restart); staging
   follows green `main` through a timer (`infra/scripts/auto-deploy.sh`) with a
