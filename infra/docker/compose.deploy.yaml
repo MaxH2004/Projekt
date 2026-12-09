@@ -2,7 +2,8 @@
 # once in CI, with no state on the machine. The database is a managed
 # PostgreSQL (e.g. Scaleway Managed Database), uploaded files go to an
 # S3-compatible bucket (e.g. Scaleway Object Storage). Staging and production
-# differ only in their .env. See docs/adr/0004-staging-and-production-on-stackit.md
+# differ only in their .env. See docs/adr/0004-staging-and-production-on-stackit.md,
+# docs/adr/0005-staging-and-production-on-scaleway.md
 # and docs/OPERATIONS.md, "Staging and production".
 #
 #   docker compose -f infra/docker/compose.deploy.yaml --env-file infra/docker/.env up -d

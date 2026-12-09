@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares a fresh Ubuntu 24.04 server (e.g. a STACKIT server) for
+# Prepares a fresh Ubuntu server (24.04 or 26.04, e.g. a Scaleway instance) for
 # compose.deploy.yaml: Docker with Compose, a firewall that lets in only SSH,
 # HTTP and HTTPS, and automatic security updates. The server keeps no data:
 # the database and the files are managed services, so it needs no backup.

@@ -211,7 +211,7 @@ local disk and on S3-compatible object storage.)
   current month for every organization; there is no setting to switch that
   off.
 - File storage: local directory or S3-compatible object storage (tested
-  against SeaweedFS, not yet against STACKIT). Objects are not encrypted by
+  against SeaweedFS and Scaleway). Objects are not encrypted by
   the application (only whatever the provider does at rest). No virus scan of uploads (only PDF, JPEG, PNG and WebP are accepted, by
   their content). No PDF rendering.
 - The end-to-end tests run in CI as a separate job, not in `pnpm verify`;
@@ -222,10 +222,9 @@ local disk and on S3-compatible object storage.)
   development dependencies (about 1.4 GB); the web image is small.
 - Staging runs on Scaleway (Paris): managed PostgreSQL 17, Object Storage,
   one instance with Ubuntu 26.04, under an sslip.io name behind the shared
-  login; first started with `sha-751f177`. ADR 0004 and docs/OPERATIONS.md
-  still name STACKIT as the provider (PostgreSQL Flex, region `eu01`) and
-  must be superseded by a Scaleway ADR. `setup-server.sh` was written for
-  Ubuntu 24.04 and worked unchanged on 26.04. Production is not set up.
+  login; first started with `sha-751f177` (ADR 0005). `setup-server.sh` was
+  written for Ubuntu 24.04 and worked unchanged on 26.04. Production is not
+  set up.
   - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
     staging database, and the migrations ran there as `hv_owner`. Scaleway
     refuses `BYPASSRLS` and `pg_read_all_data`. Without a superuser there is no
@@ -256,7 +255,7 @@ local disk and on S3-compatible object storage.)
 - Staging may run under an sslip.io name (a free third-party DNS service)
   until there is a domain; production needs its own domain.
 - Images are pushed to the GitHub container registry, outside the EU; they
-  carry no personal data. The STACKIT registry is the alternative.
+  carry no personal data. Scaleway's registry is the alternative.
 - Unit and API tests still run as superuser; the end-to-end job runs as
   `hv_login`.
 - TypeScript is pinned to 5.9; version 7 was not tried.
@@ -282,8 +281,9 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 - DATEV: licence for account numbers and names inside the product; yearly
   update of the chart.
 - Providers for the four integrations.
-- Staging on STACKIT: a STACKIT account with two projects (staging,
-  production), a domain, a deploy key and a registry token (docs/OPERATIONS.md).
+- Production on Scaleway: a second project with database, bucket and server,
+  and a domain (docs/OPERATIONS.md). Scaleway's data processing agreement
+  must be accepted for the account.
 - Data protection: processing agreements, privacy notice, record of
   processing activities, deletion concept, hosting in the EU.
 - Company form and liability insurance.

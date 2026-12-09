@@ -1,8 +1,9 @@
 # Operations
 
 How to run an environment (staging and production). Decisions behind it are
-in `docs/adr/0003-containers-and-operations.md` and
-`docs/adr/0004-staging-and-production-on-stackit.md`.
+in `docs/adr/0003-containers-and-operations.md`,
+`docs/adr/0004-staging-and-production-on-stackit.md` and
+`docs/adr/0005-staging-and-production-on-scaleway.md` (provider).
 
 ## Parts
 
@@ -47,7 +48,7 @@ The roles:
 | `API_URL` | web | Where the web server reaches the API. The browser never talks to the API. |
 | `HOST`, `PORT` | API | Listen address. |
 | `FILE_STORAGE`, `FILE_STORAGE_DIR` | API | Uploaded files: `local` with a directory (a volume in the container), `s3` for object storage, `none` to refuse uploads. |
-| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | API | With `FILE_STORAGE=s3`: the bucket. STACKIT: endpoint `https://object.storage.eu01.onstackit.cloud`, region `eu01`. Path style only for stores that need it. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | API | With `FILE_STORAGE=s3`: the bucket. Scaleway Paris: endpoint `https://s3.fr-par.scw.cloud`, region `fr-par`. Path style only for stores that need it. |
 | `WORKER_INTERVAL_MINUTES` | worker | How often the jobs run (default 60). |
 
 The reverse proxy in front of the web interface must set or append
@@ -68,67 +69,82 @@ The database container creates the roles on first start
 (`infra/docker/init-roles.sh`). Only the web interface is published, on
 `127.0.0.1:${WEB_PORT}`.
 
-## Staging and production (STACKIT)
+## Staging and production (Scaleway)
 
 Staging and production are the same setup with different credentials
-(`docs/adr/0004-staging-and-production-on-stackit.md`). One server runs Caddy
-and the application containers from `infra/docker/compose.deploy.yaml`; it
-keeps no data. The database is a managed PostgreSQL, the files are in object
-storage. Staging has a shared login in front of it (`GATE=on`).
+(ADR 0004; provider: ADR 0005). One server runs Caddy and the application
+containers from `infra/docker/compose.deploy.yaml`; it keeps no data. The
+database is a managed PostgreSQL, the files are in object storage. Staging
+has a shared login in front of it (`GATE=on`).
 
-The STACKIT steps are described in general terms; names in the portal may
-differ. Create everything in region `eu01` and in one STACKIT project per
+Names in the Scaleway console change now and then. Create everything in
+region Paris (`fr-par`, zone `fr-par-1`) and in one Scaleway project per
 environment, so staging credentials can never reach production data.
 
-1. **Database.** Create a PostgreSQL Flex instance, version 16, with the
-   smallest size that has backups. Allow access only from the server's
-   public IP address (the ACL), once the server exists. Create a user with
-   the most rights offered and a database `hv`.
-2. **Check the database rights** before anything else, from any machine with
-   access:
+1. **Database.** Managed Database for PostgreSQL, version 17, single node is
+   enough for staging. Note the admin user and password. Under "Allowed
+   IPs", allow only the server's address (`<ip>/32`) once it exists; for the
+   checks below from your own computer, temporarily its address as well.
+   Create the database `hv` (`CREATE DATABASE hv` while connected to `rdb`,
+   the database Scaleway provides).
+2. **Check the database rights**, then **create the roles**. Any machine with
+   access and Docker can run psql from the `postgres:17` image; the password
+   is asked for, not put on the command line:
    ```bash
-   psql "postgres://<user>:<password>@<host>:5432/hv?sslmode=verify-full" -f infra/scripts/check-database-privileges.sql
+   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -f /s/check-database-privileges.sql
    ```
-   It changes nothing. If the verdict says `create-roles.sql` cannot run, stop
-   here: the ADR lists what to do. Otherwise run `create-roles.sql` with that
-   user, without `backup_password`:
+   It changes nothing; steps 5 and 6 (`BYPASSRLS`, `pg_read_all_data`) fail
+   on Scaleway by design. Then generate two passwords (e.g.
+   `OWNER_PW=$(openssl rand -hex 24)`, the same for `LOGIN_PW`), keep them in a password manager and run
    ```bash
-   psql "postgres://<user>:<password>@<host>:<port>/hv?sslmode=require" -v owner_password=... -v app_password=... -f infra/scripts/create-roles.sql
+   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -v owner_password=$OWNER_PW -v app_password=$LOGIN_PW -f /s/create-roles.sql
    ```
-3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
-   credentials (a credentials group). They reach every bucket of the project,
-   which is why each environment has its own project. Note access key and
-   secret; the secret is shown once. If the bucket encrypts with a Key Manager key,
-   the credentials also need the Key Manager permission to use that key;
-   without it every upload is refused with `Forbidden`.
-4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
-   IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
-   longer builds images, so less memory would do; 4 GB leaves room.
+   Do not pass `backup_password` there: it asks for `BYPASSRLS`.
+3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, with
+   versioning on. For access: IAM, an application, a policy for it with the
+   permission set `ObjectStorageFullAccess` scoped to the environment's
+   project, and an API key of that application (access key `SCW…` and
+   secret key; the secret is shown once). If the bucket encrypts with a Key
+   Manager key, the policy also needs the Key Manager permission to use that
+   key; without it every upload is refused with `Forbidden`.
+4. **Server.** An instance in `fr-par-1` with 2 vCPUs and 2 GB memory or
+   more (1 GB is too little), Ubuntu 26.04 LTS (24.04 works too), 20 GB disk,
+   your SSH key, a public IPv4. A security group with inbound policy drop,
+   outbound accept, and inbound rules accepting TCP 22, 80, 443 and UDP 443
+   from anywhere; Scaleway's own rules that block outgoing SMTP stay. Add the
+   server's address to the database's Allowed IPs.
 5. **Domain.** A DNS A record (e.g. `staging.example.de`) to the server's IP.
    Staging can do without a domain: `<ip-with-dashes>.sslip.io` (e.g.
    `203-0-113-10.sslip.io`) resolves to that IP through a free public
    service, and Let's Encrypt issues certificates for it. Production needs a
    domain of its own.
-6. **Prepare the server:**
+6. **Prepare the server.** The repository is private: create a read-only
+   deploy key on the server and add its public half under the repository's
+   Settings → Deploy keys (without write access):
    ```bash
-   sudo git clone https://github.com/MaxH2004/Projekt.git /opt/hv
+   sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/hv_deploy -C "hv-staging-deploy"
+   sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/hv_deploy -o IdentitiesOnly=yes" git clone git@github.com:MaxH2004/Projekt.git /opt/hv
+   sudo git -C /opt/hv config core.sshCommand "ssh -i /root/.ssh/hv_deploy -o IdentitiesOnly=yes"
    sudo bash /opt/hv/infra/scripts/setup-server.sh
    ```
-   The repository is private: use a read-only deploy key. The server needs
-   only `infra/docker/` from it.
 7. **Registry access.** The images are private packages on GitHub. Create a
-   fine-grained or classic token with only `read:packages` and log in once:
+   classic token with only `read:packages` (the registry does not take
+   fine-grained tokens) and log in once:
    ```bash
    sudo docker login ghcr.io -u <github-user>
    ```
+   The token expires; `auto-deploy.sh` warns 30 days before (see
+   "Automatic updates").
 8. **Secrets.** `sudo cp /opt/hv/infra/docker/deploy.env.example /opt/hv/infra/docker/.env`,
    `sudo chmod 600` it and fill in every value. Put the database's CA
-   certificate (Scaleway: "Download TLS certificate" on the database page)
-   next to it as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is
-   public); the database URLs end in
-   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag from a
-   green CI run on `main` (the run summary names it). Keep a copy of `.env`
-   outside the server.
+   certificate ("Download TLS certificate" on the database page) next to it
+   as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is public);
+   the database URLs end in
+   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag
+   from a green CI run on `main` (the run summary names it). The gate's
+   password hash comes from `sudo docker run --rm -it caddy:2 caddy
+   hash-password` and goes in single quotes. Keep a copy of `.env` outside
+   the server.
 9. **Check the bucket** with the settings from `.env`:
    ```bash
    cd /opt/hv

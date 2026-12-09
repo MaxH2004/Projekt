@@ -2,6 +2,9 @@
 
 Date: 2026-12-02
 
+The provider choice (STACKIT) is superseded by ADR 0005 (Scaleway); the
+rest still applies.
+
 ## Context
 
 ADR 0003 and the first test server ran the whole stack on one machine: the
