@@ -67,11 +67,11 @@ export class FakeFileStorage implements FileStorage {
   }
 }
 
-/** Connection to an S3-compatible bucket, e.g. STACKIT Object Storage. */
+/** Connection to an S3-compatible bucket, e.g. Scaleway Object Storage. */
 export interface ObjectStorageConfig {
-  /** e.g. https://object.storage.eu01.onstackit.cloud */
+  /** e.g. https://s3.fr-par.scw.cloud */
   readonly endpoint: string;
-  /** Signing region; STACKIT uses the region name, e.g. eu01. */
+  /** Signing region, e.g. fr-par on Scaleway. */
   readonly region: string;
   readonly bucket: string;
   readonly accessKeyId: string;

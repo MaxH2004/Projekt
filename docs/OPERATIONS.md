@@ -1,8 +1,9 @@
 # Operations
 
 How to run an environment (staging and production). Decisions behind it are
-in `docs/adr/0003-containers-and-operations.md` and
-`docs/adr/0004-staging-and-production-on-stackit.md`.
+in `docs/adr/0003-containers-and-operations.md`,
+`docs/adr/0004-staging-and-production-on-stackit.md` and
+`docs/adr/0005-staging-and-production-on-scaleway.md` (provider).
 
 ## Parts
 
@@ -18,10 +19,9 @@ in `docs/adr/0003-containers-and-operations.md` and
 
 1. Create the database and run `infra/scripts/create-roles.sql` as a
    superuser or, on a managed database, as its admin login (`CREATEROLE`),
-   with the passwords `owner_password` and `app_password`. Pass
-   `backup_password` too only where the login is a superuser: `hv_backup`
-   needs `BYPASSRLS`, which managed databases do not give; there the
-   provider's backups take its place. Running it again sets new passwords.
+   with the passwords `owner_password`, `app_password` and
+   `backup_password`. Running it again sets new passwords (pass the same ones
+   to keep them).
 2. Run the migration image (or `pnpm db:migrate`) with
    `DATABASE_URL` of `hv_owner`.
 
@@ -34,7 +34,10 @@ The roles:
   organization) or `hv_auth` (users and sessions).
 - `hv_backup` reads all rows for `pg_dump` and can change nothing. Row-level
   security is forced on every table, so even the owner sees no rows without an
-  organization set; a dump needs this role.
+  organization set. `hv_backup` does not bypass it (managed databases refuse
+  `BYPASSRLS`): it is a member of `hv_dump`, and every table has a policy that
+  lets `hv_dump` read all rows (migration 0022; a test fails for a table
+  without one). `backup.sh` therefore runs `pg_dump --enable-row-security`.
 
 ## Configuration
 
@@ -47,7 +50,7 @@ The roles:
 | `API_URL` | web | Where the web server reaches the API. The browser never talks to the API. |
 | `HOST`, `PORT` | API | Listen address. |
 | `FILE_STORAGE`, `FILE_STORAGE_DIR` | API | Uploaded files: `local` with a directory (a volume in the container), `s3` for object storage, `none` to refuse uploads. |
-| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | API | With `FILE_STORAGE=s3`: the bucket. STACKIT: endpoint `https://object.storage.eu01.onstackit.cloud`, region `eu01`. Path style only for stores that need it. |
+| `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE` | API | With `FILE_STORAGE=s3`: the bucket. Scaleway Paris: endpoint `https://s3.fr-par.scw.cloud`, region `fr-par`. Path style only for stores that need it. |
 | `WORKER_INTERVAL_MINUTES` | worker | How often the jobs run (default 60). |
 
 The reverse proxy in front of the web interface must set or append
@@ -68,67 +71,84 @@ The database container creates the roles on first start
 (`infra/docker/init-roles.sh`). Only the web interface is published, on
 `127.0.0.1:${WEB_PORT}`.
 
-## Staging and production (STACKIT)
+## Staging and production (Scaleway)
 
 Staging and production are the same setup with different credentials
-(`docs/adr/0004-staging-and-production-on-stackit.md`). One server runs Caddy
-and the application containers from `infra/docker/compose.deploy.yaml`; it
-keeps no data. The database is a managed PostgreSQL, the files are in object
-storage. Staging has a shared login in front of it (`GATE=on`).
+(ADR 0004; provider: ADR 0005). One server runs Caddy and the application
+containers from `infra/docker/compose.deploy.yaml`; it keeps no data. The
+database is a managed PostgreSQL, the files are in object storage. Staging
+has a shared login in front of it (`GATE=on`).
 
-The STACKIT steps are described in general terms; names in the portal may
-differ. Create everything in region `eu01` and in one STACKIT project per
+Names in the Scaleway console change now and then. Create everything in
+region Paris (`fr-par`, zone `fr-par-1`) and in one Scaleway project per
 environment, so staging credentials can never reach production data.
 
-1. **Database.** Create a PostgreSQL Flex instance, version 16, with the
-   smallest size that has backups. Allow access only from the server's
-   public IP address (the ACL), once the server exists. Create a user with
-   the most rights offered and a database `hv`.
-2. **Check the database rights** before anything else, from any machine with
-   access:
+1. **Database.** Managed Database for PostgreSQL, version 17, single node is
+   enough for staging. Note the admin user and password. Under "Allowed
+   IPs", allow only the server's address (`<ip>/32`) once it exists; for the
+   checks below from your own computer, temporarily its address as well.
+   Create the database `hv` (`CREATE DATABASE hv` while connected to `rdb`,
+   the database Scaleway provides).
+2. **Check the database rights**, then **create the roles**. Any machine with
+   access and Docker can run psql from the `postgres:17` image; the password
+   is asked for, not put on the command line:
    ```bash
-   psql "postgres://<user>:<password>@<host>:5432/hv?sslmode=verify-full" -f infra/scripts/check-database-privileges.sql
+   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -f /s/check-database-privileges.sql
    ```
-   It changes nothing. If the verdict says `create-roles.sql` cannot run, stop
-   here: the ADR lists what to do. Otherwise run `create-roles.sql` with that
-   user, without `backup_password`:
+   It changes nothing; steps 5 and 6 (`BYPASSRLS`, `pg_read_all_data`) fail
+   on Scaleway and are not needed. Then generate two passwords (e.g.
+   `OWNER_PW=$(openssl rand -hex 24)`, the same for `LOGIN_PW` and
+   `BACKUP_PW`), keep them in a password manager and run
    ```bash
-   psql "postgres://<user>:<password>@<host>:<port>/hv?sslmode=require" -v owner_password=... -v app_password=... -f infra/scripts/create-roles.sql
+   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -v owner_password=$OWNER_PW -v app_password=$LOGIN_PW -v backup_password=$BACKUP_PW -f /s/create-roles.sql
    ```
-3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
-   credentials (a credentials group). They reach every bucket of the project,
-   which is why each environment has its own project. Note access key and
-   secret; the secret is shown once. If the bucket encrypts with a Key Manager key,
-   the credentials also need the Key Manager permission to use that key;
-   without it every upload is refused with `Forbidden`.
-4. **Server.** Ubuntu 24.04, 2 vCPUs, 4 GB RAM, 20 GB disk, SSH key, public
-   IP. Security group: inbound TCP 22, 80, 443 and UDP 443. The server no
-   longer builds images, so less memory would do; 4 GB leaves room.
+3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, with
+   versioning on. For access: IAM, an application, a policy for it with the
+   permission set `ObjectStorageFullAccess` scoped to the environment's
+   project, and an API key of that application (access key `SCW…` and
+   secret key; the secret is shown once). If the bucket encrypts with a Key
+   Manager key, the policy also needs the Key Manager permission to use that
+   key; without it every upload is refused with `Forbidden`.
+   Create a second bucket for database dumps, e.g. `hv-staging-backups`,
+   without versioning (`BACKUP_S3_BUCKET`, see "Backups").
+4. **Server.** An instance in `fr-par-1` with 2 vCPUs and 2 GB memory or
+   more (1 GB is too little), Ubuntu 26.04 LTS (24.04 works too), 20 GB disk,
+   your SSH key, a public IPv4. A security group with inbound policy drop,
+   outbound accept, and inbound rules accepting TCP 22, 80, 443 and UDP 443
+   from anywhere; Scaleway's own rules that block outgoing SMTP stay. Add the
+   server's address to the database's Allowed IPs.
 5. **Domain.** A DNS A record (e.g. `staging.example.de`) to the server's IP.
    Staging can do without a domain: `<ip-with-dashes>.sslip.io` (e.g.
    `203-0-113-10.sslip.io`) resolves to that IP through a free public
    service, and Let's Encrypt issues certificates for it. Production needs a
    domain of its own.
-6. **Prepare the server:**
+6. **Prepare the server.** The repository is private: create a read-only
+   deploy key on the server and add its public half under the repository's
+   Settings → Deploy keys (without write access):
    ```bash
-   sudo git clone https://github.com/MaxH2004/Projekt.git /opt/hv
+   sudo ssh-keygen -t ed25519 -N "" -f /root/.ssh/hv_deploy -C "hv-staging-deploy"
+   sudo GIT_SSH_COMMAND="ssh -i /root/.ssh/hv_deploy -o IdentitiesOnly=yes" git clone git@github.com:MaxH2004/Projekt.git /opt/hv
+   sudo git -C /opt/hv config core.sshCommand "ssh -i /root/.ssh/hv_deploy -o IdentitiesOnly=yes"
    sudo bash /opt/hv/infra/scripts/setup-server.sh
    ```
-   The repository is private: use a read-only deploy key. The server needs
-   only `infra/docker/` from it.
 7. **Registry access.** The images are private packages on GitHub. Create a
-   fine-grained or classic token with only `read:packages` and log in once:
+   classic token with only `read:packages` (the registry does not take
+   fine-grained tokens) and log in once:
    ```bash
    sudo docker login ghcr.io -u <github-user>
    ```
+   The token expires; `auto-deploy.sh` warns 30 days before (see
+   "Automatic updates").
 8. **Secrets.** `sudo cp /opt/hv/infra/docker/deploy.env.example /opt/hv/infra/docker/.env`,
    `sudo chmod 600` it and fill in every value. Put the database's CA
-   certificate (Scaleway: "Download TLS certificate" on the database page)
-   next to it as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is
-   public); the database URLs end in
-   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag from a
-   green CI run on `main` (the run summary names it). Keep a copy of `.env`
-   outside the server.
+   certificate ("Download TLS certificate" on the database page) next to it
+   as `infra/docker/db-ca.pem`, readable by all (`chmod 644`, it is public);
+   the database URLs end in
+   `?sslmode=verify-full&sslrootcert=/etc/hv/db-ca.pem`. `TAG` is a `sha-` tag
+   from a green CI run on `main` (the run summary names it). The gate's
+   password hash comes from `sudo docker run --rm -it caddy:2 caddy
+   hash-password` and goes in single quotes. Keep a copy of `.env` outside
+   the server.
 9. **Check the bucket** with the settings from `.env`:
    ```bash
    cd /opt/hv
@@ -159,7 +179,14 @@ sudo bash /opt/hv/infra/scripts/install-auto-deploy.sh
 installs a systemd timer that runs `infra/scripts/auto-deploy.sh` every five
 minutes. CI moves the image tag `main` only after verify and e2e are green;
 the script reads the commit from that image's label, checks out the same
-commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`. Log:
+commit in `/opt/hv` and starts its `sha-` tag, ignoring `TAG` in `.env`.
+It then waits up to three minutes for `migrate` to exit 0, `api` to be healthy
+and the other services to run. If they do not, it starts the previous commit
+again and leaves the failed one alone until `main` moves on. With
+`NOTIFY_URL` set in `.env` (e.g. an ntfy.sh topic, read with the ntfy app) it
+posts a message then, when pulling from the registry fails, and once a day
+from 30 days before the registry token expires (it asks GitHub for the
+token's expiry once a day). Log:
 `journalctl -u hv-auto-deploy`; off: `sudo systemctl disable --now
 hv-auto-deploy.timer`. `/opt/hv` is then on a detached commit; for manual
 work, `git -C /opt/hv checkout main` first. Production stays on a fixed `TAG`.
@@ -175,8 +202,16 @@ once e-mail verification and password reset exist (`docs/BACKLOG.md`).
 
 Two things need backing up: the database and the uploaded files (the bucket,
 or with `FILE_STORAGE=local` the directory `FILE_STORAGE_DIR`). On staging and
-production the managed database is backed up by the provider; bucket backups
-and an independent dump are not set up yet (`docs/BACKLOG.md`). Files are never changed
+production the managed database is backed up by the provider, and every
+night `infra/scripts/backup-to-bucket.sh` writes an independent dump as
+`hv_backup` and uploads it to a second bucket (`BACKUP_S3_BUCKET`), where it
+is removed after 30 days; the server keeps the last seven days in
+`/var/lib/hv/backups`. Set it up once a first run by hand works:
+```bash
+sudo bash /opt/hv/infra/scripts/backup-to-bucket.sh
+sudo bash /opt/hv/infra/scripts/install-backup.sh
+```
+A copy of the file bucket elsewhere is not set up yet (`docs/BACKLOG.md`). Files are never changed
 after upload, so copying new files incrementally is enough; a file without a
 row in `document` can be deleted, a row without a file is a loss.
 
@@ -196,7 +231,10 @@ Use `pg_dump` and `pg_restore` of the server's major version (16): a newer
 refuses when the dump is restored.
 
 Restoring for real: create the roles first (`create-roles.sql`), then
-`pg_restore --disable-triggers` as a superuser into an empty database.
+`pg_restore --disable-triggers` as a superuser into an empty database. A
+managed database has no superuser: restore it from the provider's backups,
+and use our own dump with a PostgreSQL of our own (e.g. the `postgres:17`
+image), for instance to check it or to move providers.
 Triggers must stay off while loading, because the ledger accepts journal lines
 only in the transaction of their entry and the audit log would record every
 row again.
@@ -206,6 +244,7 @@ row again.
 `.github/workflows/ci.yml` runs on every push: `pnpm verify`, a dependency
 audit (failing on known vulnerabilities in production dependencies), the
 end-to-end tests against real servers connected as `hv_login`, backup and
-restore check, and a build of all images. On `main`, once all of it passed,
-the images are pushed to `ghcr.io/maxh2004/projekt/<target>` with the tags
-`sha-<commit>` and `main`.
+restore check, and a build of all images. The jobs run side by side; on
+`main` the `images` job waits until `verify` and `e2e` of the same run have
+passed and only then pushes to `ghcr.io/maxh2004/projekt/<target>` with the
+tags `sha-<commit>` and `main`. If a test fails, nothing is pushed.

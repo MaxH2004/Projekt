@@ -9,7 +9,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { expireOldVersions, ObjectStorage, OLD_VERSIONS_RULE_ID, type ObjectStorageConfig } from "../index.js";
+import { expireBackups, expireOldVersions, ObjectStorage, OLD_BACKUPS_RULE_ID, OLD_VERSIONS_RULE_ID, type ObjectStorageConfig } from "../index.js";
 
 // Runs against a real S3-compatible server (infra/compose.yaml starts one).
 // Each run uses its own bucket and removes it afterwards.
@@ -99,5 +99,17 @@ describe("bucket lifecycle", () => {
   it("refuses a period that is not a positive number of days", async () => {
     await expect(expireOldVersions(lifecycle, 0)).rejects.toThrow(RangeError);
     await expect(expireOldVersions(lifecycle, 1.5)).rejects.toThrow(RangeError);
+  });
+
+  it("expires backups under a prefix next to the rule for old versions", async () => {
+    await expireOldVersions(lifecycle, 30);
+    await expireBackups(lifecycle, "database/", 45);
+    const state = await expireBackups(lifecycle, "database/", 30);
+
+    const backups = state.rules.find((rule) => rule.ID === OLD_BACKUPS_RULE_ID);
+    expect(backups?.Expiration?.Days).toBe(30);
+    expect(backups?.Filter?.Prefix).toBe("database/");
+    expect(state.rules.some((rule) => rule.ID === OLD_VERSIONS_RULE_ID)).toBe(true);
+    await expect(expireBackups(lifecycle, "database/", 0)).rejects.toThrow(RangeError);
   });
 });

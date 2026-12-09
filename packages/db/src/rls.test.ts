@@ -11,7 +11,7 @@ let unitA: string;
 
 beforeAll(async () => {
   const seed = await resetDatabase(pool);
-  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql", "0017_rate_limit.sql", "0018_building_state.sql", "0019_unit_usage_and_proration.sql", "0020_charge_corrections.sql", "0021_rent_due_dates.sql"]);
+  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql", "0017_rate_limit.sql", "0018_building_state.sql", "0019_unit_usage_and_proration.sql", "0020_charge_corrections.sql", "0021_rent_due_dates.sql", "0022_backup_reader.sql"]);
   tenantA = seed.a.org;
   tenantB = seed.b.org;
   unitA = seed.a.unit;
@@ -59,6 +59,37 @@ describe("migrations", () => {
     // Two runs at once: the advisory lock makes the second wait and then find nothing to do.
     const results = await Promise.all([asAdmin((admin) => migrate(admin)), asAdmin((admin) => migrate(admin))]);
     expect(results).toEqual([[], []]);
+  });
+});
+
+describe("backup reader", () => {
+  it("has a read policy on every table with row-level security", async () => {
+    const missing = await asAdmin((admin) =>
+      admin.query(
+        `SELECT c.relname FROM pg_class c
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relrowsecurity
+           AND NOT EXISTS (
+             SELECT FROM pg_policy p
+             WHERE p.polrelid = c.oid AND p.polcmd IN ('r', '*') AND p.polpermissive
+               AND 'hv_dump'::regrole = ANY (p.polroles) AND pg_get_expr(p.polqual, p.polrelid) = 'true')
+           OR (c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND NOT has_table_privilege('hv_dump', c.oid, 'SELECT'))`,
+      ),
+    );
+    expect(missing.rows).toEqual([]);
+  });
+
+  it("reads the rows of every tenant and cannot change them", async () => {
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SET LOCAL ROLE hv_dump");
+      const names = (await client.query<{ name: string }>("SELECT name FROM property ORDER BY name")).rows.map((r) => r.name);
+      expect(names).toEqual(["Property A", "Property B"]);
+      await expect(client.query("UPDATE property SET name = 'changed'")).rejects.toThrow(/permission denied/);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 });
 

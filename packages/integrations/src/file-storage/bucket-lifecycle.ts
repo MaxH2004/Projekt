@@ -15,23 +15,43 @@ export interface BucketLifecycleState {
   readonly rules: LifecycleRule[];
 }
 
+/** The rule that removes database dumps from the backup bucket. */
+export const OLD_BACKUPS_RULE_ID = "hv-expire-backups";
+
 /**
  * With versioning on, a deleted or replaced file stays as an older
  * ("noncurrent") version. This rule removes such versions for good a fixed
  * number of days after they stopped being current, so deleting a document
  * really deletes it within that period. Running it again changes nothing.
  */
-export async function expireOldVersions(config: ObjectStorageConfig, days: number): Promise<BucketLifecycleState> {
+export function expireOldVersions(config: ObjectStorageConfig, days: number): Promise<BucketLifecycleState> {
+  return setRule(config, days, {
+    ID: OLD_VERSIONS_RULE_ID,
+    Status: "Enabled",
+    Filter: { Prefix: "" },
+    NoncurrentVersionExpiration: { NoncurrentDays: days },
+  });
+}
+
+/**
+ * For the backup bucket: removes every object under `prefix` a fixed number
+ * of days after it was written. Running it again changes nothing.
+ */
+export function expireBackups(config: ObjectStorageConfig, prefix: string, days: number): Promise<BucketLifecycleState> {
+  return setRule(config, days, {
+    ID: OLD_BACKUPS_RULE_ID,
+    Status: "Enabled",
+    Filter: { Prefix: prefix },
+    Expiration: { Days: days },
+  });
+}
+
+/** Replaces the rule with the same ID and keeps all other rules of the bucket. */
+async function setRule(config: ObjectStorageConfig, days: number, rule: LifecycleRule): Promise<BucketLifecycleState> {
   if (!Number.isInteger(days) || days < 1) throw new RangeError("days must be a positive integer");
   const client = createS3Client(config);
   try {
-    const others = (await readRules(client, config.bucket)).filter((rule) => rule.ID !== OLD_VERSIONS_RULE_ID);
-    const rule: LifecycleRule = {
-      ID: OLD_VERSIONS_RULE_ID,
-      Status: "Enabled",
-      Filter: { Prefix: "" },
-      NoncurrentVersionExpiration: { NoncurrentDays: days },
-    };
+    const others = (await readRules(client, config.bucket)).filter((existing) => existing.ID !== rule.ID);
     await client.send(
       new PutBucketLifecycleConfigurationCommand({ Bucket: config.bucket, LifecycleConfiguration: { Rules: [...others, rule] } }),
     );
