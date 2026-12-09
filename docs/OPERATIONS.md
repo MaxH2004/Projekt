@@ -17,8 +17,11 @@ in `docs/adr/0003-containers-and-operations.md` and
 ## First setup of a database
 
 1. Create the database and run `infra/scripts/create-roles.sql` as a
-   superuser, with three passwords (`owner_password`, `app_password`,
-   `backup_password`). Running it again sets new passwords.
+   superuser or, on a managed database, as its admin login (`CREATEROLE`),
+   with the passwords `owner_password` and `app_password`. Pass
+   `backup_password` too only where the login is a superuser: `hv_backup`
+   needs `BYPASSRLS`, which managed databases do not give; there the
+   provider's backups take its place. Running it again sets new passwords.
 2. Run the migration image (or `pnpm db:migrate`) with
    `DATABASE_URL` of `hv_owner`.
 
@@ -88,7 +91,10 @@ environment, so staging credentials can never reach production data.
    ```
    It changes nothing. If the verdict says `create-roles.sql` cannot run, stop
    here: the ADR lists what to do. Otherwise run `create-roles.sql` with that
-   user, as in "First setup of a database".
+   user, without `backup_password`:
+   ```bash
+   psql "postgres://<user>:<password>@<host>:<port>/hv?sslmode=require" -v owner_password=... -v app_password=... -f infra/scripts/create-roles.sql
+   ```
 3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, and
    credentials (a credentials group). They reach every bucket of the project,
    which is why each environment has its own project. Note access key and
