@@ -227,10 +227,12 @@ local disk and on S3-compatible object storage.)
   set up.
   - `create-roles.sql` runs with only `CREATEROLE`: done on the Scaleway
     staging database, and the migrations ran there as `hv_owner`. Scaleway
-    refuses `BYPASSRLS` and `pg_read_all_data`. Without a superuser there is no
-    `hv_backup`, so `infra/scripts/backup.sh` and `restore-check.sh` do not
-    work against managed databases: backups and restore tests rely on the
-    provider; an own logical dump needs another design.
+    refuses `BYPASSRLS` and `pg_read_all_data`; `hv_backup` reads through
+    row-level security policies instead (migration 0022). Tested locally
+    with a CREATEROLE login (dump as `hv_backup`, restore check), not yet on
+    Scaleway. Restoring our own dump still needs a superuser, so it goes
+    into a self-run PostgreSQL; the managed database is restored from the
+    provider's backups.
   - Done on Scaleway staging: `sslmode=verify-full` with the downloaded CA
     as `hv_login` (psql), and `check-object-storage.mjs` including the
     refused overwrite (`If-None-Match: *`).
@@ -240,9 +242,7 @@ local disk and on S3-compatible object storage.)
   reports it back). Not checked: that Scaleway really deletes them on
   time, and the empty delete markers that stay behind. Whether 30 days fits
   the retention duties for receipts needs the tax adviser.
-- No copy of the bucket elsewhere and no independent database
-  dump next to the provider's backups; `backup.sh` needs `hv_backup` with
-  `BYPASSRLS`, and a restore of our own dump needs a superuser.
+- No copy of the bucket elsewhere.
 - No monitoring and no error tracking.
 - Production deployment is by hand (set `TAG` in `.env`, restart); staging
   follows green `main` through a timer (`infra/scripts/auto-deploy.sh`) with a

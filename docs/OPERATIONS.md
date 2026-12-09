@@ -19,10 +19,9 @@ in `docs/adr/0003-containers-and-operations.md`,
 
 1. Create the database and run `infra/scripts/create-roles.sql` as a
    superuser or, on a managed database, as its admin login (`CREATEROLE`),
-   with the passwords `owner_password` and `app_password`. Pass
-   `backup_password` too only where the login is a superuser: `hv_backup`
-   needs `BYPASSRLS`, which managed databases do not give; there the
-   provider's backups take its place. Running it again sets new passwords.
+   with the passwords `owner_password`, `app_password` and
+   `backup_password`. Running it again sets new passwords (pass the same ones
+   to keep them).
 2. Run the migration image (or `pnpm db:migrate`) with
    `DATABASE_URL` of `hv_owner`.
 
@@ -35,7 +34,10 @@ The roles:
   organization) or `hv_auth` (users and sessions).
 - `hv_backup` reads all rows for `pg_dump` and can change nothing. Row-level
   security is forced on every table, so even the owner sees no rows without an
-  organization set; a dump needs this role.
+  organization set. `hv_backup` does not bypass it (managed databases refuse
+  `BYPASSRLS`): it is a member of `hv_dump`, and every table has a policy that
+  lets `hv_dump` read all rows (migration 0022; a test fails for a table
+  without one). `backup.sh` therefore runs `pg_dump --enable-row-security`.
 
 ## Configuration
 
@@ -94,12 +96,12 @@ environment, so staging credentials can never reach production data.
    sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -f /s/check-database-privileges.sql
    ```
    It changes nothing; steps 5 and 6 (`BYPASSRLS`, `pg_read_all_data`) fail
-   on Scaleway by design. Then generate two passwords (e.g.
-   `OWNER_PW=$(openssl rand -hex 24)`, the same for `LOGIN_PW`), keep them in a password manager and run
+   on Scaleway and are not needed. Then generate two passwords (e.g.
+   `OWNER_PW=$(openssl rand -hex 24)`, the same for `LOGIN_PW` and
+   `BACKUP_PW`), keep them in a password manager and run
    ```bash
-   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -v owner_password=$OWNER_PW -v app_password=$LOGIN_PW -f /s/create-roles.sql
+   sudo docker run --rm -it -v /opt/hv/infra/scripts:/s:ro postgres:17 psql "postgres://<admin>@<host>:<port>/hv?sslmode=require" -v owner_password=$OWNER_PW -v app_password=$LOGIN_PW -v backup_password=$BACKUP_PW -f /s/create-roles.sql
    ```
-   Do not pass `backup_password` there: it asks for `BYPASSRLS`.
 3. **Object storage.** Create a bucket, e.g. `hv-staging-files`, with
    versioning on. For access: IAM, an application, a policy for it with the
    permission set `ObjectStorageFullAccess` scoped to the environment's

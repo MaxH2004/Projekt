@@ -46,7 +46,7 @@ CREATE ROLE hv_privilege_check_owner LOGIN NOINHERIT;
   \echo '   ok'
 \endif
 
-\echo '== 5 ALTER ROLE hv_privilege_check BYPASSRLS (backup role; expected to fail on managed databases)'
+\echo '== 5 ALTER ROLE hv_privilege_check BYPASSRLS (no longer needed since migration 0022; expected to fail on managed databases)'
 ALTER ROLE hv_privilege_check BYPASSRLS;
 \if :ERROR
   \echo '   FAILED (expected on managed databases)'
@@ -54,7 +54,7 @@ ALTER ROLE hv_privilege_check BYPASSRLS;
   \echo '   ok'
 \endif
 
-\echo '== 6 GRANT pg_read_all_data TO hv_privilege_check (backup role; may fail on managed databases)'
+\echo '== 6 GRANT pg_read_all_data TO hv_privilege_check (no longer needed since migration 0022; may fail on managed databases)'
 GRANT pg_read_all_data TO hv_privilege_check;
 \if :ERROR
   \echo '   FAILED (expected on managed databases)'

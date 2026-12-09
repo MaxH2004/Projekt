@@ -14,7 +14,8 @@ Date: 2026-11-18
   `hv_owner` owns the schema and runs migrations, `hv_login` is what the
   applications connect as (member of `hv_app` and `hv_auth` only), `hv_backup`
   reads everything for dumps. Row-level security is forced on every table, so
-  dumps need a role that bypasses it; that role can change nothing.
+  dumps need a role that bypasses it; that role can change nothing. (Since
+  ADR 0005 it reads through policies instead of bypassing.)
 - **Backups** with `infra/scripts/backup.sh`, proven by
   `infra/scripts/restore-check.sh`, which restores into a scratch database and
   checks the ledger and the security settings.
