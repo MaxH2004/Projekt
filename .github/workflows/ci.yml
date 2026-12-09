@@ -34,7 +34,12 @@ jobs:
       - name: Start object storage
         run: |
           docker run -d --name s3 -p 127.0.0.1:8333:8333 chrislusf/seaweedfs:4.53 server -s3 -dir=/data -ip.bind=0.0.0.0
-          for i in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
+          # It answers before it can store objects: wait until a write works.
+          for i in $(seq 1 120); do
+            curl -sf -o /dev/null -X PUT http://127.0.0.1:8333/ready-probe &&
+              curl -sf -o /dev/null -X PUT --data ok http://127.0.0.1:8333/ready-probe/ok && break
+            sleep 1
+          done
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
 

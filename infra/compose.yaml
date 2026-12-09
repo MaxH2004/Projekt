@@ -1,5 +1,7 @@
 # Local development: database and an S3-compatible object store for the
 # tests (TEST_S3_ENDPOINT=http://127.0.0.1:8333). The apps run directly via pnpm.
+# The object store answers some seconds before it can store objects; right
+# after `up`, wait about 15 seconds before running the tests.
 services:
   postgres:
     image: postgres:16
