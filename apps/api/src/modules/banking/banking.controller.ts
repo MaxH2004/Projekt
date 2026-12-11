@@ -6,6 +6,7 @@ import {
   bankTransactionOtherSchema,
   bankTransactionRefundSchema,
   paymentReverseSchema,
+  type BankReconciliation,
   type CreditRefund,
   bankTransactionIgnoreSchema,
   type BankImportResult,
@@ -23,11 +24,17 @@ import { BankingService } from "./banking.service.js";
 export class BankingController {
   constructor(private readonly banking: BankingService) {}
 
-  /** Imports a statement file. The body carries the file content as text. */
+  /** Imports a statement file (CAMT.053 or CSV). The body carries the file content as text. */
   @Post("bank-imports")
   @HttpCode(200)
   import(@Auth() auth: AuthContext, @Body() body: unknown): Promise<BankImportResult> {
-    return this.banking.importCamt(auth.tenantId, parseBody(bankImportSchema, body).content);
+    return this.banking.importStatement(auth.tenantId, parseBody(bankImportSchema, body));
+  }
+
+  /** Compares ledger bank account 180000 against imported bank statements. */
+  @Get("bank-reconciliation")
+  reconciliation(@Auth() auth: AuthContext): Promise<BankReconciliation> {
+    return this.banking.reconciliation(auth.tenantId);
   }
 
   /** `status=open` returns only transactions that are neither booked nor ignored. */

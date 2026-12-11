@@ -1,4 +1,13 @@
-import { OPERATING_COST_CATEGORY_KEYS, type Account, type BankTransactionView, type Settlement, type SettlementSummary } from "@hv/contracts";
+import {
+  formatIban,
+  OPERATING_COST_CATEGORY_KEYS,
+  type Account,
+  type BankReconciliation,
+  type BankTransactionView,
+  type Settlement,
+  type SettlementSummary,
+} from "@hv/contracts";
+import { StatTile } from "@hv/ui";
 import { Field } from "../../../components/field";
 import { ActionButton, Form } from "../../../components/form";
 import { apiGet } from "../../../lib/api";
@@ -6,11 +15,24 @@ import { getTranslate } from "../../../lib/locale";
 import { formatDate, formatMoney } from "../../../lib/money";
 import { accountName } from "../../../lib/messages";
 import { loadPortfolio } from "../../../lib/portfolio";
-import { bookTransaction, bookTransactionAsExpense, bookTransactionAsRefund, bookTransactionOther, importStatement, setTransactionIgnored } from "../../actions/finance";
+import {
+  bookTransaction,
+  bookTransactionAsExpense,
+  bookTransactionAsRefund,
+  bookTransactionOther,
+  importCsvStatement,
+  importStatement,
+  setTransactionIgnored,
+} from "../../actions/finance";
 
 export default async function BankPage() {
   const { locale, t } = await getTranslate();
-  const [portfolio, all, accounts] = await Promise.all([loadPortfolio(), apiGet<BankTransactionView[]>("/bank-transactions"), apiGet<Account[]>("/accounts")]);
+  const [portfolio, all, accounts, reconciliation] = await Promise.all([
+    loadPortfolio(),
+    apiGet<BankTransactionView[]>("/bank-transactions"),
+    apiGet<Account[]>("/accounts"),
+    apiGet<BankReconciliation>("/bank-reconciliation"),
+  ]);
   const open = all.filter((tx) => tx.status === "open");
   const ignored = all.filter((tx) => tx.status === "ignored");
   const expenseAccounts = accounts.filter((a) => a.forExpenses);
@@ -33,7 +55,127 @@ export default async function BankPage() {
             <input name="file" type="file" accept=".xml,application/xml,text/xml" required />
           </Field>
         </Form>
+        <details>
+          <summary>{t("bank.importCsv")}</summary>
+          <p className="muted small">{t("bank.importCsvHint")}</p>
+          <Form action={importCsvStatement} submit={t("bank.importCsvSubmit")} className="form inline">
+            <Field label={t("field.iban")}>
+              <input name="iban" required maxLength={40} defaultValue={reconciliation.accounts[0]?.iban ?? ""} placeholder="DE89 3704 0044 0532 0130 00" />
+            </Field>
+            <Field label={t("bank.csvFile")}>
+              <input name="file" type="file" accept=".csv,text/csv,text/plain" required />
+            </Field>
+            <Field label={t("bank.csvDelimiter")}>
+              <select name="delimiter" defaultValue=";">
+                <option value=";">;</option>
+                <option value=",">,</option>
+                <option value={"\t"}>Tab</option>
+              </select>
+            </Field>
+            <Field label={t("bank.csvDecimal")}>
+              <select name="decimalSeparator" defaultValue=",">
+                <option value=",">1.234,56</option>
+                <option value=".">1,234.56</option>
+              </select>
+            </Field>
+            <Field label={t("bank.csvDateFormat")}>
+              <select name="dateFormat" defaultValue="de">
+                <option value="de">TT.MM.JJJJ</option>
+                <option value="iso">JJJJ-MM-TT</option>
+              </select>
+            </Field>
+            <Field label={t("bank.csvHasHeader")}>
+              <select name="hasHeader" defaultValue="true">
+                <option value="true">{t("common.yes")}</option>
+                <option value="false">{t("common.no")}</option>
+              </select>
+            </Field>
+            <Field label={t("bank.csvSkipRows")}>
+              <input name="skipRows" type="number" min={0} max={50} defaultValue={0} className="narrow-input" />
+            </Field>
+            <Field label={t("bank.csvColBookingDate")}>
+              <input name="bookingDateCol" required defaultValue="Buchungstag" />
+            </Field>
+            <Field label={t("bank.csvColAmount")}>
+              <input name="amountCol" required defaultValue="Betrag" />
+            </Field>
+            <Field label={t("bank.csvColCounterparty")}>
+              <input name="counterpartyNameCol" defaultValue="Auftraggeber/Empfänger" />
+            </Field>
+            <Field label={t("bank.csvColIban")}>
+              <input name="counterpartyIbanCol" defaultValue="IBAN" />
+            </Field>
+            <Field label={t("bank.csvColRemittance")}>
+              <input name="remittanceCol" defaultValue="Verwendungszweck" />
+            </Field>
+            <Field label={t("bank.csvColCreditDebit")}>
+              <input name="creditDebitCol" />
+            </Field>
+            <Field label={t("bank.csvColCurrency")}>
+              <input name="currencyCol" defaultValue="Währung" />
+            </Field>
+          </Form>
+        </details>
       </section>
+
+      {reconciliation.accounts.length > 0 || reconciliation.ledgerBankBalanceCents !== 0 ? (
+        <section className="card">
+          <h2>{t("bank.reconciliation")}</h2>
+          <p className="muted small">{t("bank.reconciliationHint")}</p>
+          <div className="stats">
+            <StatTile label={t("bank.recLedger")} value={formatMoney(reconciliation.ledgerBankBalanceCents, locale)} />
+            <StatTile
+              label={t("bank.recImported")}
+              value={formatMoney(reconciliation.importedTotalCents, locale)}
+              hint={t("bank.recBookedCount", { count: reconciliation.bookedCount })}
+            />
+            <StatTile
+              label={t("bank.recOpen")}
+              value={formatMoney(reconciliation.openImportedCents, locale)}
+              hint={t("bank.recTxCount", { count: reconciliation.openCount })}
+              tone={reconciliation.openCount > 0 ? "warn" : "ok"}
+            />
+            <StatTile
+              label={t("bank.recDifference")}
+              value={formatMoney(reconciliation.differenceCents, locale)}
+              hint={t("bank.recManual", { amount: formatMoney(reconciliation.manualLedgerBankCents, locale) })}
+              tone={reconciliation.differenceCents === 0 ? "ok" : "warn"}
+            />
+          </div>
+          {reconciliation.accounts.length > 0 ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("field.iban")}</th>
+                  <th className="num">{t("bank.recImported")}</th>
+                  <th className="num">{t("bank.recBooked")}</th>
+                  <th className="num">{t("bank.recOpen")}</th>
+                  <th className="num">{t("bank.recIgnored")}</th>
+                  <th>{t("bank.recLastDate")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reconciliation.accounts.map((acc) => (
+                  <tr key={acc.iban}>
+                    <td>{formatIban(acc.iban)}</td>
+                    <td className="num">{formatMoney(acc.importedTotalCents, locale)}</td>
+                    <td className="num">
+                      {formatMoney(acc.bookedCents, locale)} <span className="muted small">({acc.bookedCount})</span>
+                    </td>
+                    <td className="num">
+                      {formatMoney(acc.openCents, locale)} <span className="muted small">({acc.openCount})</span>
+                    </td>
+                    <td className="num">
+                      {formatMoney(acc.ignoredCents, locale)} <span className="muted small">({acc.ignoredCount})</span>
+                    </td>
+                    <td>{acc.lastBookingDate ? formatDate(acc.lastBookingDate, locale) : "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
+      ) : null}
 
       <section className="card">
         <h2>{t("bank.open", { count: open.length })}</h2>

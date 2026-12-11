@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { centsSchema, idSchema, isoDateSchema, type ChargeKind, type RentComponentKind } from "./master-data.js";
+import { ibanSchema } from "./organization.js";
 
 /** Calendar month YYYY-MM. */
 export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
@@ -74,10 +75,76 @@ export interface TenancyBalance {
 /** Size limit of an uploaded statement in characters. */
 export const BANK_STATEMENT_MAX_LENGTH = 1_500_000;
 
-export const bankImportSchema = z.object({
-  format: z.literal("camt053"),
-  content: z.string().min(1).max(BANK_STATEMENT_MAX_LENGTH),
+export const csvColumnRefSchema = z.union([z.number().int().min(0).max(200), z.string().trim().min(1).max(120)]);
+
+export const csvBankMappingSchema = z.object({
+  delimiter: z.enum([";", ",", "\t"]).default(";"),
+  decimalSeparator: z.enum([",", "."]).default(","),
+  dateFormat: z.enum(["de", "iso"]).default("de"),
+  hasHeader: z.boolean().default(true),
+  skipRows: z.number().int().min(0).max(50).default(0),
+  columns: z.object({
+    bookingDate: csvColumnRefSchema,
+    valueDate: csvColumnRefSchema.optional(),
+    amount: csvColumnRefSchema,
+    creditDebit: csvColumnRefSchema.optional(),
+    counterpartyName: csvColumnRefSchema.optional(),
+    counterpartyIban: csvColumnRefSchema.optional(),
+    remittanceInfo: z.union([csvColumnRefSchema, z.array(csvColumnRefSchema).min(1).max(10)]).optional(),
+    currency: csvColumnRefSchema.optional(),
+    status: csvColumnRefSchema.optional(),
+  }),
 });
+
+export type CsvBankMappingInput = z.infer<typeof csvBankMappingSchema>;
+
+export const bankImportSchema = z.discriminatedUnion("format", [
+  z.object({
+    format: z.literal("camt053"),
+    content: z.string().min(1).max(BANK_STATEMENT_MAX_LENGTH),
+  }),
+  z.object({
+    format: z.literal("csv"),
+    iban: ibanSchema,
+    content: z.string().min(1).max(BANK_STATEMENT_MAX_LENGTH),
+    mapping: csvBankMappingSchema,
+  }),
+]);
+
+export type BankImportInput = z.infer<typeof bankImportSchema>;
+
+export interface BankReconciliationAccount {
+  readonly iban: string;
+  readonly importedTotalCents: number;
+  readonly bookedCount: number;
+  readonly bookedCents: number;
+  readonly openCount: number;
+  readonly openCents: number;
+  readonly ignoredCount: number;
+  readonly ignoredCents: number;
+  readonly lastBookingDate: string | null;
+}
+
+export interface BankReconciliation {
+  /** Net balance of ledger bank account 180000. */
+  readonly ledgerBankBalanceCents: number;
+  /** Sum of all imported bank transactions across all imported IBANs. */
+  readonly importedTotalCents: number;
+  /** Sum of imported transactions currently booked to the ledger. */
+  readonly bookedImportedCents: number;
+  readonly bookedCount: number;
+  /** Sum and count of open (unbooked, not ignored) imported transactions. */
+  readonly openImportedCents: number;
+  readonly openCount: number;
+  /** Sum and count of ignored imported transactions. */
+  readonly ignoredImportedCents: number;
+  readonly ignoredCount: number;
+  /** Net ledger postings on 180000 not linked to an imported bank transaction. */
+  readonly manualLedgerBankCents: number;
+  /** ledgerBankBalanceCents - importedTotalCents. */
+  readonly differenceCents: number;
+  readonly accounts: readonly BankReconciliationAccount[];
+}
 
 export interface BankImportResult {
   readonly accounts: readonly {

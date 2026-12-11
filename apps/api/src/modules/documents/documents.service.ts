@@ -13,6 +13,8 @@ export interface DocumentLinks {
   expenseId?: string;
   /** Only documents attached to an expense. */
   receipts?: "true";
+  /** Only unassigned receipts waiting in the inbox. */
+  inbox?: "true";
 }
 
 const COLUMNS = `id, kind, file_name AS "fileName", content_type AS "contentType", size_bytes AS "sizeBytes",
@@ -35,7 +37,7 @@ export class DocumentsService {
    * Stores the file, then records it. The type is detected from the content;
    * the name is kept for display only.
    */
-  async upload(tenantId: string, input: { kind: DocumentKind; fileName: string } & Omit<DocumentLinks, "receipts">, bytes: Uint8Array): Promise<DocumentInfo> {
+  async upload(tenantId: string, input: { kind: DocumentKind; fileName: string } & Omit<DocumentLinks, "receipts" | "inbox">, bytes: Uint8Array): Promise<DocumentInfo> {
     const storage = this.requireStorage();
     if (bytes.length === 0) throw new ApiError("validation_failed", ["file"]);
     if (bytes.length > DOCUMENT_MAX_BYTES) throw new ApiError("file_too_large");
@@ -83,11 +85,22 @@ export class DocumentsService {
           `SELECT ${COLUMNS} FROM document
            WHERE ($1::uuid IS NULL OR property_id = $1) AND ($2::uuid IS NULL OR tenancy_id = $2) AND ($3::uuid IS NULL OR expense_id = $3)
              AND (NOT $4 OR expense_id IS NOT NULL)
+             AND (NOT $5 OR (kind = 'receipt' AND expense_id IS NULL AND property_id IS NULL AND tenancy_id IS NULL))
            ORDER BY uploaded_at DESC, id`,
-          [links.propertyId ?? null, links.tenancyId ?? null, links.expenseId ?? null, links.receipts === "true"],
+          [links.propertyId ?? null, links.tenancyId ?? null, links.expenseId ?? null, links.receipts === "true", links.inbox === "true"],
         )
       ).rows,
     );
+  }
+
+  /** Attaches an inbox receipt to an expense once. Once attached, it cannot be changed or deleted. */
+  attach(tenantId: string, id: string, expenseId: string): Promise<DocumentInfo> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM expense WHERE id = $1", [expenseId])).rows[0]);
+      return found(
+        (await c.query<DocumentInfo>(`UPDATE document SET expense_id = $2 WHERE id = $1 RETURNING ${COLUMNS}`, [id, expenseId])).rows[0],
+      );
+    });
   }
 
   async content(tenantId: string, id: string): Promise<{ info: DocumentInfo; bytes: Uint8Array }> {

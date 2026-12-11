@@ -36,3 +36,10 @@ export async function deleteDocument(id: string, path: string, previous: FormSta
     revalidatePath(path);
   });
 }
+
+export async function attachReceipt(id: string, path: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("POST", `/documents/${id}/attach`, { expenseId: fields(data).text("expenseId") });
+    revalidatePath(path);
+  });
+}

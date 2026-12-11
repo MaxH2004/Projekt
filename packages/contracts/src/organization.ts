@@ -75,7 +75,7 @@ export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 /** Largest file accepted for upload. */
 export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 
-/** Query of an upload; the file itself is the raw request body. */
+/** Query of an upload; the file itself is the raw request body. Receipts may be uploaded unassigned (inbox). */
 export const documentUploadQuerySchema = z
   .object({
     kind: z.enum(DOCUMENT_KINDS),
@@ -84,7 +84,7 @@ export const documentUploadQuerySchema = z
     tenancyId: z.uuid().optional(),
     expenseId: z.uuid().optional(),
   })
-  .refine((q) => q.propertyId || q.tenancyId || q.expenseId, { path: ["propertyId"] });
+  .refine((q) => q.kind === "receipt" || Boolean(q.propertyId || q.tenancyId || q.expenseId), { path: ["propertyId"] });
 
 export const documentListQuerySchema = z
   .object({
@@ -93,8 +93,12 @@ export const documentListQuerySchema = z
     expenseId: z.uuid().optional(),
     /** "true": the receipts of all expenses. */
     receipts: z.literal("true").optional(),
+    /** "true": receipts uploaded to the inbox without an expense yet. */
+    inbox: z.literal("true").optional(),
   })
-  .refine((q) => q.propertyId || q.tenancyId || q.expenseId || q.receipts, { path: ["propertyId"] });
+  .refine((q) => Boolean(q.propertyId || q.tenancyId || q.expenseId || q.receipts || q.inbox), { path: ["propertyId"] });
+
+export const documentAttachSchema = z.object({ expenseId: z.uuid() });
 
 export interface DocumentInfo {
   readonly id: string;

@@ -9,6 +9,7 @@ import {
   buildingInputSchema,
   chargeGenerateSchema,
   creditRefundSchema,
+  documentAttachSchema,
   emailChangeSchema,
   ERROR_CODES,
   expenseInputSchema,
@@ -116,6 +117,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
   BankTransactionRefundInput: bankTransactionRefundSchema,
   BankTransactionOtherInput: bankTransactionOtherSchema,
   BankTransactionIgnoreInput: bankTransactionIgnoreSchema,
+  DocumentAttachInput: documentAttachSchema,
   SettlementConfig: settlementConfigSchema,
   SettlementFinalize: settlementFinalizeSchema,
 };
@@ -211,7 +213,8 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "get", path: "/reports/income-statement", tag: "finance", summary: "Cash-basis income and expenses per property", params: [queryStr("from", true), queryStr("to", true)], responses: { "200": "Income statement" } },
 
   // Banking
-  { method: "post", path: "/bank-imports", tag: "banking", summary: "Import a bank statement (CAMT.053)", bodySchema: "BankImportInput", responses: { "200": "Import counts per account", "400": "Unreadable statement" } },
+  { method: "post", path: "/bank-imports", tag: "banking", summary: "Import a bank statement (CAMT.053 or CSV)", bodySchema: "BankImportInput", responses: { "200": "Import counts per account", "400": "Unreadable statement" } },
+  { method: "get", path: "/bank-reconciliation", tag: "banking", summary: "Compare ledger bank balance against imported statements", responses: { "200": "Bank reconciliation summary" } },
   { method: "get", path: "/bank-transactions", tag: "banking", summary: "List imported bank transactions with tenancy suggestions", params: [queryStr("status")], responses: { "200": "Bank transactions" } },
   { method: "post", path: "/bank-transactions/{id}/book", tag: "banking", summary: "Book an incoming transaction as rent payment", params: [uuidParam()], bodySchema: "BankTransactionBookInput", responses: { "201": "Recorded payment" } },
   { method: "post", path: "/bank-transactions/{id}/book-expense", tag: "banking", summary: "Book an outgoing transaction as expense", params: [uuidParam()], bodySchema: "BankTransactionExpenseInput", responses: { "201": "Recorded expense" } },
@@ -221,10 +224,11 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "put", path: "/bank-transactions/{id}/ignored", tag: "banking", summary: "Mark or unmark a transaction as ignored", params: [uuidParam()], bodySchema: "BankTransactionIgnoreInput", responses: { "200": "Updated bank transaction" } },
 
   // Documents
-  { method: "post", path: "/documents/upload", tag: "documents", summary: "Upload a document or receipt as raw bytes", params: [queryStr("kind", true), queryStr("fileName", true), queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId")], bodyContentType: "application/octet-stream", responses: { "201": "Uploaded document info", "413": "File too large", "415": "File type not accepted", "503": "Storage unavailable" } },
-  { method: "get", path: "/documents", tag: "documents", summary: "List documents by property, tenancy, expense or receipts", params: [queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId"), queryStr("receipts")], responses: { "200": "Document list" } },
+  { method: "post", path: "/documents/upload", tag: "documents", summary: "Upload a document or receipt (including unassigned inbox receipts) as raw bytes", params: [queryStr("kind", true), queryStr("fileName", true), queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId")], bodyContentType: "application/octet-stream", responses: { "201": "Uploaded document info", "413": "File too large", "415": "File type not accepted", "503": "Storage unavailable" } },
+  { method: "get", path: "/documents", tag: "documents", summary: "List documents by property, tenancy, expense, receipts or inbox", params: [queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId"), queryStr("receipts"), queryStr("inbox")], responses: { "200": "Document list" } },
   { method: "get", path: "/documents/{id}/content", tag: "documents", summary: "Download document bytes", params: [uuidParam()], responses: { "200": "Raw file download", "404": "Not found" } },
-  { method: "delete", path: "/documents/{id}", tag: "documents", summary: "Delete a non-receipt document", params: [uuidParam()], responses: { "204": "Deleted", "404": "Not found", "409": "Receipts cannot be deleted" } },
+  { method: "post", path: "/documents/{id}/attach", tag: "documents", summary: "Attach an unassigned inbox receipt to an expense", params: [uuidParam()], bodySchema: "DocumentAttachInput", responses: { "200": "Attached document info", "404": "Document or expense not found", "409": "Document already attached or not a receipt" } },
+  { method: "delete", path: "/documents/{id}", tag: "documents", summary: "Delete a non-receipt document or unassigned inbox receipt", params: [uuidParam()], responses: { "204": "Deleted", "404": "Not found", "409": "Attached receipts cannot be deleted" } },
 
   // Settlements
   { method: "get", path: "/settlements", tag: "settlement", summary: "List operating cost settlements", params: [queryStr("propertyId")], responses: { "200": "Settlement summaries" } },
