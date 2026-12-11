@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ActionButton, Form } from "./client.js";
-import { Badge, Card, EmptyState, Field, PageHeader } from "./index.js";
+import { Badge, Card, EmptyState, Field, Icon, NavGroup, PageHeader, ProgressBar, StatTile } from "./index.js";
 
 describe("@hv/ui", () => {
   it("links Field label and hint to its control", () => {
@@ -32,22 +32,55 @@ describe("@hv/ui", () => {
 
   it("renders layout primitives with the shared classes", () => {
     const card = renderToStaticMarkup(
-      <Card title="Expenses" actions={<button type="button">Add</button>}>
+      <Card title="Expenses" subtitle="Current year" actions={<button type="button">Add</button>}>
         <p>Body</p>
       </Card>,
     );
     expect(card).toContain('<section class="card">');
     expect(card).toContain("<h2>Expenses</h2>");
+    expect(card).toContain("Current year");
     expect(card).toContain("<p>Body</p>");
 
-    const header = renderToStaticMarkup(<PageHeader title="Reports" />);
+    const header = renderToStaticMarkup(<PageHeader title="Reports" subtitle="Summary" />);
     expect(header).toContain("<h1>Reports</h1>");
+    expect(header).toContain("Summary");
 
     const empty = renderToStaticMarkup(<EmptyState message="Nothing yet." />);
     expect(empty).toBe('<p class="card muted">Nothing yet.</p>');
 
     expect(renderToStaticMarkup(<Badge label="Open" />)).toBe('<span class="badge">Open</span>');
     expect(renderToStaticMarkup(<Badge label="Done" tone="ok" />)).toBe('<span class="badge ok">Done</span>');
+    expect(renderToStaticMarkup(<Badge label="Late" tone="warn" />)).toBe('<span class="badge warn">Late</span>');
+    expect(renderToStaticMarkup(<Badge label="Error" tone="danger" />)).toBe('<span class="badge danger">Error</span>');
+  });
+
+  it("renders dashboard tiles, progress bars, nav groups, and icons", () => {
+    const tile = renderToStaticMarkup(
+      <StatTile
+        label="Units"
+        value="8"
+        hint="7 rented"
+        tone="ok"
+        icon={<Icon name="building" />}
+        footer={<ProgressBar value={87.5} label="Occupancy" />}
+      />,
+    );
+    expect(tile).toContain("stat-inner ok");
+    expect(tile).toContain("Units");
+    expect(tile).toContain("7 rented");
+    expect(tile).toContain('aria-valuenow="88"');
+    expect(tile).toContain('aria-hidden="true"');
+
+    const clamped = renderToStaticMarkup(<ProgressBar value={140} label="Over" />);
+    expect(clamped).toContain('aria-valuenow="100"');
+
+    const group = renderToStaticMarkup(
+      <NavGroup title="Finance">
+        <a href="/bank">Bank</a>
+      </NavGroup>,
+    );
+    expect(group).toContain("nav-group-title");
+    expect(group).toContain("Finance");
   });
 
   it("renders Form and ActionButton", () => {
