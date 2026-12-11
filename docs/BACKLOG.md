@@ -200,9 +200,9 @@ local disk and on S3-compatible object storage.)
 
 ## 6. Platform and operations
 
-- Interface: plain server-rendered pages without a component library;
-  `packages/ui` does not exist yet. Forms need JavaScript (no fallback
-  without it).
+- Interface: plain server-rendered pages using shared primitives from
+  `packages/ui` without an external component library. Forms need JavaScript
+  (no fallback without it).
 - The interface reaches the API server side only (`API_URL`); in production
   both must run behind one HTTPS origin, which is not set up.
 - The worker runs periodic jobs (current month's rent charges, expired
@@ -217,9 +217,9 @@ local disk and on S3-compatible object storage.)
 - The end-to-end tests run in CI as a separate job, not in `pnpm verify`;
   Playwright is installed there globally, not as a dependency of the
   repository.
-- No OpenAPI description of the API, although ADR 0001 planned one.
-- Container images exist, but API, worker and migration images carry the
-  development dependencies (about 1.4 GB); the web image is small.
+- OpenAPI 3.1 description is served at `GET /openapi.json` with request
+  schemas from `@hv/contracts` and route parity checked in tests; response body
+  schemas are not yet generated.
 - Staging runs on Scaleway (Paris): managed PostgreSQL 17, Object Storage,
   one instance with Ubuntu 26.04, under an sslip.io name behind the shared
   login; first started with `sha-751f177` (ADR 0005). `setup-server.sh` was

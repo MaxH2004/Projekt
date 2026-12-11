@@ -2,8 +2,9 @@
 // New entries need a decision in docs/adr/ and a change here.
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("../../", import.meta.url).pathname;
+const root = fileURLToPath(new URL("../../", import.meta.url));
 
 const ALLOWED = {
   ".": [
