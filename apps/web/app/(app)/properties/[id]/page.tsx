@@ -72,6 +72,10 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                   <tr key={u.id}>
                     <td>
                       {u.label} <span className="muted small">{t(`usage.${u.usage}`)}</span>
+                      {u.roomsTenths !== undefined ? <span className="muted small"> · {(u.roomsTenths / 10).toLocaleString(locale)} {t("units.roomsShort")}</span> : null}
+                      {u.coOwnershipNumerator !== undefined && u.coOwnershipDenominator !== undefined ? (
+                        <span className="muted small"> · {u.coOwnershipNumerator}/{u.coOwnershipDenominator} {t("units.meaShort")}</span>
+                      ) : null}
                       {meterList(meters.filter((m) => m.unitId === u.id))}
                     </td>
                     <td className="num">{u.areaCentiSqm === null ? "–" : formatArea(u.areaCentiSqm, locale)}</td>
@@ -114,6 +118,15 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                                   </option>
                                 ))}
                               </select>
+                            </Field>
+                            <Field label={t("field.rooms")}>
+                              <input name="roomsTenths" inputMode="decimal" defaultValue={u.roomsTenths !== undefined ? String(u.roomsTenths / 10) : ""} placeholder="2,5" />
+                            </Field>
+                            <Field label={t("field.coOwnershipNumerator")}>
+                              <input name="coOwnershipNumerator" type="number" min={1} defaultValue={u.coOwnershipNumerator ?? undefined} className="narrow-input" />
+                            </Field>
+                            <Field label={t("field.coOwnershipDenominator")}>
+                              <input name="coOwnershipDenominator" type="number" min={1} defaultValue={u.coOwnershipDenominator ?? undefined} className="narrow-input" />
                             </Field>
                           </Form>
                         </div>

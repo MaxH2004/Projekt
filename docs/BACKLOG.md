@@ -13,7 +13,7 @@ Last full review: 2026-11-18 (second pass the same day).
 
 | Area | Done | Open |
 | --- | --- | --- |
-| Master data | API and interface for properties, buildings, units with area history, persons, tenancies with rent changes, end and deletion, deposit (amount, where held), occupants over time, meters with plausible readings | Interest on deposits · logic for graduated and indexed rent (only the type is stored) · rooms per unit · co-ownership shares · owner as an entity · meter replacement as one meter (now a new meter) |
+| Master data | API and interface for owners, properties (linked to owners), buildings, units with area history, rooms and co-ownership shares, persons, tenancies with rent changes (separating corrections from non-retroactive increases per L4), graduated steps (§ 557a BGB), indexed rent baseline and adjustment (§ 557b BGB), end and deletion, deposit (amount, where held, § 551 BGB 3× cap warning, deposit interest booked to 355000 per T5/L7), occupants over time, meters with plausible readings and meter replacement chains | — |
 | Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053 with batch booking splits and CSV with configurable column mapping) with suggested tenancies and booking as payment · bank reconciliation view comparing ledger account 180000 against imported statements · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Loan repayments split into interest and principal (no loan accounts in the chart yet) · payment reminder by e-mail |
 | Receipts | Port for document extraction · file storage (local disk or S3-compatible object storage) · receipt inbox for unassigned receipts uploaded ahead of time and attached once to an expense · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable once attached | Upload by app or e-mail forwarding · extraction with user confirmation · invoice tables |
 | Settlements | Engine core for operating costs with three hand-calculated cases · settlement per property from expenses, tenancies and paid advances, with preview, final storage with rule set, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · consumption key from meter readings · sending · the simplifications in section 3 |
@@ -113,10 +113,9 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
 - Charges are corrected only for months that already have charges; a month
   never generated is not created by a correction. A charge the user cancelled
   stays cancelled; there is no manual charge for a single month.
-- The rent change form does not separate correcting an entry from a rent
-  increase; a past date is allowed for both. A hint says increases are
-  generally not retroactive; the separation is proposed in
-  `review-lawyer.md` (L4).
+- The rent change form separates entry corrections (any date) from rent
+  increases (non-retroactive, per `review-lawyer.md` L4); notice periods and
+  legal basis text still await lawyer review.
 - Corrections and automatic credit application are booked with the day they
   happen, not with the day the money came in; whether that is right for the
   § 21 statement needs the tax adviser (rent-and-payments.md).
@@ -157,8 +156,9 @@ Master data:
   and parties cannot be corrected afterwards.
 - Ending a tenancy removes rent and occupant values after the end; ending it
   later again does not bring them back.
-- Meter readings must lie between the neighbouring readings; a meter that
-  rolls over or is replaced is entered as a new meter.
+- Meter readings must lie between the neighbouring readings; meter
+  replacements are linked via `replaced_meter_id` with final and initial
+  readings so reading history stays continuous across swaps.
 - Persons per tenancy for a settlement are prefilled from the occupants at
   the start of the period; changes within the period are not weighted.
 

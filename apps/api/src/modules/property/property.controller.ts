@@ -1,11 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, UseGuards } from "@nestjs/common";
 import {
   buildingInputSchema,
+  ownerInputSchema,
   propertyInputSchema,
   unitAreaInputSchema,
   unitInputSchema,
   unitPatchSchema,
   type Building,
+  type Owner,
   type Property,
   type Unit,
   type UnitAreaVersion,
@@ -19,6 +21,27 @@ import { PropertyService } from "./property.service.js";
 @UseGuards(SessionGuard)
 export class PropertyController {
   constructor(private readonly properties: PropertyService) {}
+
+  @Get("owners")
+  listOwners(@Auth() auth: AuthContext): Promise<Owner[]> {
+    return this.properties.listOwners(auth.tenantId);
+  }
+
+  @Post("owners")
+  createOwner(@Auth() auth: AuthContext, @Body() body: unknown): Promise<Owner> {
+    return this.properties.createOwner(auth.tenantId, parseBody(ownerInputSchema, body));
+  }
+
+  @Put("owners/:id")
+  updateOwner(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Owner> {
+    return this.properties.updateOwner(auth.tenantId, parseId(id), parseBody(ownerInputSchema, body));
+  }
+
+  @Delete("owners/:id")
+  @HttpCode(204)
+  deleteOwner(@Auth() auth: AuthContext, @Param("id") id: string): Promise<void> {
+    return this.properties.deleteOwner(auth.tenantId, parseId(id));
+  }
 
   @Get("properties")
   list(@Auth() auth: AuthContext): Promise<Property[]> {

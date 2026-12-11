@@ -13,6 +13,8 @@ export const POSTING_ACCOUNTS = {
   privateContribution: "218000",
   /** Payments not allocated to a charge: owed back to the tenant or kept for later charges. */
   tenantCredit: "350000",
+  /** Tenant security deposits received (liability, including credited deposit interest). */
+  tenantDeposit: "355000",
   income: {
     // Base rent of an apartment; garages and other rooms see BASE_RENT_ACCOUNT.
     base_rent: "410500",
@@ -59,4 +61,6 @@ export const ENTRY_DESCRIPTION = {
   creditRefundReversal: "tenant_credit_refund_reversal",
   otherBooking: "bank_booking",
   otherBookingReversal: "bank_booking_reversal",
+  depositInterest: "deposit_interest",
+  depositInterestReversal: "deposit_interest_reversal",
 } as const;

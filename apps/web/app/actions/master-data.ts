@@ -30,18 +30,38 @@ export async function createBuilding(propertyId: string, previous: FormState, da
   });
 }
 
+function parseRoomsTenths(raw: string | null): number | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/\s/g, "").replace(",", ".");
+  if (!/^\d{1,2}(\.\d)?$/.test(cleaned)) throw new InvalidInput(["roomsTenths"]);
+  const tenths = Math.round(Number(cleaned) * 10);
+  if (tenths < 5 || tenths > 990) throw new InvalidInput(["roomsTenths"]);
+  return tenths;
+}
+
+function parseOptionalInt(raw: string | null, field: string): number | null {
+  if (!raw) return null;
+  if (!/^\d+$/.test(raw.trim())) throw new InvalidInput([field]);
+  const n = Number(raw.trim());
+  if (!Number.isInteger(n) || n < 1) throw new InvalidInput([field]);
+  return n;
+}
+
 export async function createUnit(propertyId: string, buildingId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
     const label = f.text("label");
     const area = f.optionalText("area");
     const usage = f.text("usage") || "apartment";
-    let body: Record<string, unknown> = { label, usage };
+    const roomsTenths = parseRoomsTenths(f.optionalText("roomsTenths"));
+    const coOwnershipNumerator = parseOptionalInt(f.optionalText("coOwnershipNumerator"), "coOwnershipNumerator");
+    const coOwnershipDenominator = parseOptionalInt(f.optionalText("coOwnershipDenominator"), "coOwnershipDenominator");
+    const body: Record<string, unknown> = { label, usage, roomsTenths, coOwnershipNumerator, coOwnershipDenominator };
     if (area) {
       // Two decimals, read like an amount: "54,37" → 5437.
       const centiSqm = f.money("area");
       // Required with an area: a default of today would leave earlier settlement periods without one.
-      body = { label, usage, area: { areaCentiSqm: centiSqm, validFrom: f.text("areaValidFrom") } };
+      body.area = { areaCentiSqm: centiSqm, validFrom: f.text("areaValidFrom") };
     }
     await api<Unit>("POST", `/buildings/${buildingId}/units`, body);
     revalidatePath(`/properties/${propertyId}`);
@@ -101,8 +121,44 @@ export async function endTenancy(id: string, previous: FormState, data: FormData
 export async function changeRent(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("PUT", `/tenancies/${id}/rent`, { kind: f.text("kind"), amountCents: f.money("amountCents"), validFrom: f.text("validFrom") });
+    const mode = f.optionalText("mode") ?? "correction";
+    await api("PUT", `/tenancies/${id}/rent`, {
+      kind: f.text("kind"),
+      amountCents: f.money("amountCents"),
+      validFrom: f.text("validFrom"),
+      mode,
+    });
     revalidatePath(`/tenancies/${id}`);
+  });
+}
+
+export async function recordDepositInterest(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    await api("POST", `/tenancies/${tenancyId}/deposit-interest`, {
+      creditedOn: f.text("creditedOn"),
+      amountCents: f.money("amountCents"),
+      note: f.optionalText("note"),
+    });
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}
+
+export async function setIndexBase(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    const baseCpi = f.text("baseCpi").replace(/\s/g, "").replace(",", ".");
+    await api("PUT", `/tenancies/${tenancyId}/index-base`, { baseCpi, baseDate: f.text("baseDate") });
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}
+
+export async function applyIndexedRent(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    const currentCpi = f.text("currentCpi").replace(/\s/g, "").replace(",", ".");
+    await api("POST", `/tenancies/${tenancyId}/index-adjustment`, { currentCpi, effectiveDate: f.text("effectiveDate"), apply: true });
+    revalidatePath(`/tenancies/${tenancyId}`);
   });
 }
 
@@ -117,7 +173,16 @@ export async function setUnitArea(unitId: string, propertyId: string, previous: 
 export async function renameUnit(unitId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("PATCH", `/units/${unitId}`, { label: f.text("label"), usage: f.text("usage") || undefined });
+    const roomsTenths = parseRoomsTenths(f.optionalText("roomsTenths"));
+    const coOwnershipNumerator = parseOptionalInt(f.optionalText("coOwnershipNumerator"), "coOwnershipNumerator");
+    const coOwnershipDenominator = parseOptionalInt(f.optionalText("coOwnershipDenominator"), "coOwnershipDenominator");
+    await api("PATCH", `/units/${unitId}`, {
+      label: f.text("label"),
+      usage: f.text("usage") || undefined,
+      roomsTenths,
+      coOwnershipNumerator,
+      coOwnershipDenominator,
+    });
     revalidatePath(`/properties/${propertyId}`);
   });
 }
@@ -168,6 +233,24 @@ export async function deleteReading(readingId: string, meterId: string, previous
     await api("DELETE", `/meter-readings/${readingId}`);
     revalidatePath(`/meters/${meterId}`);
   });
+}
+
+export async function replaceMeter(meterId: string, previous: FormState, data: FormData): Promise<FormState> {
+  let replacementId: string | undefined;
+  const state = await formAction(previous, async () => {
+    const f = fields(data);
+    const finalReading = f.text("finalReading").replace(/\s/g, "").replace(",", ".");
+    const initialReading = (f.optionalText("initialReading") ?? "0").replace(/\s/g, "").replace(",", ".");
+    const created = await api<{ id: string }>("POST", `/meters/${meterId}/replace`, {
+      serialNumber: f.text("serialNumber"),
+      replacedOn: f.text("replacedOn"),
+      finalReading,
+      initialReading,
+    });
+    replacementId = created.id;
+  });
+  if (!replacementId) return state;
+  redirect(`/meters/${replacementId}`);
 }
 
 export async function updatePerson(id: string, previous: FormState, data: FormData): Promise<FormState> {

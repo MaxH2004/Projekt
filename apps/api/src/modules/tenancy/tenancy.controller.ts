@@ -1,13 +1,20 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, UseGuards } from "@nestjs/common";
 import {
-  prorationChangeSchema,
+  depositInterestSchema,
+  graduatedStepsSchema,
+  indexAdjustmentSchema,
+  indexBaseSchema,
   isoDateSchema,
+  paymentReverseSchema,
   personInputSchema,
+  prorationChangeSchema,
   rentChangeSchema,
   tenancyDepositSchema,
   tenancyEndSchema,
   tenancyInputSchema,
   tenancyOccupantsSchema,
+  type DepositInterest,
+  type IndexAdjustmentResult,
   type Person,
   type Tenancy,
 } from "@hv/contracts";
@@ -85,5 +92,38 @@ export class TenancyController {
   @Put("tenancies/:id/rent")
   changeRent(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Tenancy> {
     return this.tenancies.changeRent(auth.tenantId, parseId(id), parseBody(rentChangeSchema, body));
+  }
+
+  @Post("tenancies/:id/graduated-steps")
+  @HttpCode(200)
+  scheduleGraduatedSteps(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Tenancy> {
+    return this.tenancies.scheduleGraduatedSteps(auth.tenantId, parseId(id), parseBody(graduatedStepsSchema, body).steps);
+  }
+
+  @Put("tenancies/:id/index-base")
+  setIndexBase(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Tenancy> {
+    return this.tenancies.setIndexBase(auth.tenantId, parseId(id), parseBody(indexBaseSchema, body));
+  }
+
+  @Post("tenancies/:id/index-adjustment")
+  @HttpCode(200)
+  adjustIndexedRent(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<IndexAdjustmentResult> {
+    return this.tenancies.adjustIndexedRent(auth.tenantId, parseId(id), parseBody(indexAdjustmentSchema, body));
+  }
+
+  @Get("tenancies/:id/deposit-interest")
+  listDepositInterest(@Auth() auth: AuthContext, @Param("id") id: string): Promise<DepositInterest[]> {
+    return this.tenancies.listDepositInterest(auth.tenantId, parseId(id));
+  }
+
+  @Post("tenancies/:id/deposit-interest")
+  recordDepositInterest(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<DepositInterest> {
+    return this.tenancies.recordDepositInterest(auth.tenantId, parseId(id), parseBody(depositInterestSchema, body));
+  }
+
+  @Post("deposit-interest/:id/reverse")
+  @HttpCode(204)
+  reverseDepositInterest(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<void> {
+    return this.tenancies.reverseDepositInterest(auth.tenantId, parseId(id), parseBody(paymentReverseSchema, body).bookingDate);
   }
 }

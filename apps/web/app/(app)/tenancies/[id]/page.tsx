@@ -1,4 +1,15 @@
-import { PRORATION_METHODS, RENT_COMPONENT_KINDS, type CreditRefund, type DocumentInfo, type OrganizationDetails, type Payment, type RentCharge, type TenancyBalance } from "@hv/contracts";
+import {
+  PRORATION_METHODS,
+  RENT_CHANGE_MODES,
+  RENT_COMPONENT_KINDS,
+  type CreditRefund,
+  type DepositInterest,
+  type DocumentInfo,
+  type OrganizationDetails,
+  type Payment,
+  type RentCharge,
+  type TenancyBalance,
+} from "@hv/contracts";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Documents } from "../../../../components/documents";
@@ -9,7 +20,7 @@ import { getTranslate } from "../../../../lib/locale";
 import { formatDate, formatMonth, formatMoney, moneyInput, today } from "../../../../lib/money";
 import { loadPortfolio, personName } from "../../../../lib/portfolio";
 import { applyCredit, cancelCharge, recordPayment, refundCredit, reversePayment, reverseRefund } from "../../../actions/finance";
-import { changeRent, deleteTenancy, endTenancy, setDeposit, setOccupants, setProration } from "../../../actions/master-data";
+import { applyIndexedRent, changeRent, deleteTenancy, endTenancy, recordDepositInterest, setDeposit, setIndexBase, setOccupants, setProration } from "../../../actions/master-data";
 
 export default async function TenancyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -17,13 +28,14 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
   const portfolio = await loadPortfolio();
   const tenancy = portfolio.tenancy(id);
   if (!tenancy) notFound();
-  const [charges, payments, balance, details, documents, refunds] = await Promise.all([
+  const [charges, payments, balance, details, documents, refunds, depositInterest] = await Promise.all([
     apiGet<RentCharge[]>(`/charges?tenancyId=${id}`),
     apiGet<Payment[]>(`/payments?tenancyId=${id}`),
     apiGet<TenancyBalance>(`/tenancies/${id}/balance`),
     apiGet<OrganizationDetails>("/organization/details"),
     apiGet<DocumentInfo[]>(`/documents?tenancyId=${id}`),
     apiGet<CreditRefund[]>(`/tenancies/${id}/refunds`),
+    apiGet<DepositInterest[]>(`/tenancies/${id}/deposit-interest`),
   ]);
   const openCharges = charges.filter((c) => !c.cancelled && c.openCents > 0);
   const day = today();
@@ -40,7 +52,12 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
     [t("field.endDate"), tenancy.endDate ? formatDate(tenancy.endDate, locale) : t("tenancies.ongoing")],
     [t("field.rentType"), t(`rentType.${tenancy.rentType}`)],
     [t("field.proration"), t(`proration.${tenancy.proration}`)],
-    [t("field.deposit"), tenancy.depositCents === null ? "–" : `${money(tenancy.depositCents)}${tenancy.depositHeld ? ` · ${tenancy.depositHeld}` : ""}`],
+    [
+      t("field.deposit"),
+      tenancy.depositCents === null
+        ? "–"
+        : `${money(tenancy.depositCents)}${tenancy.depositInterestCents ? ` (+ ${money(tenancy.depositInterestCents)} ${t("tenancies.depositInterestShort")})` : ""}${tenancy.depositHeld ? ` · ${tenancy.depositHeld}` : ""}`,
+    ],
     [t("field.occupants"), tenancy.occupants === null ? "–" : String(tenancy.occupants)],
     ...RENT_COMPONENT_KINDS.map((kind): [string, string] => [t(`rentComponent.${kind}`), tenancy.rent[kind] === undefined ? "–" : money(tenancy.rent[kind]!)]),
   ];
@@ -72,6 +89,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
 
       <section className="card">
         <h2>{t("tenancies.details")}</h2>
+        {tenancy.depositExceedsLimit ? <p className="callout">{t("tenancies.depositLimitWarning")}</p> : null}
         <dl className="facts">
           {facts.map(([label, value]) => (
             <div key={label} className="fact">
@@ -266,6 +284,15 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
           <summary>{t("tenancies.changeRent")}</summary>
           <p className="muted small">{t("tenancies.changeRentHint")}</p>
           <Form action={changeRent.bind(null, id)} submit={t("action.save")}>
+            <Field label={t("field.rentChangeMode")}>
+              <select name="mode" defaultValue="correction">
+                {RENT_CHANGE_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {t(`rentChangeMode.${m}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label={t("field.component")}>
               <select name="kind">
                 {RENT_COMPONENT_KINDS.map((kind) => (
@@ -283,6 +310,30 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
             </Field>
           </Form>
         </details>
+        {tenancy.rentType === "indexed" ? (
+          <details className="card">
+            <summary>{t("tenancies.indexedRent")}</summary>
+            <p className="muted small">{t("tenancies.indexedRentHint")}</p>
+            <Form action={setIndexBase.bind(null, id)} submit={t("action.save")}>
+              <Field label={t("field.indexBaseCpi")}>
+                <input name="baseCpi" inputMode="decimal" required defaultValue={tenancy.indexBaseCpi ?? ""} placeholder="118.4" />
+              </Field>
+              <Field label={t("field.indexBaseDate")}>
+                <input name="baseDate" type="date" required defaultValue={tenancy.indexBaseDate ?? tenancy.startDate} />
+              </Field>
+            </Form>
+            {tenancy.indexBaseCpi ? (
+              <Form action={applyIndexedRent.bind(null, id)} submit={t("tenancies.applyIndexAdjustment")}>
+                <Field label={t("field.currentCpi")}>
+                  <input name="currentCpi" inputMode="decimal" required placeholder="121.0" />
+                </Field>
+                <Field label={t("field.validFrom")}>
+                  <input name="effectiveDate" type="date" required defaultValue={today()} />
+                </Field>
+              </Form>
+            ) : null}
+          </details>
+        ) : null}
         <details className="card">
           <summary>{t("tenancies.deposit")}</summary>
           <p className="muted small">{t("tenancies.depositHint")}</p>
@@ -292,6 +343,29 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
             </Field>
             <Field label={t("field.depositHeld")}>
               <input name="depositHeld" maxLength={200} defaultValue={tenancy.depositHeld ?? ""} />
+            </Field>
+          </Form>
+          <h3>{t("tenancies.depositInterest")}</h3>
+          {depositInterest.length > 0 ? (
+            <ul className="document-list">
+              {depositInterest.map((di) => (
+                <li key={di.id} className={di.reversed ? "struck" : undefined}>
+                  <span>{formatDate(di.creditedOn, locale)}</span>
+                  <strong>{money(di.amountCents)}</strong>
+                  {di.note ? <span className="muted small">{di.note}</span> : null}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <Form action={recordDepositInterest.bind(null, id)} submit={t("tenancies.recordInterest")}>
+            <Field label={t("field.creditedOn")}>
+              <input name="creditedOn" type="date" required defaultValue={today()} />
+            </Field>
+            <Field label={t("field.interestAmount")}>
+              <input name="amountCents" inputMode="decimal" required />
+            </Field>
+            <Field label={t("field.description")}>
+              <input name="note" maxLength={200} />
             </Field>
           </Form>
         </details>

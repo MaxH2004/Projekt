@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
-import { meterInputSchema, meterReadingInputSchema, type Meter, type MeterReading } from "@hv/contracts";
+import { meterInputSchema, meterReadingInputSchema, meterReplaceSchema, type Meter, type MeterReading } from "@hv/contracts";
 import { parseBody } from "../../common/api-error.js";
 import { parseId } from "../../common/tenant-db.js";
 import { Auth, SessionGuard, type AuthContext } from "../identity/index.js";
@@ -21,6 +21,11 @@ export class MeteringController {
   @Post("meters")
   create(@Auth() auth: AuthContext, @Body() body: unknown): Promise<Meter> {
     return this.metering.createMeter(auth.tenantId, parseBody(meterInputSchema, body));
+  }
+
+  @Post("meters/:id/replace")
+  replace(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Meter> {
+    return this.metering.replaceMeter(auth.tenantId, parseId(id), parseBody(meterReplaceSchema, body));
   }
 
   @Delete("meters/:id")

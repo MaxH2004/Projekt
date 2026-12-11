@@ -1,35 +1,122 @@
 import { Injectable } from "@nestjs/common";
-import type { Building, FederalState, Property, Unit, UnitAreaVersion, UnitUsage } from "@hv/contracts";
+import type { Building, FederalState, Owner, Property, Unit, UnitAreaVersion, UnitUsage } from "@hv/contracts";
 import { refreshDueDates, setValueFrom } from "@hv/db";
 import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
 
-const PROPERTY = `id, name, ownership_form AS "ownershipForm"`;
+const OWNER = `id, name, street, postal_code AS "postalCode", city, tax_id AS "taxId", email, phone`;
+const PROPERTY = `id, name, ownership_form AS "ownershipForm", owner_id AS "ownerId"`;
 type BuildingInput = { street: string; postalCode: string; city: string; state?: FederalState | null };
+type OwnerInput = { name: string; street?: string | null; postalCode?: string | null; city?: string | null; taxId?: string | null; email?: string | null; phone?: string | null };
 
 const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city, state`;
 // The area valid today; versions are kept in unit_area.
 const UNIT = `u.id, u.building_id AS "buildingId", u.label, u.usage,
-  (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> current_date) AS "areaCentiSqm"`;
+  (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> current_date) AS "areaCentiSqm",
+  u.rooms_tenths AS "roomsTenths", u.co_ownership_numerator AS "coOwnershipNumerator", u.co_ownership_denominator AS "coOwnershipDenominator"`;
+
+type PropertyRow = Omit<Property, "ownerId"> & { ownerId: string | null };
+type UnitRow = Omit<Unit, "roomsTenths" | "coOwnershipNumerator" | "coOwnershipDenominator"> & {
+  roomsTenths: number | null;
+  coOwnershipNumerator: number | null;
+  coOwnershipDenominator: number | null;
+};
+
+function formatProperty(row: PropertyRow): Property {
+  return {
+    id: row.id,
+    name: row.name,
+    ownershipForm: row.ownershipForm,
+    ...(row.ownerId ? { ownerId: row.ownerId } : {}),
+  };
+}
+
+function formatUnit(row: UnitRow): Unit {
+  return {
+    id: row.id,
+    buildingId: row.buildingId,
+    label: row.label,
+    usage: row.usage,
+    areaCentiSqm: row.areaCentiSqm,
+    ...(row.roomsTenths !== null ? { roomsTenths: row.roomsTenths } : {}),
+    ...(row.coOwnershipNumerator !== null && row.coOwnershipDenominator !== null
+      ? { coOwnershipNumerator: row.coOwnershipNumerator, coOwnershipDenominator: row.coOwnershipDenominator }
+      : {}),
+  };
+}
 
 @Injectable()
 export class PropertyService {
   constructor(private readonly db: TenantDb) {}
 
+  listOwners(tenantId: string): Promise<Owner[]> {
+    return this.db.run(tenantId, async (c) => (await c.query<Owner>(`SELECT ${OWNER} FROM owner ORDER BY name, id`)).rows);
+  }
+
+  createOwner(tenantId: string, input: OwnerInput): Promise<Owner> {
+    return this.db.run(tenantId, async (c) =>
+      (
+        await c.query<Owner>(
+          `INSERT INTO owner (tenant_id, name, street, postal_code, city, tax_id, email, phone)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${OWNER}`,
+          [tenantId, input.name, input.street ?? null, input.postalCode ?? null, input.city ?? null, input.taxId ?? null, input.email ?? null, input.phone ?? null],
+        )
+      ).rows[0]!,
+    );
+  }
+
+  updateOwner(tenantId: string, id: string, input: OwnerInput): Promise<Owner> {
+    return this.db.run(tenantId, async (c) =>
+      found(
+        (
+          await c.query<Owner>(
+            `UPDATE owner SET name = $2, street = $3, postal_code = $4, city = $5, tax_id = $6, email = $7, phone = $8
+             WHERE id = $1 RETURNING ${OWNER}`,
+            [id, input.name, input.street ?? null, input.postalCode ?? null, input.city ?? null, input.taxId ?? null, input.email ?? null, input.phone ?? null],
+          )
+        ).rows[0],
+      ),
+    );
+  }
+
+  deleteOwner(tenantId: string, id: string): Promise<void> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("DELETE FROM owner WHERE id = $1 RETURNING id", [id])).rows[0]);
+    });
+  }
+
   listProperties(tenantId: string): Promise<Property[]> {
-    return this.db.run(tenantId, async (c) => (await c.query<Property>(`SELECT ${PROPERTY} FROM property ORDER BY name, id`)).rows);
+    return this.db.run(tenantId, async (c) => (await c.query<PropertyRow>(`SELECT ${PROPERTY} FROM property ORDER BY name, id`)).rows.map(formatProperty));
   }
 
-  createProperty(tenantId: string, input: { name: string }): Promise<Property> {
-    return this.db.run(tenantId, async (c) =>
-      (await c.query<Property>(`INSERT INTO property (tenant_id, name) VALUES ($1, $2) RETURNING ${PROPERTY}`, [tenantId, input.name])).rows[0]!,
-    );
+  createProperty(tenantId: string, input: { name: string; ownerId?: string | null }): Promise<Property> {
+    return this.db.run(tenantId, async (c) => {
+      if (input.ownerId) found((await c.query("SELECT 1 FROM owner WHERE id = $1", [input.ownerId])).rows[0]);
+      const row = (
+        await c.query<PropertyRow>(`INSERT INTO property (tenant_id, name, owner_id) VALUES ($1, $2, $3) RETURNING ${PROPERTY}`, [
+          tenantId,
+          input.name,
+          input.ownerId ?? null,
+        ])
+      ).rows[0]!;
+      return formatProperty(row);
+    });
   }
 
-  updateProperty(tenantId: string, id: string, input: { name: string }): Promise<Property> {
-    return this.db.run(tenantId, async (c) =>
-      found((await c.query<Property>(`UPDATE property SET name = $2 WHERE id = $1 RETURNING ${PROPERTY}`, [id, input.name])).rows[0]),
-    );
+  updateProperty(tenantId: string, id: string, input: { name: string; ownerId?: string | null }): Promise<Property> {
+    return this.db.run(tenantId, async (c) => {
+      if (input.ownerId) found((await c.query("SELECT 1 FROM owner WHERE id = $1", [input.ownerId])).rows[0]);
+      const hasOwner = input.ownerId !== undefined;
+      const row = found(
+        (
+          await c.query<PropertyRow>(
+            `UPDATE property SET name = $2, owner_id = CASE WHEN $3 THEN $4 ELSE owner_id END WHERE id = $1 RETURNING ${PROPERTY}`,
+            [id, input.name, hasOwner, input.ownerId ?? null],
+          )
+        ).rows[0],
+      );
+      return formatProperty(row);
+    });
   }
 
   deleteProperty(tenantId: string, id: string): Promise<void> {
@@ -84,23 +171,37 @@ export class PropertyService {
   listUnits(tenantId: string, buildingId: string): Promise<Unit[]> {
     return this.db.run(tenantId, async (c) => {
       found((await c.query("SELECT 1 FROM building WHERE id = $1", [buildingId])).rows[0]);
-      return (await c.query<Unit>(`SELECT ${UNIT} FROM unit u WHERE u.building_id = $1 ORDER BY u.label, u.id`, [buildingId])).rows;
+      return (await c.query<UnitRow>(`SELECT ${UNIT} FROM unit u WHERE u.building_id = $1 ORDER BY u.label, u.id`, [buildingId])).rows.map(formatUnit);
     });
   }
 
   createUnit(
     tenantId: string,
     buildingId: string,
-    input: { label: string; usage: UnitUsage; area?: { areaCentiSqm: number; validFrom: string } },
+    input: {
+      label: string;
+      usage: UnitUsage;
+      area?: { areaCentiSqm: number; validFrom: string };
+      roomsTenths?: number | null;
+      coOwnershipNumerator?: number | null;
+      coOwnershipDenominator?: number | null;
+    },
   ): Promise<Unit> {
     return this.db.run(tenantId, async (c) => {
       const id = (
-        await c.query<{ id: string }>("INSERT INTO unit (tenant_id, building_id, label, usage) VALUES ($1, $2, $3, $4) RETURNING id", [
-          tenantId,
-          buildingId,
-          input.label,
-          input.usage,
-        ])
+        await c.query<{ id: string }>(
+          `INSERT INTO unit (tenant_id, building_id, label, usage, rooms_tenths, co_ownership_numerator, co_ownership_denominator)
+           VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+          [
+            tenantId,
+            buildingId,
+            input.label,
+            input.usage,
+            input.roomsTenths ?? null,
+            input.coOwnershipNumerator ?? null,
+            input.coOwnershipDenominator ?? null,
+          ],
+        )
       ).rows[0]!.id;
       if (input.area) await this.writeArea(c, tenantId, id, input.area);
       return this.readUnit(c, id);
@@ -108,9 +209,43 @@ export class PropertyService {
   }
 
   /** A new usage applies to postings made from then on; earlier entries stay as they were booked. */
-  updateUnit(tenantId: string, id: string, input: { label: string; usage?: UnitUsage }): Promise<Unit> {
+  updateUnit(
+    tenantId: string,
+    id: string,
+    input: {
+      label: string;
+      usage?: UnitUsage;
+      roomsTenths?: number | null;
+      coOwnershipNumerator?: number | null;
+      coOwnershipDenominator?: number | null;
+    },
+  ): Promise<Unit> {
     return this.db.run(tenantId, async (c) => {
-      found((await c.query("UPDATE unit SET label = $2, usage = coalesce($3, usage) WHERE id = $1 RETURNING id", [id, input.label, input.usage ?? null])).rows[0]);
+      const hasRooms = input.roomsTenths !== undefined;
+      const hasCo = input.coOwnershipNumerator !== undefined || input.coOwnershipDenominator !== undefined;
+      found(
+        (
+          await c.query(
+            `UPDATE unit
+             SET label = $2,
+                 usage = coalesce($3, usage),
+                 rooms_tenths = CASE WHEN $4 THEN $5 ELSE rooms_tenths END,
+                 co_ownership_numerator = CASE WHEN $6 THEN $7 ELSE co_ownership_numerator END,
+                 co_ownership_denominator = CASE WHEN $6 THEN $8 ELSE co_ownership_denominator END
+             WHERE id = $1 RETURNING id`,
+            [
+              id,
+              input.label,
+              input.usage ?? null,
+              hasRooms,
+              input.roomsTenths ?? null,
+              hasCo,
+              input.coOwnershipNumerator ?? null,
+              input.coOwnershipDenominator ?? null,
+            ],
+          )
+        ).rows[0],
+      );
       return this.readUnit(c, id);
     });
   }
@@ -143,7 +278,7 @@ export class PropertyService {
   }
 
   private async readUnit(c: pg.PoolClient, id: string): Promise<Unit> {
-    return found((await c.query<Unit>(`SELECT ${UNIT} FROM unit u WHERE u.id = $1`, [id])).rows[0]);
+    return formatUnit(found((await c.query<UnitRow>(`SELECT ${UNIT} FROM unit u WHERE u.id = $1`, [id])).rows[0]));
   }
 
   private async readAreas(c: pg.PoolClient, unitId: string): Promise<UnitAreaVersion[]> {
