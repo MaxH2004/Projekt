@@ -16,8 +16,8 @@ Last full review: 2026-11-18 (second pass the same day).
 | Master data | API and interface for properties, buildings, units with area history, persons, tenancies with rent changes, end and deletion, deposit (amount, where held), occupants over time, meters with plausible readings | Interest on deposits · logic for graduated and indexed rent (only the type is stored) · rooms per unit · co-ownership shares · owner as an entity · meter replacement as one meter (now a new meter) |
 | Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053 with batch booking splits and CSV with configurable column mapping) with suggested tenancies and booking as payment · bank reconciliation view comparing ledger account 180000 against imported statements · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Loan repayments split into interest and principal (no loan accounts in the chart yet) · payment reminder by e-mail |
 | Receipts | Port for document extraction · file storage (local disk or S3-compatible object storage) · receipt inbox for unassigned receipts uploaded ahead of time and attached once to an expense · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable once attached | Upload by app or e-mail forwarding · extraction with user confirmation · invoice tables |
-| Settlements | Engine core for operating costs with three hand-calculated cases · settlement per property from expenses, tenancies and paid advances, with preview, final storage with rule set, balance charges, credits paid out, cancellation, interface and statement as a printable page | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · consumption key from meter readings · statement as a real PDF file (printed from the browser now) · sending · the simplifications in section 3 |
-| Documents and deadlines | Deadlines overview: settlements missing for the last two calendar years, tenancy ends and rent changes of the next six months · documents per property and tenancy (contract, correspondence, other) with upload, download and deletion · template system with payment reminder and operating cost statement in three languages · payment reminder for the overdue items of a tenancy as a printable page · sender and bank details of the organization on letters | Templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, maintenance, smoke detectors (need data that is not recorded) · reminders by e-mail |
+| Settlements | Engine core for operating costs with three hand-calculated cases · settlement per property from expenses, tenancies and paid advances, with preview, final storage with rule set, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · consumption key from meter readings · sending · the simplifications in section 3 |
+| Documents and deadlines | Deadlines overview: settlements missing for the last two calendar years, tenancy ends and rent changes of the next six months · documents per property and tenancy (contract, correspondence, other) with upload, download and deletion · template system with payment reminder and operating cost statement in three languages as HTML and binary PDF 1.4 · payment reminder for the overdue items of a tenancy as a printable page or PDF download · sender and bank details of the organization on letters | Templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, maintenance, smoke detectors (need data that is not recorded) · reminders by e-mail |
 | Tax | Chart of accounts maps to the lines of the § 21 EStG statement · Anlage V export (JSON and CSV) with turn-of-year ±10 day rule (T2) and unrefunded tenant credit rule (T4 Proposal C) · § 35a EStG labour cost recording on expense lines, split in operating cost statements and separate annual report | Tax adviser review of the rules in `review-tax-adviser.md` (section 8) · depreciation entry (622100) |
 | Account and subscription | Registration, login, sessions, two-factor authentication with recovery codes, login lock, password and e-mail change, with interface · port for subscription billing | See section 2 · plans and prices · deleting an account and its data (retention duties for bookkeeping records need a decision) · importing an export |
 
@@ -90,7 +90,8 @@ Payment reminders:
   (§ 556b BGB, see rent-due-date.md); whether a transfer started on that day
   counts as on time is not modelled.
 - The suggested payment date of two weeks is a convention, not a legal rule.
-- Letters are printable pages; no PDF file, no sending by e-mail or post.
+- Letters are available as printable HTML pages and direct binary PDF 1.4
+  downloads (no headless browser); no sending by e-mail or post yet.
 - Only one bank account can be printed on letters.
 - The statement letter has not been checked by a lawyer.
 
@@ -203,14 +204,16 @@ local disk and on S3-compatible object storage.)
 - The interface reaches the API server side only (`API_URL`); in production
   both must run behind one HTTPS origin, which is not set up.
 - The worker runs periodic jobs (current month's rent charges, expired
-  sessions) every hour; there is no queue for event-driven jobs such as
-  sending e-mails or rendering PDFs. Charges are created automatically for the
-  current month for every organization; there is no setting to switch that
-  off.
+  sessions, due dates, chart sync) every hour and polls a PostgreSQL-backed
+  event job queue (`job_queue` via `FOR UPDATE SKIP LOCKED`, ADR 0006) for
+  asynchronous tenant tasks with retries and stale-lock reclamation. Charges
+  are created automatically for the current month for every organization; there
+  is no setting to switch that off.
 - File storage: local directory or S3-compatible object storage (tested
   against SeaweedFS and Scaleway). Objects are not encrypted by
   the application (only whatever the provider does at rest). No virus scan of uploads (only PDF, JPEG, PNG and WebP are accepted, by
-  their content). No PDF rendering.
+  their content). Letters render directly to PDF 1.4 in `packages/pdf-templates`
+  without Chromium (ADR 0006).
 - The end-to-end tests run in CI as a separate job, not in `pnpm verify`;
   Playwright is installed there globally, not as a dependency of the
   repository.

@@ -577,5 +577,6 @@
   "expenses.inboxSelect": "Joindre un justificatif en attente (facultatif)",
   "expenses.inboxTarget": "Dépense",
   "expenses.inboxChooseExpense": "Choisir une dépense …",
-  "expenses.inboxAttach": "Rattacher"
+  "expenses.inboxAttach": "Rattacher",
+  "action.downloadPdf": "Télécharger en PDF"
 }

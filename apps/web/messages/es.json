@@ -577,5 +577,6 @@
   "expenses.inboxSelect": "Adjuntar recibo de la bandeja (opcional)",
   "expenses.inboxTarget": "Gasto",
   "expenses.inboxChooseExpense": "Elegir gasto …",
-  "expenses.inboxAttach": "Asignar"
+  "expenses.inboxAttach": "Asignar",
+  "action.downloadPdf": "Descargar PDF"
 }

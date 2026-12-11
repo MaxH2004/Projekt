@@ -577,5 +577,6 @@
   "expenses.inboxSelect": "Beleg aus Eingang anhängen (optional)",
   "expenses.inboxTarget": "Ausgabe",
   "expenses.inboxChooseExpense": "Ausgabe wählen …",
-  "expenses.inboxAttach": "Zuordnen"
+  "expenses.inboxAttach": "Zuordnen",
+  "action.downloadPdf": "PDF herunterladen"
 }

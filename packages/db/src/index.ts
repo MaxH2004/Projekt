@@ -18,3 +18,13 @@ export {
   type UnitUsage,
 } from "./posting-rules.js";
 export { applyTenancyCredit, correctCharges, todayInGermany } from "./tenant-account.js";
+export {
+  claimNextJob,
+  completeJob,
+  enqueueJob,
+  failJob,
+  reclaimStaleJobs,
+  type EnqueueJobInput,
+  type QueuedJob,
+  type QueuedJobStatus,
+} from "./queue.js";

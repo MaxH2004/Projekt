@@ -62,6 +62,9 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
                 <td className="actions">
                   <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}`} target="_blank" rel="noopener">
                     {t("settlements.openStatement")}
+                  </a>{" "}
+                  <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}?format=pdf`} className="button secondary-btn">
+                    {t("action.downloadPdf")}
                   </a>
                   {s.balanceCents < 0 && !settlement.cancelled ? (
                     settlement.refundIds[s.tenancyId] ? (

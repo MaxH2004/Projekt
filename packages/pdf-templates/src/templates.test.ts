@@ -1,6 +1,6 @@
 import { SUPPORTED_LOCALES } from "@hv/contracts";
 import { describe, expect, it } from "vitest";
-import { CATALOGS, createTranslator, renderTemplate, type OperatingCostStatementData, type PaymentReminderData } from "./index.js";
+import { CATALOGS, createTranslator, renderTemplate, renderTemplatePdf, type OperatingCostStatementData, type PaymentReminderData } from "./index.js";
 
 const data: PaymentReminderData = {
   senderName: "Max Sample",
@@ -162,5 +162,52 @@ describe("operating cost statement", () => {
     for (const locale of SUPPORTED_LOCALES) {
       expect(render(locale, { ...statement, section35a: { householdCents: 100n, craftsmanCents: 200n } }), locale).not.toMatch(/\{\w+\}/);
     }
+  });
+});
+
+describe("binary PDF 1.4 rendering", () => {
+  const ascii = (bytes: Uint8Array) => new TextDecoder("latin1").decode(bytes);
+
+  it("renders valid PDF 1.4 files for payment reminders and operating cost statements in every locale", () => {
+    for (const locale of SUPPORTED_LOCALES) {
+      const remPdf = renderTemplatePdf("payment-reminder", locale, data);
+      const remText = ascii(remPdf);
+      expect(remText.startsWith("%PDF-1.4\n"), locale).toBe(true);
+      expect(remText.trimEnd().endsWith("%%EOF"), locale).toBe(true);
+      expect(remText, locale).toContain("/BaseFont /Helvetica");
+      expect(remText, locale).toContain("/Encoding /WinAnsiEncoding");
+      expect(remText, locale).toContain("xref");
+      expect(remText, locale).toContain("startxref");
+
+      const stPdf = renderTemplatePdf("operating-cost-statement", locale, {
+        ...statement,
+        iban: "DE89370400440532013000",
+        senderAddress: ["Oak Road 1", "12345 Sampletown"],
+        section35a: { householdCents: 12_345n, craftsmanCents: 6_789n },
+      });
+      const stText = ascii(stPdf);
+      expect(stText.startsWith("%PDF-1.4\n"), locale).toBe(true);
+      expect(stText.trimEnd().endsWith("%%EOF"), locale).toBe(true);
+      // Euro sign encoded as WinAnsi octal \200.
+      expect(stText, locale).toContain("\\200");
+    }
+  });
+
+  it("paginates long tables across multiple A4 pages with exact xref offsets", () => {
+    const manyItems = Array.from({ length: 35 }, (_, i) => ({
+      dueDate: "2025-04-03",
+      description: `Monatsmiete Position ${i + 1} mit Umlauten äöü und Betrag`,
+      amountCents: 10_000n,
+    }));
+    const bytes = renderTemplatePdf("payment-reminder", "de", { ...data, items: manyItems });
+    const text = ascii(bytes);
+    const countMatch = /\/Count (\d+)/.exec(text);
+    expect(Number(countMatch?.[1])).toBeGreaterThanOrEqual(2);
+    expect(text).toContain("Seite 1 von 2");
+    expect(text).toContain("Seite 2 von 2");
+
+    // Verify startxref points directly to the xref table.
+    const startXref = Number(/startxref\n(\d+)\n%%EOF/.exec(text)?.[1]);
+    expect(ascii(bytes.subarray(startXref, startXref + 4))).toBe("xref");
   });
 });

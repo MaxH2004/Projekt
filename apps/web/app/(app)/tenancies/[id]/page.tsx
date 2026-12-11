@@ -116,6 +116,9 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
             </Field>
             <div className="form-actions">
               <button type="submit">{t("reminder.open")}</button>
+              <button type="submit" name="format" value="pdf" className="secondary">
+                {t("action.downloadPdf")}
+              </button>
             </div>
           </form>
         </section>
