@@ -16,7 +16,7 @@ Last full review: 2026-11-18 (second pass the same day).
 | Master data | API and interface for owners, properties (linked to owners), buildings, units with area history, rooms and co-ownership shares, persons, tenancies with rent changes (separating corrections from non-retroactive increases per L4), graduated steps (§ 557a BGB), indexed rent baseline and adjustment (§ 557b BGB), end and deletion, deposit (amount, where held, § 551 BGB 3× cap warning, deposit interest booked to 355000 per T5/L7), occupants over time, meters with plausible readings and meter replacement chains | — |
 | Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053 with batch booking splits and CSV with configurable column mapping) with suggested tenancies and booking as payment · bank reconciliation view comparing ledger account 180000 against imported statements · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Loan repayments split into interest and principal (no loan accounts in the chart yet) · payment reminder by e-mail |
 | Receipts | Port for document extraction · file storage (local disk or S3-compatible object storage) · receipt inbox for unassigned receipts uploaded ahead of time and attached once to an expense · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable once attached | Upload by app or e-mail forwarding · extraction with user confirmation · invoice tables |
-| Settlements | Engine core for operating costs with three hand-calculated cases · settlement per property from expenses, tenancies and paid advances, with preview, final storage with rule set, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Heating cost settlement (HeizkostenV) · CO2 cost split (CO2KostAufG) · consumption key from meter readings · sending · the simplifications in section 3 |
+| Settlements | Engine core for operating costs (including mid-period area/occupant changes and interim consumption), HeizkostenV (§§ 7, 8, 9, 12), CO2KostAufG 10-step residential split (§§ 5, 6, 9), and correction diffs with hand-calculated fixtures · settlement per property from expenses (by payment date or service period), tenancies, paid advances and metered consumption (across meter replacements), with preview, heating/CO2 preview, final storage with rule set, correction statements, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Sending · lawyer/manager review of fixtures · degree-day weighting (`Gradtagszahlen`) and commercial CO2 split (section 3) |
 | Documents and deadlines | Deadlines overview: settlements missing for the last two calendar years, tenancy ends and rent changes of the next six months · documents per property and tenancy (contract, correspondence, other) with upload, download and deletion · template system with payment reminder and operating cost statement in three languages as HTML and binary PDF 1.4 · payment reminder for the overdue items of a tenancy as a printable page or PDF download · sender and bank details of the organization on letters | Templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, maintenance, smoke detectors (need data that is not recorded) · reminders by e-mail |
 | Tax | Chart of accounts maps to the lines of the § 21 EStG statement · Anlage V export (JSON and CSV) with turn-of-year ±10 day rule (T2) and unrefunded tenant credit rule (T4 Proposal C) · § 35a EStG labour cost recording on expense lines, split in operating cost statements and separate annual report | Tax adviser review of the rules in `review-tax-adviser.md` (section 8) · depreciation entry (622100) |
 | Account and subscription | Registration, login, sessions, two-factor authentication with recovery codes, login lock, password and e-mail change, with interface · port for subscription billing | See section 2 · plans and prices · deleting an account and its data (retention duties for bookkeeping records need a decision) · importing an export |
@@ -58,24 +58,30 @@ sessions deleted at login and by `deleteExpiredSessions`.
 
 ## 3. Simplifications in what exists
 
-Settlement engine, details in `docs/domain-rules/operating-costs.md`:
+Settlement engine, details in `docs/domain-rules/operating-costs.md` and
+`docs/domain-rules/heating-and-co2.md`:
 
-- Statute texts were not read in the original; rules come from summaries.
+- BetrKV rules come from summaries; HeizkostenV and CO2KostAufG rules come
+  from official `gesetze-im-internet.de` texts (retrieved 2026-12-11). All
+  fixtures carry `"reviewed": false` until reviewed by a lawyer or manager.
 - Persons key: how a vacant unit counts must be passed in; no legal default.
-- Consumption is divided by days on tenant change, not by interim reading.
-- Area and number of persons are constant for the whole period.
 - Cable fees after 2024-06-30 are not blocked by the engine.
 - Raising advance payments (§ 560 BGB) is only a suggestion value.
-- Heating and hot water are only accepted as finished amounts per unit.
+- Heating base cost on mid-period tenant change uses calendar days; degree-day
+  tables (`Gradtagszahlen`, VDI 2067 / § 9b HeizkostenV) and commercial
+  non-residential CO2 splits (§ 8 CO2KostAufG) are not yet implemented.
 
 Settlement in the application, details in `docs/domain-rules/operating-costs.md`:
 
-- Costs count by payment date; expenses have no service period.
-- Heating and hot water costs and advances are left out of the settlement.
+- Costs count by payment date by default, or by optional expense line service
+  period when `costBasis = "service_period"` is chosen.
+- Heating and hot water costs can be previewed under HeizkostenV + CO2KostAufG
+  via `POST /settlements/heating-preview`; finalizing combined BetrKV +
+  HeizkostenV statements into one tenant letter is not wired yet.
 - A property is one settlement unit; costs cannot be split between buildings.
-- An area that changes within the period blocks the area key.
-- A final settlement can be cancelled and made again while nothing was paid
-  on it; there is no correction statement that shows the difference.
+- A final settlement can be cancelled while unpaid or superseded by a
+  correction statement (`POST /settlements/:id/correct`) that calculates and
+  charges only the net balance delta.
 
 Deadlines:
 
@@ -128,8 +134,8 @@ Rent charges and payments, details in `docs/domain-rules/rent-and-payments.md`:
   in cash.
 - Expense accounts are chosen by the user; there is no suggestion from vendor,
   text or BetrKV category, and no check that category and account fit.
-- An expense has no service period; the settlement will have to decide
-  whether costs count by payment date or by the period they cover.
+- Expense lines carry an optional service period; settlements default to
+  payment date and optionally filter by service period (`costBasis`).
 - Other bank bookings take one account per transaction; splitting a
   transaction over several accounts is not possible. A deposit booked to
   355000 is not linked to the tenancy (no deposit record yet).
@@ -160,7 +166,8 @@ Master data:
   replacements are linked via `replaced_meter_id` with final and initial
   readings so reading history stays continuous across swaps.
 - Persons per tenancy for a settlement are prefilled from the occupants at
-  the start of the period; changes within the period are not weighted.
+  the start of the period; when multiple `tenancy_occupants` segments cover the
+  period, person-days are weighted automatically across changes.
 
 Ledger and chart of accounts, details in `docs/domain-rules/chart-of-accounts.md`:
 

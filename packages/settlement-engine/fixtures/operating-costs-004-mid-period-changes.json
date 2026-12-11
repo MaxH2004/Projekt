@@ -1,0 +1,58 @@
+{
+  "title": "Mid-period floor area change, mid-period occupant count change, and interim meter reading consumption split",
+  "reviewed": false,
+  "reviewNote": "Invented case, calculated by hand by the developer. Not checked by a property manager or lawyer.",
+  "calculation": [
+    "Period 2026 has 365 days. Unit A stays 60.00 m2 all year (2,190,000 area-days). Unit B is 40.00 m2 Jan-Jun (181 days = 724,000) and 50.00 m2 Jul-Dec (184 days = 920,000). Total area-days = 3,834,000.",
+    "c1 insurance 1,000.00 by area-days: T1 2190000 (57120 rem 1920000), T2 724000 (18883 rem 2578000), T3 920000 (23995 rem 3170000). Two remaining cents go to T3 and T2 -> T1 57120, T2 18884, T3 23996.",
+    "c2 waste 731.50 by person-days: T1 2*181 + 3*184 = 914, T2 1*181 = 181, T3 2*184 = 368, total 1463 (exact 50 cents/person-day) -> T1 45700, T2 9050, T3 18400.",
+    "c3 water 500.00 by interim occupancy consumption (50 : 15 : 35 = 100): T1 25000, T2 7500, T3 17500.",
+    "Totals: T1 127820 (balance +27820, adv 10652), T2 35434 (balance +5434, adv 5955), T3 59896 (balance +19896, adv 9901). Landlord 0."
+  ],
+  "input": {
+    "period": { "from": "2026-01-01", "to": "2026-12-31" },
+    "vacancyPersons": 0,
+    "units": [
+      { "id": "A", "areaCentiSqm": "6000" },
+      {
+        "id": "B",
+        "areaCentiSqm": "4000",
+        "areaPeriods": [
+          { "from": "2026-01-01", "to": "2026-06-30", "areaCentiSqm": "4000" },
+          { "from": "2026-07-01", "to": null, "areaCentiSqm": "5000" }
+        ]
+      }
+    ],
+    "occupancies": [
+      {
+        "id": "T1",
+        "unitId": "A",
+        "from": "2025-01-01",
+        "to": null,
+        "persons": 2,
+        "personPeriods": [
+          { "from": "2026-01-01", "to": "2026-06-30", "persons": 2 },
+          { "from": "2026-07-01", "to": null, "persons": 3 }
+        ],
+        "advancesPaidCents": "100000"
+      },
+      { "id": "T2", "unitId": "B", "from": "2026-01-01", "to": "2026-06-30", "persons": 1, "advancesPaidCents": "30000" },
+      { "id": "T3", "unitId": "B", "from": "2026-07-01", "to": "2026-12-31", "persons": 2, "advancesPaidCents": "40000" }
+    ],
+    "costs": [
+      { "id": "c1", "category": "insurance", "amountCents": "100000", "key": "area" },
+      { "id": "c2", "category": "street_cleaning_waste", "amountCents": "73150", "key": "persons" },
+      { "id": "c3", "category": "water_supply", "amountCents": "50000", "key": "consumption", "consumptionByOccupancy": { "T1": "50", "T2": "15", "T3": "35" } }
+    ]
+  },
+  "expected": {
+    "periodDays": 365,
+    "deadline": "2027-12-31",
+    "statements": [
+      { "occupancyId": "T1", "days": 365, "shares": { "c1": "57120", "c2": "45700", "c3": "25000" }, "totalCents": "127820", "balanceCents": "27820", "suggestedMonthlyAdvanceCents": "10652" },
+      { "occupancyId": "T2", "days": 181, "shares": { "c1": "18884", "c2": "9050", "c3": "7500" }, "totalCents": "35434", "balanceCents": "5434", "suggestedMonthlyAdvanceCents": "5955" },
+      { "occupancyId": "T3", "days": 184, "shares": { "c1": "23996", "c2": "18400", "c3": "17500" }, "totalCents": "59896", "balanceCents": "19896", "suggestedMonthlyAdvanceCents": "9901" }
+    ],
+    "landlord": { "shares": { "c1": "0", "c2": "0", "c3": "0" }, "totalCents": "0" }
+  }
+}

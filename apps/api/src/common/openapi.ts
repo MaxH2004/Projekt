@@ -16,6 +16,7 @@ import {
   expenseInputSchema,
   expenseReverseSchema,
   graduatedStepsSchema,
+  heatingPreviewSchema,
   indexAdjustmentSchema,
   indexBaseSchema,
   localeChangeSchema,
@@ -132,6 +133,7 @@ const SCHEMAS: Record<string, z.ZodType> = {
   DocumentAttachInput: documentAttachSchema,
   SettlementConfig: settlementConfigSchema,
   SettlementFinalize: settlementFinalizeSchema,
+  HeatingPreviewInput: heatingPreviewSchema,
 };
 
 const uuidParam = (name = "id"): ParameterSpec => ({ name, in: "path", required: true, schema: { type: "string", format: "uuid" } });
@@ -255,9 +257,11 @@ const OPERATIONS: readonly OperationSpec[] = [
 
   // Settlements
   { method: "get", path: "/settlements", tag: "settlement", summary: "List operating cost settlements", params: [queryStr("propertyId")], responses: { "200": "Settlement summaries" } },
-  { method: "get", path: "/settlements/draft", tag: "settlement", summary: "Load settlement inputs for a property and period", params: [queryStr("propertyId", true), queryStr("from", true), queryStr("to", true)], responses: { "200": "Settlement draft" } },
+  { method: "get", path: "/settlements/draft", tag: "settlement", summary: "Load settlement inputs for a property and period", params: [queryStr("propertyId", true), queryStr("from", true), queryStr("to", true), queryStr("costBasis")], responses: { "200": "Settlement draft" } },
   { method: "post", path: "/settlements/preview", tag: "settlement", summary: "Preview settlement calculation without storing", bodySchema: "SettlementConfig", responses: { "200": "Settlement result", "422": "Missing area, keys or persons" } },
+  { method: "post", path: "/settlements/heating-preview", tag: "settlement", summary: "Preview heating and hot water settlement under HeizkostenV and CO2KostAufG", bodySchema: "HeatingPreviewInput", responses: { "200": "Heating settlement preview", "400": "Invalid heating configuration", "422": "Missing area or heating costs" } },
   { method: "post", path: "/settlements", tag: "settlement", summary: "Finalize and persist an operating cost settlement", bodySchema: "SettlementFinalize", responses: { "201": "Stored settlement", "409": "Overlapping settlement", "422": "Invalid settlement input" } },
+  { method: "post", path: "/settlements/{id}/correct", tag: "settlement", summary: "Create a correction settlement superseding an earlier finalized settlement", params: [uuidParam()], bodySchema: "SettlementFinalize", responses: { "201": "Correction settlement with balance deltas", "409": "Settlement already superseded or cancelled" } },
   { method: "post", path: "/settlements/{id}/cancel", tag: "settlement", summary: "Cancel an unpaid settlement", params: [uuidParam()], responses: { "200": "Cancelled settlement", "409": "Payments or refunds already exist" } },
   { method: "get", path: "/settlements/{id}", tag: "settlement", summary: "Get a stored settlement", params: [uuidParam()], responses: { "200": "Settlement", "404": "Not found" } },
 

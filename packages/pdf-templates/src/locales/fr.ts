@@ -43,6 +43,7 @@ export const fr: Catalog = {
   "statement.key.area": "Surface : {own} m² sur {total} m²",
   "statement.key.units": "Lots : {own} sur {total}",
   "statement.key.persons": "Jours-personnes : {own} sur {total}",
+  "statement.key.consumption": "Consommation : {own} sur {total}",
   "statement.key.direct": "affecté directement à votre lot",
   "statement.sum": "Total de vos charges",
   "statement.advances": "moins vos provisions versées",

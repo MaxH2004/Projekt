@@ -608,5 +608,9 @@
   "field.indexBaseCpi": "Indice de base (VPI)",
   "field.indexBaseDate": "Date de base",
   "field.currentCpi": "Indice actuel (VPI)",
-  "tenancies.applyIndexAdjustment": "Appliquer l'indexation"
+  "tenancies.applyIndexAdjustment": "Appliquer l'indexation",
+  "settlementKey.consumption": "Consommation (compteur)",
+  "settlements.supersededHint": "Ce décompte a été remplacé par un décompte rectificatif.",
+  "settlements.correctsHint": "Ceci est un décompte rectificatif.",
+  "settlements.previousLink": "Voir le décompte initial"
 }

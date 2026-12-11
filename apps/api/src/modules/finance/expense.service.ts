@@ -18,6 +18,8 @@ export interface ExpenseInput {
     operatingCostCategory?: OperatingCostCategoryKey | null;
     section35aHouseholdCents?: number;
     section35aCraftsmanCents?: number;
+    servicePeriodFrom?: string | null;
+    servicePeriodTo?: string | null;
   }[];
   /** Set when the expense books an imported outgoing bank transaction. */
   bankTransactionId?: string;
@@ -82,8 +84,8 @@ export class ExpenseService {
       ).rows[0]!.id;
       for (const l of input.lines) {
         await c.query(
-          `INSERT INTO expense_line (tenant_id, expense_id, account_id, property_id, amount_cents, operating_cost_category, section35a_household_cents, section35a_craftsman_cents)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          `INSERT INTO expense_line (tenant_id, expense_id, account_id, property_id, amount_cents, operating_cost_category, section35a_household_cents, section35a_craftsman_cents, service_period)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9::date IS NOT NULL THEN daterange($9::date, $10::date, '[]') ELSE NULL END)`,
           [
             tenantId,
             id,
@@ -93,6 +95,8 @@ export class ExpenseService {
             l.operatingCostCategory ?? null,
             l.section35aHouseholdCents ?? 0,
             l.section35aCraftsmanCents ?? 0,
+            l.servicePeriodFrom ?? null,
+            l.servicePeriodTo ?? null,
           ],
         );
       }
@@ -168,10 +172,12 @@ export class ExpenseService {
       await c.query<
         Omit<Expense, "amountCents" | "lines"> & {
           amountCents: string;
-          lines: (Omit<Expense["lines"][number], "amountCents" | "section35aHouseholdCents" | "section35aCraftsmanCents"> & {
+          lines: (Omit<Expense["lines"][number], "amountCents" | "section35aHouseholdCents" | "section35aCraftsmanCents" | "servicePeriodFrom" | "servicePeriodTo"> & {
             amountCents: string;
             section35aHouseholdCents: string;
             section35aCraftsmanCents: string;
+            servicePeriodFrom: string | null;
+            servicePeriodTo: string | null;
           })[];
         }
       >(
@@ -180,7 +186,9 @@ export class ExpenseService {
                 (SELECT jsonb_agg(jsonb_build_object('accountCode', a.code, 'propertyId', l.property_id, 'amountCents', l.amount_cents::text,
                                                      'operatingCostCategory', l.operating_cost_category,
                                                      'section35aHouseholdCents', l.section35a_household_cents::text,
-                                                     'section35aCraftsmanCents', l.section35a_craftsman_cents::text) ORDER BY a.code, l.amount_cents, l.id)
+                                                     'section35aCraftsmanCents', l.section35a_craftsman_cents::text,
+                                                     'servicePeriodFrom', lower(l.service_period)::text,
+                                                     'servicePeriodTo', (upper(l.service_period) - 1)::text) ORDER BY a.code, l.amount_cents, l.id)
                  FROM expense_line l JOIN account a ON a.id = l.account_id WHERE l.expense_id = e.id) AS lines
          FROM expense e WHERE ${where} ORDER BY e.paid_on, e.created_at, e.id`,
         params,
@@ -190,10 +198,13 @@ export class ExpenseService {
       ...row,
       amountCents: Number(row.amountCents),
       lines: row.lines.map((l) => ({
-        ...l,
+        accountCode: l.accountCode,
+        propertyId: l.propertyId,
         amountCents: Number(l.amountCents),
+        operatingCostCategory: l.operatingCostCategory,
         section35aHouseholdCents: Number(l.section35aHouseholdCents),
         section35aCraftsmanCents: Number(l.section35aCraftsmanCents),
+        ...(l.servicePeriodFrom && l.servicePeriodTo ? { servicePeriodFrom: l.servicePeriodFrom, servicePeriodTo: l.servicePeriodTo } : {}),
       })),
     }));
   }

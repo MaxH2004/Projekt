@@ -240,9 +240,15 @@ export const expenseLineSchema = z
     section35aHouseholdCents: centsSchema.default(0),
     /** Optional labour share qualifying for § 35a (3) EStG (craftsman services). */
     section35aCraftsmanCents: centsSchema.default(0),
+    /** Optional service period covered by this expense line (for service-period settlement). */
+    servicePeriodFrom: isoDateSchema.nullish(),
+    servicePeriodTo: isoDateSchema.nullish(),
   })
   .refine((line) => line.section35aHouseholdCents + line.section35aCraftsmanCents <= line.amountCents, {
     path: ["section35aHouseholdCents"],
+  })
+  .refine((line) => Boolean(line.servicePeriodFrom) === Boolean(line.servicePeriodTo) && (!line.servicePeriodFrom || line.servicePeriodFrom <= line.servicePeriodTo!), {
+    path: ["servicePeriodTo"],
   });
 
 const expenseDetails = {
@@ -269,6 +275,8 @@ export interface ExpenseLine {
   readonly operatingCostCategory: OperatingCostCategoryKey | null;
   readonly section35aHouseholdCents: number;
   readonly section35aCraftsmanCents: number;
+  readonly servicePeriodFrom?: string;
+  readonly servicePeriodTo?: string;
 }
 
 export interface Expense {

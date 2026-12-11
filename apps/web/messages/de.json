@@ -608,5 +608,9 @@
   "field.indexBaseCpi": "Basis-VPI",
   "field.indexBaseDate": "Basisdatum",
   "field.currentCpi": "Aktueller VPI",
-  "tenancies.applyIndexAdjustment": "Indexanpassung anwenden"
+  "tenancies.applyIndexAdjustment": "Indexanpassung anwenden",
+  "settlementKey.consumption": "Verbrauch (Zähler)",
+  "settlements.supersededHint": "Diese Abrechnung wurde durch eine Korrekturabrechnung ersetzt.",
+  "settlements.correctsHint": "Dies ist eine Korrekturabrechnung.",
+  "settlements.previousLink": "Ursprüngliche Abrechnung ansehen"
 }

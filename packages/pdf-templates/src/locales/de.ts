@@ -45,6 +45,7 @@ export const de = {
   "statement.key.area": "Wohnfläche: {own} m² von {total} m²",
   "statement.key.units": "Einheiten: {own} von {total}",
   "statement.key.persons": "Personentage: {own} von {total}",
+  "statement.key.consumption": "Verbrauch: {own} von {total}",
   "statement.key.direct": "direkt Ihrer Einheit zugeordnet",
   "statement.sum": "Summe Ihrer Kosten",
   "statement.advances": "abzüglich Ihrer Vorauszahlungen",

@@ -55,6 +55,8 @@ export function operatingCostStatement(tr: Translator, data: OperatingCostStatem
         return tr.t("statement.key.units", { own: line.ownWeight, total: line.totalWeight });
       case "persons":
         return tr.t("statement.key.persons", { own: tr.decimal(line.ownWeight, 0), total: tr.decimal(line.totalWeight, 0) });
+      case "consumption":
+        return tr.t("statement.key.consumption", { own: tr.decimal(line.ownWeight / 1000, 3), total: tr.decimal(line.totalWeight / 1000, 3) });
       case "direct":
         return tr.t("statement.key.direct");
     }

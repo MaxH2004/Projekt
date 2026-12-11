@@ -1,0 +1,330 @@
+import { allocate } from "./allocation.js";
+import { splitByOccupancy } from "./occupancy.js";
+import { addMonths, daysInclusive, overlapDays, toDayNumber, type IsoDate, type Period } from "./period.js";
+import { splitCo2Costs, type Co2Restriction, type Co2SplitResult } from "./rules/de/co2-cost-split.js";
+import { resolveRuleSet } from "./rules/index.js";
+
+/**
+ * Heating and hot water cost settlement according to HeizkostenV §§ 7, 8, 9, 12
+ * and CO2KostAufG §§ 5, 6, 9. See docs/domain-rules/heating-and-co2.md.
+ */
+
+export type CombinedSeparationInput =
+  | {
+      readonly method: "heat_meter";
+      /** Total heat energy supplied in kWh (or Wh; any consistent unit). */
+      readonly totalHeatKwh: bigint;
+      /** Heat energy measured by the hot water heat meter in the same unit. */
+      readonly hotWaterHeatKwh: bigint;
+    }
+  | {
+      readonly method: "volume_formula";
+      /** Total heat energy supplied in kWh. */
+      readonly totalHeatKwh: bigint;
+      /** Hot water volume V in milli-m³ (1 m³ = 1000). */
+      readonly hotWaterVolumeM3Milli: bigint;
+      /** Measured average hot water temperature tw in °C (§ 9 (2) defaults to 60 °C). */
+      readonly hotWaterTempC?: number;
+    }
+  | {
+      readonly method: "area_formula";
+      /** Total heat energy supplied in kWh. */
+      readonly totalHeatKwh: bigint;
+      /** Total living area in centi-m² (1 m² = 100); § 9 (2) sentence 4 uses 32 kWh/m². */
+      readonly totalAreaCentiSqm: bigint;
+    };
+
+export interface CombinedSeparationResult {
+  readonly heatingCostCents: bigint;
+  readonly hotWaterCostCents: bigint;
+  /** Heat energy attributed to hot water in Wh (milli-kWh). */
+  readonly hotWaterHeatWh: bigint;
+  /** Heat energy attributed to space heating in Wh (milli-kWh). */
+  readonly heatingHeatWh: bigint;
+}
+
+/**
+ * Separates combined heating and hot water costs under § 9 HeizkostenV.
+ * Exact scaled integer arithmetic (Wh = 1000 × kWh).
+ */
+export function separateCombinedHeat(totalCostCents: bigint, input: CombinedSeparationInput): CombinedSeparationResult {
+  if (totalCostCents < 0n) throw new RangeError("totalCostCents must not be negative");
+  if (input.totalHeatKwh <= 0n) throw new RangeError("totalHeatKwh must be positive");
+  const totalWh = input.totalHeatKwh * 1000n;
+
+  let hotWaterWh: bigint;
+  if (input.method === "heat_meter") {
+    if (input.hotWaterHeatKwh < 0n) throw new RangeError("hotWaterHeatKwh must not be negative");
+    hotWaterWh = input.hotWaterHeatKwh * 1000n;
+  } else if (input.method === "volume_formula") {
+    if (input.hotWaterVolumeM3Milli < 0n) throw new RangeError("hotWaterVolumeM3Milli must not be negative");
+    const tw = input.hotWaterTempC ?? 60;
+    if (!Number.isFinite(tw) || tw <= 10 || tw > 100) throw new RangeError("hotWaterTempC must be between 11 and 100 °C");
+    // Q = 2.5 * V * (tw - 10) kWh -> in Wh: 2.5 * V_milli * (tw - 10) = (5 * V_milli * (tw - 10)) / 2.
+    const deltaTempTenths = BigInt(Math.round((tw - 10) * 10));
+    hotWaterWh = (input.hotWaterVolumeM3Milli * deltaTempTenths * 5n) / 20n;
+  } else {
+    if (input.totalAreaCentiSqm <= 0n) throw new RangeError("totalAreaCentiSqm must be positive");
+    // Q = 32 kWh/m² * A = 32 * (areaCentiSqm / 100) kWh = 320 * areaCentiSqm Wh.
+    hotWaterWh = input.totalAreaCentiSqm * 320n;
+  }
+
+  if (hotWaterWh > totalWh) hotWaterWh = totalWh;
+  const heatingWh = totalWh - hotWaterWh;
+  const [heatingCostCents, hotWaterCostCents] = allocate(totalCostCents, [heatingWh, hotWaterWh]);
+  return { heatingCostCents: heatingCostCents!, hotWaterCostCents: hotWaterCostCents!, hotWaterHeatWh: hotWaterWh, heatingHeatWh: heatingWh };
+}
+
+export type HeatingReductionPercent = 0 | 3 | 6 | 15;
+
+export interface HeatingUnit {
+  readonly id: string;
+  readonly areaCentiSqm: bigint;
+}
+
+export interface HeatingOccupancy {
+  readonly id: string;
+  readonly unitId: string;
+  readonly from: IsoDate;
+  readonly to: IsoDate | null;
+  readonly advancesPaidCents: bigint;
+  /** Optional § 12 (1) HeizkostenV tenant reduction right (0, 3, 6 or 15%). */
+  readonly reductionPercent?: HeatingReductionPercent;
+}
+
+export interface HeatingCostInput {
+  readonly period: Period;
+  readonly units: readonly HeatingUnit[];
+  readonly occupancies: readonly HeatingOccupancy[];
+  /** Separate space heating costs (in cents), if not using a combined system. */
+  readonly heatingCostCents?: bigint;
+  /** Separate hot water costs (in cents), if not using a combined system. */
+  readonly hotWaterCostCents?: bigint;
+  /** Combined heating + hot water costs (in cents), separated via `combinedSeparation`. */
+  readonly combinedCostCents?: bigint;
+  readonly combinedSeparation?: CombinedSeparationInput;
+  /** 50..70% consumption share under § 7 (1) HeizkostenV. */
+  readonly heatingConsumptionSharePercent: number;
+  /** 50..70% consumption share under § 8 (1) HeizkostenV. */
+  readonly hotWaterConsumptionSharePercent?: number;
+  /** § 7 (1) sentence 2 HeizkostenV: mandatory 70/30 when building fails 1994 insulation standard. */
+  readonly pre1994UninsulatedOilGas?: boolean;
+  /** Metered heating consumption per unit or per occupancy (for interim move-out readings). */
+  readonly heatingConsumptionByUnit?: Readonly<Record<string, bigint>>;
+  readonly heatingConsumptionByOccupancy?: Readonly<Record<string, bigint>>;
+  /** Metered hot water consumption per unit or per occupancy. */
+  readonly hotWaterConsumptionByUnit?: Readonly<Record<string, bigint>>;
+  readonly hotWaterConsumptionByOccupancy?: Readonly<Record<string, bigint>>;
+  /** Optional CO2KostAufG inputs; landlord share is deducted before allocating tenant costs. */
+  readonly co2?: {
+    readonly co2CostCents: bigint;
+    readonly totalCo2Grams: bigint;
+    readonly restriction?: Co2Restriction;
+  };
+}
+
+export interface HeatingStatement {
+  readonly occupancyId: string;
+  readonly unitId: string;
+  readonly days: number;
+  readonly heatingBaseCents: bigint;
+  readonly heatingConsumptionCents: bigint;
+  readonly hotWaterBaseCents: bigint;
+  readonly hotWaterConsumptionCents: bigint;
+  /** § 12 HeizkostenV reduction credited back to tenant (borne by landlord). */
+  readonly reductionCents: bigint;
+  readonly totalCents: bigint;
+  readonly advancesPaidCents: bigint;
+  readonly balanceCents: bigint;
+}
+
+export interface HeatingCostResult {
+  readonly ruleSetId: string;
+  readonly periodDays: number;
+  readonly deadline: IsoDate;
+  readonly heatingTotalCents: bigint;
+  readonly hotWaterTotalCents: bigint;
+  readonly co2: Co2SplitResult | null;
+  readonly statements: readonly HeatingStatement[];
+  readonly landlord: {
+    readonly co2ShareCents: bigint;
+    readonly vacancyCents: bigint;
+    readonly reductionCents: bigint;
+    readonly totalCents: bigint;
+  };
+}
+
+function validateConsumptionPercent(value: number, label: string, mandatory70 = false): void {
+  if (!Number.isInteger(value) || value < 50 || value > 70) {
+    throw new RangeError(`${label} must be an integer between 50 and 70 (§§ 7, 8 HeizkostenV)`);
+  }
+  if (mandatory70 && value !== 70) {
+    throw new RangeError(`${label} must be 70% for pre-1994 uninsulated oil/gas buildings (§ 7 (1) sentence 2 HeizkostenV)`);
+  }
+}
+
+export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
+  const { period, units } = input;
+  const periodDays = daysInclusive(period);
+  if (toDayNumber(period.to) >= toDayNumber(addMonths(period.from, 12))) {
+    throw new RangeError("A settlement period must not be longer than twelve months");
+  }
+  if (units.length === 0) throw new RangeError("A heating settlement needs at least one unit");
+  const totalAreaCentiSqm = units.reduce((sum, u) => {
+    if (u.areaCentiSqm <= 0n) throw new RangeError(`Unit ${u.id} requires positive living area`);
+    return sum + u.areaCentiSqm;
+  }, 0n);
+
+  validateConsumptionPercent(input.heatingConsumptionSharePercent, "heatingConsumptionSharePercent", input.pre1994UninsulatedOilGas);
+  const hwPct = input.hotWaterConsumptionSharePercent ?? input.heatingConsumptionSharePercent;
+  validateConsumptionPercent(hwPct, "hotWaterConsumptionSharePercent", false);
+
+  const occupancies = input.occupancies.filter((o) => overlapDays(period, o) > 0);
+  const byUnit = new Map(units.map((u) => [u.id, occupancies.filter((o) => o.unitId === u.id)]));
+  const daysOf = new Map(occupancies.map((o) => [o.id, overlapDays(period, o)]));
+
+  const co2Result = input.co2
+    ? splitCo2Costs({
+        co2CostCents: input.co2.co2CostCents,
+        totalCo2Grams: input.co2.totalCo2Grams,
+        totalAreaCentiSqm,
+        restriction: input.co2.restriction,
+      })
+    : null;
+  const co2Landlord = co2Result?.landlordShareCents ?? 0n;
+
+  let heatingTotalCents: bigint;
+  let hotWaterTotalCents: bigint;
+  if (input.combinedCostCents !== undefined) {
+    if (!input.combinedSeparation) throw new RangeError("combinedSeparation is required when combinedCostCents is provided");
+    if (co2Landlord > input.combinedCostCents) throw new RangeError("CO2 landlord share exceeds combinedCostCents");
+    const allocable = input.combinedCostCents - co2Landlord;
+    const sep = separateCombinedHeat(allocable, input.combinedSeparation);
+    heatingTotalCents = sep.heatingCostCents;
+    hotWaterTotalCents = sep.hotWaterCostCents;
+  } else {
+    const rawHeat = input.heatingCostCents ?? 0n;
+    const rawHw = input.hotWaterCostCents ?? 0n;
+    if (rawHeat < 0n || rawHw < 0n) throw new RangeError("Heating/hot water costs must not be negative");
+    if (co2Landlord > rawHeat + rawHw) throw new RangeError("CO2 landlord share exceeds total heating and hot water costs");
+    // Deduct landlord CO2 share proportionally from heating and hot water when separate.
+    if (co2Landlord > 0n && rawHeat + rawHw > 0n) {
+      const [dedHeat, dedHw] = allocate(co2Landlord, [rawHeat, rawHw]);
+      heatingTotalCents = rawHeat - dedHeat!;
+      hotWaterTotalCents = rawHw - dedHw!;
+    } else {
+      heatingTotalCents = rawHeat;
+      hotWaterTotalCents = rawHw;
+    }
+  }
+
+  const distributeCost = (
+    total: bigint,
+    consumptionPct: number,
+    byUnitConsumption: Readonly<Record<string, bigint>> | undefined,
+    byOccConsumption: Readonly<Record<string, bigint>> | undefined,
+    label: string,
+  ): { base: Map<string, bigint>; cons: Map<string, bigint>; vacancy: bigint } => {
+    const base = new Map<string, bigint>(occupancies.map((o) => [o.id, 0n]));
+    const cons = new Map<string, bigint>(occupancies.map((o) => [o.id, 0n]));
+    if (total === 0n) return { base, cons, vacancy: 0n };
+
+    const [consPool, basePool] = allocate(total, [BigInt(consumptionPct), BigInt(100 - consumptionPct)]);
+    let vacancy = 0n;
+
+    // 1. Base share (30–50%) by living area, split across unit occupancies by days.
+    const unitBaseShares = allocate(basePool!, units.map((u) => u.areaCentiSqm));
+    units.forEach((u, idx) => {
+      const split = splitByOccupancy(unitBaseShares[idx]!, period, byUnit.get(u.id)!);
+      for (const s of split.shares) base.set(s.id, s.amountCents);
+      vacancy += split.vacancy.amountCents;
+    });
+
+    // 2. Consumption share (50–70%) by interim occupancy readings or unit readings.
+    if (byOccConsumption) {
+      const weights = occupancies.map((o) => {
+        const v = byOccConsumption[o.id];
+        if (v === undefined || v < 0n) throw new RangeError(`${label}: missing consumption for occupancy ${o.id}`);
+        return v;
+      });
+      if (weights.every((w) => w === 0n)) throw new RangeError(`${label}: all consumption weights are zero`);
+      const shares = allocate(consPool!, weights);
+      occupancies.forEach((o, idx) => cons.set(o.id, shares[idx]!));
+    } else if (byUnitConsumption) {
+      const weights = units.map((u) => {
+        const v = byUnitConsumption[u.id];
+        if (v === undefined || v < 0n) throw new RangeError(`${label}: missing consumption for unit ${u.id}`);
+        return v;
+      });
+      if (weights.every((w) => w === 0n)) throw new RangeError(`${label}: all consumption weights are zero`);
+      const unitShares = allocate(consPool!, weights);
+      units.forEach((u, idx) => {
+        const split = splitByOccupancy(unitShares[idx]!, period, byUnit.get(u.id)!);
+        for (const s of split.shares) cons.set(s.id, s.amountCents);
+        vacancy += split.vacancy.amountCents;
+      });
+    } else {
+      throw new RangeError(`${label}: consumption readings by occupancy or unit are required`);
+    }
+
+    return { base, cons, vacancy };
+  };
+
+  const heatDist = distributeCost(
+    heatingTotalCents,
+    input.heatingConsumptionSharePercent,
+    input.heatingConsumptionByUnit,
+    input.heatingConsumptionByOccupancy,
+    "heating",
+  );
+  const hwDist = distributeCost(
+    hotWaterTotalCents,
+    hwPct,
+    input.hotWaterConsumptionByUnit,
+    input.hotWaterConsumptionByOccupancy,
+    "hotWater",
+  );
+
+  let landlordReduction = 0n;
+  const statements = occupancies.map((o): HeatingStatement => {
+    const heatingBaseCents = heatDist.base.get(o.id) ?? 0n;
+    const heatingConsumptionCents = heatDist.cons.get(o.id) ?? 0n;
+    const hotWaterBaseCents = hwDist.base.get(o.id) ?? 0n;
+    const hotWaterConsumptionCents = hwDist.cons.get(o.id) ?? 0n;
+    const gross = heatingBaseCents + heatingConsumptionCents + hotWaterBaseCents + hotWaterConsumptionCents;
+    const redPct = o.reductionPercent ?? 0;
+    const reductionCents = redPct > 0 ? (gross * BigInt(redPct) * 2n + 100n) / 200n : 0n;
+    landlordReduction += reductionCents;
+    const totalCents = gross - reductionCents;
+    return {
+      occupancyId: o.id,
+      unitId: o.unitId,
+      days: daysOf.get(o.id)!,
+      heatingBaseCents,
+      heatingConsumptionCents,
+      hotWaterBaseCents,
+      hotWaterConsumptionCents,
+      reductionCents,
+      totalCents,
+      advancesPaidCents: o.advancesPaidCents,
+      balanceCents: totalCents - o.advancesPaidCents,
+    };
+  });
+
+  const vacancyCents = heatDist.vacancy + hwDist.vacancy;
+  return {
+    ruleSetId: resolveRuleSet("DE", period.from).id,
+    periodDays,
+    deadline: addMonths(period.to, 12),
+    heatingTotalCents,
+    hotWaterTotalCents,
+    co2: co2Result,
+    statements,
+    landlord: {
+      co2ShareCents: co2Landlord,
+      vacancyCents,
+      reductionCents: landlordReduction,
+      totalCents: co2Landlord + vacancyCents + landlordReduction,
+    },
+  };
+}

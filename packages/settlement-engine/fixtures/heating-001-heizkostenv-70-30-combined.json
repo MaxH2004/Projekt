@@ -1,0 +1,56 @@
+{
+  "title": "Combined heating and hot water (§ 9 HeizkostenV formula), 70/30 split, interim readings and CO2KostAufG Tier 5",
+  "reviewed": false,
+  "reviewNote": "Invented case calculated by hand from HeizkostenV §§ 7, 8, 9 and CO2KostAufG §§ 5, 6. Not reviewed by a property manager or lawyer.",
+  "calculation": [
+    "Period 2026: 365 days. Units A (60.00 m2) and B (40.00 m2), total 100.00 m2.",
+    "T1 in A all year (365 days); T2 in B 2026-01-01..2026-06-30 (181 days); T3 in B 2026-07-01..2026-12-31 (184 days).",
+    "Combined cost 2500.00 EUR includes 500.00 EUR CO2 cost for 3000 kg CO2 -> 30.0 kg/m2/a -> Tier 5: 40% landlord (200.00 EUR), 60% tenant (300.00 EUR).",
+    "Net allocable combined cost = 2500.00 - 200.00 = 2300.00 EUR.",
+    "§ 9 (2) sentence 2 formula: V = 40 m3, tw = 60 C -> Q_ww = 2.5 * 40 * (60 - 10) = 5000 kWh out of Q_total = 25000 kWh (20% hot water, 80% heating).",
+    "Heating cost = 1840.00 EUR (30% base = 552.00, 70% consumption = 1288.00).",
+    "  Heating base: A 331.20 (T1), B 220.80 -> T2 22080*181/365 = 10949 (rem 95), T3 22080*184/365 = 11131 (rem 270).",
+    "  Heating consumption (interim readings 6000 : 2500 : 1500): T1 772.80, T2 322.00, T3 193.20.",
+    "Hot water cost = 460.00 EUR (30% base = 138.00, 70% consumption = 322.00).",
+    "  Hot water base: A 82.80 (T1), B 55.20 -> T2 5520*181/365 = 2737 (rem 115), T3 5520*184/365 = 2783 (rem 250).",
+    "  Hot water consumption (20 : 10 : 10): T1 161.00, T2 80.50, T3 80.50.",
+    "Totals: T1 1347.80 (balance +147.80), T2 539.36 (balance +139.36), T3 412.84 (balance +12.84), Landlord 200.00 (CO2). Sum = 2500.00 EUR."
+  ],
+  "input": {
+    "period": { "from": "2026-01-01", "to": "2026-12-31" },
+    "units": [
+      { "id": "A", "areaCentiSqm": "6000" },
+      { "id": "B", "areaCentiSqm": "4000" }
+    ],
+    "occupancies": [
+      { "id": "T1", "unitId": "A", "from": "2025-01-01", "to": null, "advancesPaidCents": "120000" },
+      { "id": "T2", "unitId": "B", "from": "2026-01-01", "to": "2026-06-30", "advancesPaidCents": "40000" },
+      { "id": "T3", "unitId": "B", "from": "2026-07-01", "to": "2026-12-31", "advancesPaidCents": "40000" }
+    ],
+    "combinedCostCents": "250000",
+    "combinedSeparation": {
+      "method": "volume_formula",
+      "totalHeatKwh": "25000",
+      "hotWaterVolumeM3Milli": "40000",
+      "hotWaterTempC": 60
+    },
+    "heatingConsumptionSharePercent": 70,
+    "hotWaterConsumptionSharePercent": 70,
+    "pre1994UninsulatedOilGas": true,
+    "heatingConsumptionByOccupancy": { "T1": "6000", "T2": "2500", "T3": "1500" },
+    "hotWaterConsumptionByOccupancy": { "T1": "20000", "T2": "10000", "T3": "10000" },
+    "co2": { "co2CostCents": "50000", "totalCo2Grams": "3000000" }
+  },
+  "expected": {
+    "heatingTotalCents": "184000",
+    "hotWaterTotalCents": "46000",
+    "co2LandlordShareCents": "20000",
+    "co2TenantShareCents": "30000",
+    "statements": [
+      { "occupancyId": "T1", "heatingBaseCents": "33120", "heatingConsumptionCents": "77280", "hotWaterBaseCents": "8280", "hotWaterConsumptionCents": "16100", "reductionCents": "0", "totalCents": "134780", "balanceCents": "14780" },
+      { "occupancyId": "T2", "heatingBaseCents": "10949", "heatingConsumptionCents": "32200", "hotWaterBaseCents": "2737", "hotWaterConsumptionCents": "8050", "reductionCents": "0", "totalCents": "53936", "balanceCents": "13936" },
+      { "occupancyId": "T3", "heatingBaseCents": "11131", "heatingConsumptionCents": "19320", "hotWaterBaseCents": "2783", "hotWaterConsumptionCents": "8050", "reductionCents": "0", "totalCents": "41284", "balanceCents": "1284" }
+    ],
+    "landlordTotalCents": "20000"
+  }
+}

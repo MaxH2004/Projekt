@@ -608,5 +608,9 @@
   "field.indexBaseCpi": "IPC base (VPI)",
   "field.indexBaseDate": "Fecha base",
   "field.currentCpi": "IPC actual (VPI)",
-  "tenancies.applyIndexAdjustment": "Aplicar ajuste por índice"
+  "tenancies.applyIndexAdjustment": "Aplicar ajuste por índice",
+  "settlementKey.consumption": "Consumo (contador)",
+  "settlements.supersededHint": "Esta liquidación ha sido sustituida por una liquidación rectificativa.",
+  "settlements.correctsHint": "Esta es una liquidación rectificativa.",
+  "settlements.previousLink": "Ver liquidación anterior"
 }

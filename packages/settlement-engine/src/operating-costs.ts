@@ -41,10 +41,25 @@ const HEATING_CATEGORIES: readonly OperatingCostCategory[] = ["heating", "hot_wa
  */
 export type AllocationKey = "area" | "units" | "persons" | "consumption" | "direct";
 
-export interface SettlementUnit {
-  readonly id: string;
+export interface AreaPeriod {
+  readonly from: IsoDate;
+  readonly to: IsoDate | null;
   /** Floor area in hundredths of a square metre. */
   readonly areaCentiSqm: bigint;
+}
+
+export interface SettlementUnit {
+  readonly id: string;
+  /** Floor area in hundredths of a square metre (used when `areaPeriods` is not supplied). */
+  readonly areaCentiSqm: bigint;
+  /** Optional time-versioned floor area segments when area changes mid-period. */
+  readonly areaPeriods?: readonly AreaPeriod[];
+}
+
+export interface PersonPeriod {
+  readonly from: IsoDate;
+  readonly to: IsoDate | null;
+  readonly persons: number;
 }
 
 export interface SettlementOccupancy {
@@ -53,8 +68,10 @@ export interface SettlementOccupancy {
   readonly unitId: string;
   readonly from: IsoDate;
   readonly to: IsoDate | null;
-  /** Persons living in the unit; used by the `persons` key. */
+  /** Persons living in the unit; used by the `persons` key when `personPeriods` is omitted. */
   readonly persons: number;
+  /** Optional time-versioned occupant counts when household size changes mid-period. */
+  readonly personPeriods?: readonly PersonPeriod[];
   /** Advance payments made for the settlement period. */
   readonly advancesPaidCents: bigint;
 }
@@ -67,6 +84,10 @@ export interface CostItem {
   readonly key: AllocationKey;
   /** For `consumption`: metered consumption per unit id, in the meter's smallest unit. */
   readonly consumptionByUnit?: Readonly<Record<string, bigint>>;
+  /** For `consumption` with interim move-out readings: metered consumption per occupancy id. */
+  readonly consumptionByOccupancy?: Readonly<Record<string, bigint>>;
+  /** Optional vacant-period consumption when `consumptionByOccupancy` is used. */
+  readonly vacancyConsumption?: bigint;
   /** For `direct`: the unit that bears the cost. */
   readonly directUnitId?: string;
 }
@@ -159,10 +180,33 @@ export function settleOperatingCosts(input: OperatingCostInput): OperatingCostRe
 
     if (cost.key === "persons") {
       const weights = [
-        ...occupancies.map((o) => BigInt(o.persons) * BigInt(daysOf.get(o.id)!)),
+        ...occupancies.map((o) => occupancyPersonDays(period, o)),
         ...units.map((u) => BigInt(input.vacancyPersons) * BigInt(vacantDays.get(u.id)!)),
       ];
       const shares = allocateOrExplain(cost, weights);
+      occupancies.forEach((o, i) => add(o.id, shares[i]!));
+      landlordShare = shares.slice(occupancies.length).reduce((a, b) => a + b, 0n);
+    } else if (cost.key === "consumption" && cost.consumptionByOccupancy) {
+      const occWeights = occupancies.map((o) => {
+        const value = cost.consumptionByOccupancy![o.id];
+        if (value === undefined) throw new RangeError(`Cost ${cost.id} has no consumption for occupancy ${o.id}`);
+        return value;
+      });
+      const vacWeight = cost.vacancyConsumption ?? 0n;
+      const shares = allocateOrExplain(cost, [...occWeights, vacWeight]);
+      occupancies.forEach((o, i) => add(o.id, shares[i]!));
+      landlordShare = shares[occupancies.length]!;
+    } else if (cost.key === "area" && units.some((u) => u.areaPeriods && u.areaPeriods.length > 0)) {
+      const occWeights = occupancies.map((o) => {
+        const u = units.find((unit) => unit.id === o.unitId)!;
+        return areaDaysForRange(period, o, u, cost.id);
+      });
+      const unitVacantWeights = units.map((u) => {
+        const unitTotal = areaDaysForRange(period, period, u, cost.id);
+        const unitOccSum = byUnit.get(u.id)!.reduce((sum, o) => sum + areaDaysForRange(period, o, u, cost.id), 0n);
+        return unitTotal - unitOccSum;
+      });
+      const shares = allocateOrExplain(cost, [...occWeights, ...unitVacantWeights]);
       occupancies.forEach((o, i) => add(o.id, shares[i]!));
       landlordShare = shares.slice(occupancies.length).reduce((a, b) => a + b, 0n);
     } else {
@@ -235,6 +279,58 @@ function allocateOrExplain(cost: CostItem, weights: readonly bigint[]): bigint[]
     throw new RangeError(`Cost ${cost.id} cannot be spread by "${cost.key}": all weights are zero`);
   }
   return allocate(cost.amountCents, weights);
+}
+
+function intersectRange(a: Period, b: { from: IsoDate; to: IsoDate | null }): Period | null {
+  const start = Math.max(toDayNumber(a.from), toDayNumber(b.from));
+  const end = Math.min(toDayNumber(a.to), b.to === null ? Infinity : toDayNumber(b.to));
+  if (end < start) return null;
+  const from = start === toDayNumber(a.from) ? a.from : b.from;
+  const to = end === toDayNumber(a.to) ? a.to : b.to!;
+  return { from, to };
+}
+
+function occupancyPersonDays(period: Period, o: SettlementOccupancy): bigint {
+  const active = intersectRange(period, o);
+  if (!active) return 0n;
+  if (!o.personPeriods || o.personPeriods.length === 0) {
+    return BigInt(o.persons) * BigInt(daysInclusive(active));
+  }
+  let covered = 0;
+  let sum = 0n;
+  for (const seg of o.personPeriods) {
+    if (!Number.isInteger(seg.persons) || seg.persons < 0) throw new RangeError(`Tenancy ${o.id} has invalid person period count`);
+    const days = overlapDays(active, seg);
+    covered += days;
+    sum += BigInt(seg.persons) * BigInt(days);
+  }
+  const activeDays = daysInclusive(active);
+  if (covered !== activeDays) {
+    throw new RangeError(`Tenancy ${o.id} personPeriods cover ${covered} of ${activeDays} active days`);
+  }
+  return sum;
+}
+
+function areaDaysForRange(period: Period, target: { from: IsoDate; to: IsoDate | null }, unit: SettlementUnit, costId: string): bigint {
+  const active = intersectRange(period, target);
+  if (!active) return 0n;
+  const activeDays = daysInclusive(active);
+  if (!unit.areaPeriods || unit.areaPeriods.length === 0) {
+    if (unit.areaCentiSqm <= 0n) throw new RangeError(`Unit ${unit.id} has no area, needed for cost ${costId}`);
+    return unit.areaCentiSqm * BigInt(activeDays);
+  }
+  let covered = 0;
+  let sum = 0n;
+  for (const seg of unit.areaPeriods) {
+    if (seg.areaCentiSqm <= 0n) throw new RangeError(`Unit ${unit.id} has non-positive area segment, needed for cost ${costId}`);
+    const days = overlapDays(active, seg);
+    covered += days;
+    sum += seg.areaCentiSqm * BigInt(days);
+  }
+  if (covered !== activeDays) {
+    throw new RangeError(`Unit ${unit.id} areaPeriods cover ${covered} of ${activeDays} days, needed for cost ${costId}`);
+  }
+  return sum;
 }
 
 /** Share projected to a full period, divided by twelve, rounded half up; never negative. */
