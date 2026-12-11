@@ -63,7 +63,13 @@ export interface SettlementDraft {
     readonly advancesPaidCents: number;
   }[];
   /** Allocable costs per category: expense lines of the property paid in the period. */
-  readonly costs: readonly { readonly category: OperatingCostCategoryKey; readonly amountCents: number; readonly lineCount: number }[];
+  readonly costs: readonly {
+    readonly category: OperatingCostCategoryKey;
+    readonly amountCents: number;
+    readonly lineCount: number;
+    readonly section35aHouseholdCents?: number;
+    readonly section35aCraftsmanCents?: number;
+  }[];
   /** Heating and hot water costs paid in the period, left out of this settlement. */
   readonly excluded: readonly { readonly category: OperatingCostCategoryKey; readonly amountCents: number }[];
 }
@@ -89,11 +95,19 @@ export interface SettlementResult {
     readonly tenancyId: string;
     readonly unitId: string;
     readonly days: number;
-    readonly lines: readonly { readonly category: OperatingCostCategoryKey; readonly shareCents: number; readonly basis: ShareBasis }[];
+    readonly lines: readonly {
+      readonly category: OperatingCostCategoryKey;
+      readonly shareCents: number;
+      readonly basis: ShareBasis;
+      readonly section35aHouseholdCents?: number;
+      readonly section35aCraftsmanCents?: number;
+    }[];
     readonly totalCents: number;
     readonly advancesPaidCents: number;
     /** Positive: the tenant owes it. Negative: the tenant gets it back. */
     readonly balanceCents: number;
+    /** Tenant share of § 35a EStG labour costs split by the same keys as the underlying operating costs. */
+    readonly section35a?: { readonly householdCents: number; readonly craftsmanCents: number };
   }[];
   /** Shares of vacant units and days, borne by the landlord. */
   readonly landlordCents: number;

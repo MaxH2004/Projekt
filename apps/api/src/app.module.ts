@@ -11,9 +11,10 @@ import { MeteringModule } from "./modules/metering/index.js";
 import { OrganizationModule } from "./modules/organization/index.js";
 import { PropertyModule } from "./modules/property/index.js";
 import { SettlementModule } from "./modules/settlement/index.js";
+import { TaxModule } from "./modules/tax/index.js";
 import { TenancyModule } from "./modules/tenancy/index.js";
 
 @Module({
-  imports: [ConfigModule, DatabaseModule, HealthModule, IdentityModule, PropertyModule, TenancyModule, MeteringModule, FinanceModule, BankingModule, SettlementModule, OrganizationModule, DocumentsModule, DeadlinesModule],
+  imports: [ConfigModule, DatabaseModule, HealthModule, IdentityModule, PropertyModule, TenancyModule, MeteringModule, FinanceModule, BankingModule, SettlementModule, OrganizationModule, DocumentsModule, DeadlinesModule, TaxModule],
 })
 export class AppModule {}

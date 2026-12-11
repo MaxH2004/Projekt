@@ -34,6 +34,8 @@ export interface OperatingCostStatementData {
   /** Positive: the tenant pays. Negative: the tenant gets it back. */
   readonly balanceCents: bigint;
   readonly dueDate: string;
+  /** Optional tenant share of § 35a EStG labour costs included in the settled expenses. */
+  readonly section35a?: { readonly householdCents: bigint; readonly craftsmanCents: bigint };
 }
 
 /**
@@ -78,6 +80,21 @@ export function operatingCostStatement(tr: Translator, data: OperatingCostStatem
         ? html`<p><strong>${tr.t("statement.refund", { amount: tr.money(-data.balanceCents) })}</strong></p>`
         : html`<p><strong>${tr.t("statement.even")}</strong></p>`;
 
+  const section35aRows = [
+    data.section35a && data.section35a.householdCents > 0n
+      ? html`<tr><td>${tr.t("statement.section35a.household")}</td><td class="amount">${tr.money(data.section35a.householdCents)}</td></tr>`
+      : null,
+    data.section35a && data.section35a.craftsmanCents > 0n
+      ? html`<tr><td>${tr.t("statement.section35a.craftsman")}</td><td class="amount">${tr.money(data.section35a.craftsmanCents)}</td></tr>`
+      : null,
+  ].filter((r): r is NonNullable<typeof r> => r !== null);
+  const section35aBlock =
+    section35aRows.length > 0
+      ? html`<h2>${tr.t("statement.section35a.title")}</h2>
+<p>${tr.t("statement.section35a.intro")}</p>
+<table><tbody>${section35aRows}</tbody></table>`
+      : html``;
+
   return letterLayout(
     tr,
     title,
@@ -99,6 +116,7 @@ ${partYear ? html`<p>${tr.t("statement.partYear", { days: data.days, periodDays:
 </tfoot>
 </table>
 ${balance}
+${section35aBlock}
 <p>${tr.t("statement.heating")}</p>
 <p>${tr.t("statement.inspection")}</p>
 <p>${tr.t("statement.closing")}<br>${data.senderName}</p>`,

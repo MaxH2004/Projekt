@@ -47,6 +47,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     advancesPaidCents: BigInt(statement.advancesPaidCents),
     balanceCents: BigInt(statement.balanceCents),
     dueDate: settlement.dueDate,
+    ...(statement.section35a
+      ? { section35a: { householdCents: BigInt(statement.section35a.householdCents), craftsmanCents: BigInt(statement.section35a.craftsmanCents) } }
+      : {}),
   });
   return new Response(body, { headers: LETTER_HEADERS });
 }

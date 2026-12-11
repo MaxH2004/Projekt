@@ -236,6 +236,11 @@ const OPERATIONS: readonly OperationSpec[] = [
 
   // Deadlines
   { method: "get", path: "/deadlines", tag: "deadlines", summary: "Upcoming and overdue statutory/contract deadlines", params: [queryStr("today")], responses: { "200": "Deadlines" } },
+
+  // Tax (§ 21 EStG / Anlage V and § 35a EStG)
+  { method: "get", path: "/tax/anlage-v", tag: "tax", summary: "Anlage V (§ 21 EStG) summary and itemized entries per property", params: [queryStr("year", true), queryStr("propertyId")], responses: { "200": "Anlage V report" } },
+  { method: "get", path: "/tax/anlage-v/csv", tag: "tax", summary: "Anlage V export as UTF-8 semicolon CSV", params: [queryStr("year", true), queryStr("propertyId")], responses: { "200": "CSV download" } },
+  { method: "get", path: "/tax/section-35a", tag: "tax", summary: "Separate reporting of § 35a EStG labour costs and tenant shares", params: [queryStr("year", true), queryStr("propertyId")], responses: { "200": "Section 35a report" } },
 ];
 
 /** Builds the OpenAPI 3.1.0 description of the API from the shared contracts. */

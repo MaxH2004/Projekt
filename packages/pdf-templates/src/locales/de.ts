@@ -54,6 +54,10 @@ export const de = {
   "statement.refund": "Ihr Guthaben von {amount} erstatten wir Ihnen.",
   "statement.even": "Ihre Vorauszahlungen decken die Kosten genau.",
   "statement.heating": "Die Kosten für Heizung und Warmwasser sind nicht Teil dieser Abrechnung.",
+  "statement.section35a.title": "Bescheinigung nach § 35a EStG",
+  "statement.section35a.intro": "In den abgerechneten Betriebskosten sind folgende anteilige Lohnkosten enthalten:",
+  "statement.section35a.household": "Haushaltsnahe Dienstleistungen (§ 35a Abs. 2 EStG)",
+  "statement.section35a.craftsman": "Handwerkerleistungen (§ 35a Abs. 3 EStG)",
   "statement.inspection": "Die Rechnungen und Belege können Sie nach Absprache bei uns einsehen.",
   "statement.closing": "Mit freundlichen Grüßen",
 } as const;

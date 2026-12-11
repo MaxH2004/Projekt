@@ -162,13 +162,21 @@ export const OPERATING_COST_CATEGORY_KEYS = [
 ] as const;
 export type OperatingCostCategoryKey = (typeof OPERATING_COST_CATEGORY_KEYS)[number];
 
-export const expenseLineSchema = z.object({
-  accountCode: z.string().regex(/^\d{6}$/),
-  propertyId: idSchema,
-  amountCents: positiveCents,
-  /** Set when the line may go into an operating cost settlement. */
-  operatingCostCategory: z.enum(OPERATING_COST_CATEGORY_KEYS).nullish(),
-});
+export const expenseLineSchema = z
+  .object({
+    accountCode: z.string().regex(/^\d{6}$/),
+    propertyId: idSchema,
+    amountCents: positiveCents,
+    /** Set when the line may go into an operating cost settlement. */
+    operatingCostCategory: z.enum(OPERATING_COST_CATEGORY_KEYS).nullish(),
+    /** Optional labour share qualifying for § 35a (2) EStG (household-related services). */
+    section35aHouseholdCents: centsSchema.default(0),
+    /** Optional labour share qualifying for § 35a (3) EStG (craftsman services). */
+    section35aCraftsmanCents: centsSchema.default(0),
+  })
+  .refine((line) => line.section35aHouseholdCents + line.section35aCraftsmanCents <= line.amountCents, {
+    path: ["section35aHouseholdCents"],
+  });
 
 const expenseDetails = {
   vendor: z.string().trim().min(1).max(200).nullish(),
@@ -192,6 +200,8 @@ export interface ExpenseLine {
   readonly propertyId: string;
   readonly amountCents: number;
   readonly operatingCostCategory: OperatingCostCategoryKey | null;
+  readonly section35aHouseholdCents: number;
+  readonly section35aCraftsmanCents: number;
 }
 
 export interface Expense {

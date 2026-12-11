@@ -155,6 +155,8 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
         propertyId: f.text(`propertyId_${i}`),
         amountCents: f.money(`amount_${i}`),
         operatingCostCategory: f.optionalText(`category_${i}`),
+        section35aHouseholdCents: f.optionalMoney(`section35aHousehold_${i}`),
+        section35aCraftsmanCents: f.optionalMoney(`section35aCraftsman_${i}`),
       });
     }
     const expense = await api<Expense>("POST", "/expenses", {

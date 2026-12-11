@@ -150,4 +150,17 @@ describe("operating cost statement", () => {
       expect(out, locale).not.toMatch(/\{\w+\}/);
     }
   });
+
+  it("shows § 35a EStG labour cost shares when present and omits them otherwise", () => {
+    expect(render("de")).not.toContain("§ 35a EStG");
+    const out = render("de", { ...statement, section35a: { householdCents: 12_345n, craftsmanCents: 6_789n } });
+    expect(out).toContain("Bescheinigung nach § 35a EStG");
+    expect(out).toContain("Haushaltsnahe Dienstleistungen (§ 35a Abs. 2 EStG)");
+    expect(out).toContain("123,45 €");
+    expect(out).toContain("Handwerkerleistungen (§ 35a Abs. 3 EStG)");
+    expect(out).toContain("67,89 €");
+    for (const locale of SUPPORTED_LOCALES) {
+      expect(render(locale, { ...statement, section35a: { householdCents: 100n, craftsmanCents: 200n } }), locale).not.toMatch(/\{\w+\}/);
+    }
+  });
 });

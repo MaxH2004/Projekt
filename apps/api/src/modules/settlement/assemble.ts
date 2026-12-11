@@ -15,7 +15,12 @@ export interface SettlementData {
     readonly advancesPaidCents: bigint;
   }[];
   /** Allocable costs per category, heating already left out. */
-  readonly costs: readonly { readonly category: OperatingCostCategoryKey; readonly amountCents: bigint }[];
+  readonly costs: readonly {
+    readonly category: OperatingCostCategoryKey;
+    readonly amountCents: bigint;
+    readonly section35aHouseholdCents?: bigint;
+    readonly section35aCraftsmanCents?: bigint;
+  }[];
 }
 
 /**
@@ -81,6 +86,20 @@ export function settle(data: SettlementData, config: SettlementConfig): { input:
 
   const engine = settleOperatingCosts(input);
 
+  // Split § 35a EStG labour costs using the exact same keys and rounding rules as the underlying operating costs.
+  const section35aCosts: CostItem[] = [];
+  for (const dataCost of data.costs) {
+    const costItem = costs.find((c) => c.category === dataCost.category)!;
+    if ((dataCost.section35aHouseholdCents ?? 0n) > 0n) {
+      section35aCosts.push({ ...costItem, id: `${dataCost.category}::household`, amountCents: dataCost.section35aHouseholdCents! });
+    }
+    if ((dataCost.section35aCraftsmanCents ?? 0n) > 0n) {
+      section35aCosts.push({ ...costItem, id: `${dataCost.category}::craftsman`, amountCents: dataCost.section35aCraftsmanCents! });
+    }
+  }
+  const section35aResult = section35aCosts.length > 0 ? settleOperatingCosts({ ...input, costs: section35aCosts }) : null;
+  const section35aByTenancy = new Map(section35aResult?.statements.map((st) => [st.occupancyId, st]) ?? []);
+
   const basis = (cost: CostItem, tenancy: (typeof tenancies)[number]): ShareBasis => {
     const days = daysOf.get(tenancy.id)!;
     const unit = data.units.find((u) => u.id === tenancy.unitId)!;
@@ -108,18 +127,33 @@ export function settle(data: SettlementData, config: SettlementConfig): { input:
     })),
     statements: engine.statements.map((s) => {
       const tenancy = tenancies.find((t) => t.id === s.occupancyId)!;
+      const s35 = section35aByTenancy.get(s.occupancyId);
+      const s35Share = (category: OperatingCostCategoryKey, kind: "household" | "craftsman") =>
+        Number(s35?.lines.find((l) => l.costId === `${category}::${kind}`)?.shareCents ?? 0n);
+      let householdTotal = 0;
+      let craftsmanTotal = 0;
+      const lines = s.lines.map((l) => {
+        const hh = s35Share(l.category, "household");
+        const cr = s35Share(l.category, "craftsman");
+        householdTotal += hh;
+        craftsmanTotal += cr;
+        return {
+          category: l.category,
+          shareCents: Number(l.shareCents),
+          basis: basis(costs.find((c) => c.id === l.costId)!, tenancy),
+          ...(hh > 0 ? { section35aHouseholdCents: hh } : {}),
+          ...(cr > 0 ? { section35aCraftsmanCents: cr } : {}),
+        };
+      });
       return {
         tenancyId: s.occupancyId,
         unitId: s.unitId,
         days: s.days,
-        lines: s.lines.map((l) => ({
-          category: l.category,
-          shareCents: Number(l.shareCents),
-          basis: basis(costs.find((c) => c.id === l.costId)!, tenancy),
-        })),
+        lines,
         totalCents: Number(s.totalCents),
         advancesPaidCents: Number(s.advancesPaidCents),
         balanceCents: Number(s.balanceCents),
+        ...(householdTotal > 0 || craftsmanTotal > 0 ? { section35a: { householdCents: householdTotal, craftsmanCents: craftsmanTotal } } : {}),
       };
     }),
     landlordCents: Number(engine.landlord.totalCents),

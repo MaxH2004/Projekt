@@ -347,6 +347,12 @@ h3 {
   margin: 0.15rem 0 0;
 }
 
+.tax-block + .tax-block {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
 .cockpit-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);

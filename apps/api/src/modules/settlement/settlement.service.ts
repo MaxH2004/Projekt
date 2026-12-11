@@ -17,7 +17,13 @@ import { settle, type SettlementData } from "./assemble.js";
 interface Loaded extends SettlementData {
   readonly units: { id: string; label: string; areaCentiSqm: number | null }[];
   readonly tenancies: (SettlementData["tenancies"][number] & { tenantCount: number })[];
-  readonly costs: { category: OperatingCostCategoryKey; amountCents: bigint; lineCount: number }[];
+  readonly costs: {
+    category: OperatingCostCategoryKey;
+    amountCents: bigint;
+    lineCount: number;
+    section35aHouseholdCents: bigint;
+    section35aCraftsmanCents: bigint;
+  }[];
   readonly excluded: { category: OperatingCostCategoryKey; amountCents: bigint }[];
 }
 
@@ -42,7 +48,13 @@ export class SettlementService {
         tenancies: data.tenancies
           .filter((t) => overlapDays(period, t) > 0)
           .map((t) => ({ id: t.id, unitId: t.unitId, days: overlapDays(period, t), tenantCount: t.tenantCount, advancesPaidCents: Number(t.advancesPaidCents) })),
-        costs: data.costs.map((cost) => ({ category: cost.category, amountCents: Number(cost.amountCents), lineCount: cost.lineCount })),
+        costs: data.costs.map((cost) => ({
+          category: cost.category,
+          amountCents: Number(cost.amountCents),
+          lineCount: cost.lineCount,
+          ...(cost.section35aHouseholdCents > 0n ? { section35aHouseholdCents: Number(cost.section35aHouseholdCents) } : {}),
+          ...(cost.section35aCraftsmanCents > 0n ? { section35aCraftsmanCents: Number(cost.section35aCraftsmanCents) } : {}),
+        })),
         excluded: data.excluded.map((cost) => ({ category: cost.category, amountCents: Number(cost.amountCents) })),
       };
     });
@@ -177,8 +189,9 @@ export class SettlementService {
     ).rows.map((t) => ({ id: t.id, unitId: t.unitId, from: t.from, to: t.to, tenantCount: t.tenantCount, advancesPaidCents: BigInt(t.advances) }));
     // Costs: expense lines of the property with a category, paid in the period, not reversed.
     const sums = (
-      await c.query<{ category: OperatingCostCategoryKey; amount: string; lines: number }>(
-        `SELECT l.operating_cost_category AS category, sum(l.amount_cents)::text AS amount, count(*)::int AS lines
+      await c.query<{ category: OperatingCostCategoryKey; amount: string; lines: number; hh: string; cr: string }>(
+        `SELECT l.operating_cost_category AS category, sum(l.amount_cents)::text AS amount, count(*)::int AS lines,
+                sum(l.section35a_household_cents)::text AS hh, sum(l.section35a_craftsman_cents)::text AS cr
          FROM expense_line l JOIN expense e ON e.id = l.expense_id
          WHERE l.property_id = $1 AND l.operating_cost_category IS NOT NULL
            AND e.reversal_entry_id IS NULL AND e.paid_on BETWEEN $2::date AND $3::date
@@ -192,7 +205,15 @@ export class SettlementService {
       to,
       units,
       tenancies,
-      costs: sums.filter((s) => !heating(s.category)).map((s) => ({ category: s.category, amountCents: BigInt(s.amount), lineCount: s.lines })),
+      costs: sums
+        .filter((s) => !heating(s.category))
+        .map((s) => ({
+          category: s.category,
+          amountCents: BigInt(s.amount),
+          lineCount: s.lines,
+          section35aHouseholdCents: BigInt(s.hh),
+          section35aCraftsmanCents: BigInt(s.cr),
+        })),
       excluded: sums.filter((s) => heating(s.category)).map((s) => ({ category: s.category, amountCents: BigInt(s.amount) })),
     };
   }

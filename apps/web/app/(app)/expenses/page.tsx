@@ -57,6 +57,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                 property: t("field.property"),
                 amount: t("field.amount"),
                 category: t("field.operatingCostCategory"),
+                section35aHousehold: t("field.section35aHousehold"),
+                section35aCraftsman: t("field.section35aCraftsman"),
                 chooseAccount: t("expenses.chooseAccount"),
                 add: t("expenses.addLine"),
                 remove: t("expenses.removeLine"),
@@ -111,6 +113,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                         <div key={i}>
                           {account ? accountName(t, account) : l.accountCode}
                           {l.operatingCostCategory ? <span className="badge">{t(`category.${l.operatingCostCategory}`)}</span> : null}
+                          {l.section35aHouseholdCents > 0 ? (
+                            <span className="badge">{t("expenses.section35aHouseholdTag", { amount: formatMoney(l.section35aHouseholdCents, locale) })}</span>
+                          ) : null}
+                          {l.section35aCraftsmanCents > 0 ? (
+                            <span className="badge">{t("expenses.section35aCraftsmanTag", { amount: formatMoney(l.section35aCraftsmanCents, locale) })}</span>
+                          ) : null}
                         </div>
                       );
                     })}

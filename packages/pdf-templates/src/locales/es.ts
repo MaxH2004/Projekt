@@ -52,6 +52,10 @@ export const es: Catalog = {
   "statement.refund": "Le reembolsaremos el saldo de {amount}.",
   "statement.even": "Sus anticipos cubren exactamente los gastos.",
   "statement.heating": "Los gastos de calefacción y agua caliente no forman parte de esta liquidación.",
+  "statement.section35a.title": "Certificado conforme al § 35a EStG",
+  "statement.section35a.intro": "Los gastos liquidados incluyen las siguientes partes de mano de obra:",
+  "statement.section35a.household": "Servicios domésticos (§ 35a ap. 2 EStG)",
+  "statement.section35a.craftsman": "Trabajos de mantenimiento y oficios (§ 35a ap. 3 EStG)",
   "statement.inspection": "Puede consultar las facturas y justificantes previa cita.",
   "statement.closing": "Atentamente",
 };

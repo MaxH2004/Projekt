@@ -52,6 +52,10 @@ export const fr: Catalog = {
   "statement.refund": "Nous vous remboursons le solde de {amount}.",
   "statement.even": "Vos provisions couvrent exactement les charges.",
   "statement.heating": "Les frais de chauffage et d'eau chaude ne font pas partie de ce décompte.",
+  "statement.section35a.title": "Attestation au titre du § 35a EStG",
+  "statement.section35a.intro": "Les charges décomptées comprennent les parts de main-d'œuvre suivantes :",
+  "statement.section35a.household": "Services à la personne (§ 35a al. 2 EStG)",
+  "statement.section35a.craftsman": "Travaux d'artisanat (§ 35a al. 3 EStG)",
   "statement.inspection": "Vous pouvez consulter les factures et justificatifs sur rendez-vous.",
   "statement.closing": "Cordialement",
 };
