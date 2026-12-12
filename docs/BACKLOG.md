@@ -307,3 +307,64 @@ Recorded in `docs/adr/0002-identity-and-data-access.md`:
 From the product plan: tenant portal, several users per organization,
 condominium (WEG) management, full professional accounting, native mobile
 app. The data model keeps room for them; nothing is built.
+
+## 10. Bugs
+
+Found during end-to-end UI testing on `staging.flataro.com` (2026-12-12):
+
+- **Audit log (`/account/audit`) shows untranslated entity keys and raw DB
+  column names:** `Was` mixes German labels with raw identifiers (`document ·
+  angelegt`, `document · gelöscht`, `tenancy_occupants · angelegt`), and
+  `Geänderte Felder` prints raw column names (`deposit_held, deposit_cents`)
+  instead of translated field labels. Creation entries (e.g. initial chart of
+  accounts rows) leave `Geänderte Felder` blank, making identical rows
+  indistinguishable.
+- **Unit edit submit button mislabeled (`Umbenennen`) on `/properties/[id]`:**
+  Expanding `Bearbeiten` on a unit exposes `Bezeichnung`, `Nutzung`, `Zimmer`,
+  and `Miteigentumsanteil (Zähler / Nenner)`, but the save button is still
+  labeled `Umbenennen` instead of `Speichern`.
+- **Generic validation banner without per-field error indicators (`/persons`,
+  `/account`):** Submitting empty required fields, an invalid e-mail on
+  `/persons`, or an invalid IBAN checksum on `/account` only shows the generic
+  banner `"Bitte prüfen Sie die markierten Eingaben."` without marking the
+  offending field or displaying a field-specific reason.
+- **Settlement `PDF herunterladen` action clipped on `/settlements/[id]`:**
+  Inside the `Abrechnungen je Mietverhältnis` table, the `PDF herunterladen`
+  link overflows past the right edge of its card and is clipped (`"PDF h…"`).
+- **Expenses table overflows horizontally when expanding actions (`/expenses`):**
+  Expanding `Belege (1)` or `Stornieren` inside the narrow rightmost action
+  column overflows the card horizontally (scrollbar, clipped helper text, and
+  truncated file input `"K…hlt"`).
+- **Person inline edit form squeezed into rightmost table cell (`/persons`):**
+  Clicking `Bearbeiten` on a person row renders the full vertical edit form
+  inside the narrow action `<td>` instead of spanning the row, leaving large
+  blank space under `NAME`, `E-MAIL-ADRESSE`, and `TELEFON`.
+- **Compact top navigation clips rightmost items (~850 px CSS width, global):**
+  At medium/scaled viewport widths (~850 px CSS width), the horizontal
+  `Hauptnavigation` strip clips `Abrechnung`, `Auswertung`, and `Fristen`
+  off-screen to the right behind a browser scrollbar.
+- **Form grid vertical misalignment whenever a sibling field has helper text
+  (global):** Multi-column form rows shift controls without `<p>` helper text
+  downward relative to siblings with helper text (observed on `/persons`,
+  `/properties/[id]`, `/meters/[id]`, `/tenancies`, `/expenses`, and
+  `/account`). In `/expenses`, 2-line wrapping `<select>` labels in `Position`
+  rows also misalign `Betrag` and `Position entfernen`.
+- **Native `<input type="file">` label truncation (global):** Narrow form
+  columns truncate Chromium's native file-input text to `"Keine …wählt"` on
+  `/properties/[id]`, `/bank`, and `/expenses`.
+- **Dashboard 5-card KPI grid and screen-reader currency name (`/`):** The 5th
+  KPI card (`Ungebuchte Bankumsätze`) wraps onto a second row in the 4-column
+  grid, leaving 3 empty cells inside the outer border; the two Euro KPI links
+  expose `"00 € …"` instead of `"0,00 € …"` as their accessible name.
+- **Person creation form keeps irrelevant fields enabled for selected `Art`
+  (`/persons`):** Switching `Art` to `Firma` leaves `Vorname` and `Nachname`
+  visible and enabled (and vice versa `Firma` remains active for
+  `Privatperson`), relying only on helper text.
+- **Minor formatting and branding inconsistencies:**
+  - `/reports`: zero expenses render as `-0,00 €` (negative zero), and the
+    `Jahr` input label is `sr-only`.
+  - `/account/export`: downloaded JSON file is still named
+    `hausverwaltung-export-YYYY-MM-DD.json` instead of using the `flataro`
+    brand name.
+  - `/bank`: in `Bankabgleich`, the `EINGELESENE UMSÄTZE` header sits tight
+    against `IBAN` and the IBAN wraps across two lines.
