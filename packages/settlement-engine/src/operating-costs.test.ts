@@ -10,9 +10,26 @@ interface Fixture {
   input: {
     period: { from: string; to: string };
     vacancyPersons: number;
-    units: { id: string; areaCentiSqm: string }[];
-    occupancies: { id: string; unitId: string; from: string; to: string | null; persons: number; advancesPaidCents: string }[];
-    costs: (Omit<CostItem, "amountCents" | "consumptionByUnit"> & { amountCents: string; consumptionByUnit?: Record<string, string> })[];
+    units: {
+      id: string;
+      areaCentiSqm: string;
+      areaPeriods?: { from: string; to: string | null; areaCentiSqm: string }[];
+    }[];
+    occupancies: {
+      id: string;
+      unitId: string;
+      from: string;
+      to: string | null;
+      persons: number;
+      personPeriods?: { from: string; to: string | null; persons: number }[];
+      advancesPaidCents: string;
+    }[];
+    costs: (Omit<CostItem, "amountCents" | "consumptionByUnit" | "consumptionByOccupancy" | "vacancyConsumption"> & {
+      amountCents: string;
+      consumptionByUnit?: Record<string, string>;
+      consumptionByOccupancy?: Record<string, string>;
+      vacancyConsumption?: string;
+    })[];
   };
   expected: {
     periodDays: number;
@@ -27,12 +44,21 @@ function toInput(fixture: Fixture): OperatingCostInput {
   return {
     period: input.period,
     vacancyPersons: input.vacancyPersons,
-    units: input.units.map((u) => ({ id: u.id, areaCentiSqm: BigInt(u.areaCentiSqm) })),
-    occupancies: input.occupancies.map((o) => ({ ...o, advancesPaidCents: BigInt(o.advancesPaidCents) })),
-    costs: input.costs.map((c) => ({
+    units: input.units.map((u) => ({
+      id: u.id,
+      areaCentiSqm: BigInt(u.areaCentiSqm),
+      ...(u.areaPeriods ? { areaPeriods: u.areaPeriods.map((p) => ({ ...p, areaCentiSqm: BigInt(p.areaCentiSqm) })) } : {}),
+    })),
+    occupancies: input.occupancies.map((o) => ({
+      ...o,
+      advancesPaidCents: BigInt(o.advancesPaidCents),
+    })),
+    costs: input.costs.map(({ vacancyConsumption, ...c }) => ({
       ...c,
       amountCents: BigInt(c.amountCents),
       consumptionByUnit: c.consumptionByUnit && Object.fromEntries(Object.entries(c.consumptionByUnit).map(([k, v]) => [k, BigInt(v)])),
+      consumptionByOccupancy: c.consumptionByOccupancy && Object.fromEntries(Object.entries(c.consumptionByOccupancy).map(([k, v]) => [k, BigInt(v)])),
+      ...(vacancyConsumption !== undefined ? { vacancyConsumption: BigInt(vacancyConsumption) } : {}),
     })),
   };
 }

@@ -1,0 +1,67 @@
+{
+  "title": "CO2KostAufG 10-tier boundary values, commercial rounding and § 9 restrictions",
+  "reviewed": false,
+  "reviewNote": "Invented cases calculated by hand from CO2KostAufG §§ 5, 6, 9 and Annex (gesetze-im-internet.de, retrieved 2026-12-11). Not reviewed by a property manager or lawyer.",
+  "cases": [
+    {
+      "name": "Tier 1 upper edge: 11.9 kg/m2/a -> 0% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "1190000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 119, "tier": 1, "landlordPercent": 0, "tenantPercent": 100, "landlordShareCents": "0", "tenantShareCents": "10000" }
+    },
+    {
+      "name": "Tier 2 lower edge: 12.0 kg/m2/a -> 10% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "1200000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 120, "tier": 2, "landlordPercent": 10, "tenantPercent": 90, "landlordShareCents": "1000", "tenantShareCents": "9000" }
+    },
+    {
+      "name": "Commercial rounding half-up: 16.95 kg/m2/a rounds to 17.0 -> Tier 3 (20% landlord)",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "1695000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 170, "tier": 3, "landlordPercent": 20, "tenantPercent": 80, "landlordShareCents": "2000", "tenantShareCents": "8000" }
+    },
+    {
+      "name": "Tier 4: 24.5 kg/m2/a -> 30% landlord",
+      "input": { "co2CostCents": "33333", "totalCo2Grams": "2450000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 245, "tier": 4, "landlordPercent": 30, "tenantPercent": 70, "landlordShareCents": "10000", "tenantShareCents": "23333" }
+    },
+    {
+      "name": "Tier 5: 30.0 kg/m2/a -> 40% landlord",
+      "input": { "co2CostCents": "50000", "totalCo2Grams": "3000000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 300, "tier": 5, "landlordPercent": 40, "tenantPercent": 60, "landlordShareCents": "20000", "tenantShareCents": "30000" }
+    },
+    {
+      "name": "Tier 6: 35.0 kg/m2/a -> 50% landlord",
+      "input": { "co2CostCents": "10001", "totalCo2Grams": "3500000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 350, "tier": 6, "landlordPercent": 50, "tenantPercent": 50, "landlordShareCents": "5001", "tenantShareCents": "5000" }
+    },
+    {
+      "name": "Tier 7: 40.0 kg/m2/a -> 60% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "4000000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 400, "tier": 7, "landlordPercent": 60, "tenantPercent": 40, "landlordShareCents": "6000", "tenantShareCents": "4000" }
+    },
+    {
+      "name": "Tier 8: 45.0 kg/m2/a -> 70% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "4500000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 450, "tier": 8, "landlordPercent": 70, "tenantPercent": 30, "landlordShareCents": "7000", "tenantShareCents": "3000" }
+    },
+    {
+      "name": "Tier 9 upper edge: 51.94 kg/m2/a rounds to 51.9 -> 80% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "5194000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 519, "tier": 9, "landlordPercent": 80, "tenantPercent": 20, "landlordShareCents": "8000", "tenantShareCents": "2000" }
+    },
+    {
+      "name": "Tier 10 lower edge: 51.95 kg/m2/a rounds to 52.0 -> 95% landlord",
+      "input": { "co2CostCents": "10000", "totalCo2Grams": "5195000", "totalAreaCentiSqm": "10000" },
+      "expected": { "emissionTenthKgPerSqm": 520, "tier": 10, "landlordPercent": 95, "tenantPercent": 5, "landlordShareCents": "9500", "tenantShareCents": "500" }
+    },
+    {
+      "name": "§ 9 restriction half: Tier 10 (95%) halved to 47.5% landlord",
+      "input": { "co2CostCents": "20000", "totalCo2Grams": "5500000", "totalAreaCentiSqm": "10000", "restriction": "half" },
+      "expected": { "emissionTenthKgPerSqm": 550, "tier": 10, "landlordPercent": 47.5, "tenantPercent": 52.5, "landlordShareCents": "9500", "tenantShareCents": "10500" }
+    },
+    {
+      "name": "§ 9 restriction exempt: 0% landlord",
+      "input": { "co2CostCents": "20000", "totalCo2Grams": "5500000", "totalAreaCentiSqm": "10000", "restriction": "exempt" },
+      "expected": { "emissionTenthKgPerSqm": 550, "tier": 10, "landlordPercent": 0, "tenantPercent": 100, "landlordShareCents": "0", "tenantShareCents": "20000" }
+    }
+  ]
+}

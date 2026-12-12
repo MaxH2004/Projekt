@@ -36,6 +36,13 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
         {t("settlements.finalizedOn", { date: formatDate(settlement.createdAt.slice(0, 10), locale) })} · {t("settlements.deadline", { date: formatDate(result.deadline, locale) })}
       </p>
       {settlement.cancelled ? <p className="card callout">{t("settlements.cancelledHint")}</p> : null}
+      {settlement.superseded ? <p className="card callout">{t("settlements.supersededHint")}</p> : null}
+      {settlement.correctsSettlementId ? (
+        <p className="card callout">
+          {t("settlements.correctsHint")}{" "}
+          <Link href={`/settlements/${settlement.correctsSettlementId}`}>{t("settlements.previousLink")}</Link>
+        </p>
+      ) : null}
       <section className="card">
         <h2>{t("settlements.statements")}</h2>
         <table>
@@ -62,6 +69,9 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
                 <td className="actions">
                   <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}`} target="_blank" rel="noopener">
                     {t("settlements.openStatement")}
+                  </a>{" "}
+                  <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}?format=pdf`} className="button secondary-btn">
+                    {t("action.downloadPdf")}
                   </a>
                   {s.balanceCents < 0 && !settlement.cancelled ? (
                     settlement.refundIds[s.tenancyId] ? (

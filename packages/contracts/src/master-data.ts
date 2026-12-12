@@ -17,13 +17,39 @@ const optionalText = (max = 200) => z.string().trim().min(1).max(max).nullish();
 /** Amount in cents as a JSON integer. */
 export const centsSchema = z.number().int().min(0).max(100_000_000_000);
 
-// --- Properties, buildings, units ---
+// --- Owners, properties, buildings, units ---
 
-export const propertyInputSchema = z.object({ name: text() });
+const ownerContact = { email: z.string().trim().toLowerCase().pipe(z.email().max(254)).nullish(), phone: optionalText(50) };
+
+export const ownerInputSchema = z.object({
+  name: text(),
+  street: optionalText(),
+  postalCode: optionalText(20),
+  city: optionalText(),
+  taxId: optionalText(50),
+  ...ownerContact,
+});
+
+export interface Owner {
+  readonly id: string;
+  readonly name: string;
+  readonly street: string | null;
+  readonly postalCode: string | null;
+  readonly city: string | null;
+  readonly taxId: string | null;
+  readonly email: string | null;
+  readonly phone: string | null;
+}
+
+export const propertyInputSchema = z.object({
+  name: text(),
+  ownerId: idSchema.nullish(),
+});
 export interface Property {
   readonly id: string;
   readonly name: string;
   readonly ownershipForm: "rental" | "weg";
+  readonly ownerId?: string;
 }
 
 /** German federal states, ISO 3166-2:DE codes without the "DE-" prefix. */
@@ -46,9 +72,31 @@ export const unitAreaInputSchema = z.object({ areaCentiSqm: z.number().int().min
 /** What a unit is let as; decides the income account of its base rent. */
 export const UNIT_USAGES = ["apartment", "garage", "other"] as const;
 export type UnitUsage = (typeof UNIT_USAGES)[number];
-export const unitInputSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).default("apartment"), area: unitAreaInputSchema.optional() });
+
+const unitExtras = {
+  /** Room count in tenths (e.g. 2.5 rooms = 25). */
+  roomsTenths: z.number().int().min(5).max(990).nullish(),
+  /** Co-ownership share numerator (e.g. 125 of 1000 MEA). */
+  coOwnershipNumerator: z.number().int().min(1).max(1_000_000).nullish(),
+  /** Co-ownership share denominator (e.g. 1000 MEA). */
+  coOwnershipDenominator: z.number().int().min(1).max(1_000_000).nullish(),
+};
+
+const validCoOwnership = (u: { coOwnershipNumerator?: number | null; coOwnershipDenominator?: number | null }) => {
+  const hasNum = u.coOwnershipNumerator !== null && u.coOwnershipNumerator !== undefined;
+  const hasDen = u.coOwnershipDenominator !== null && u.coOwnershipDenominator !== undefined;
+  if (hasNum !== hasDen) return false;
+  if (hasNum && hasDen && u.coOwnershipNumerator! > u.coOwnershipDenominator!) return false;
+  return true;
+};
+
+export const unitInputSchema = z
+  .object({ label: text(), usage: z.enum(UNIT_USAGES).default("apartment"), area: unitAreaInputSchema.optional(), ...unitExtras })
+  .refine(validCoOwnership, { path: ["coOwnershipNumerator"] });
 /** A new usage applies to postings made from then on. */
-export const unitPatchSchema = z.object({ label: text(), usage: z.enum(UNIT_USAGES).optional() });
+export const unitPatchSchema = z
+  .object({ label: text(), usage: z.enum(UNIT_USAGES).optional(), ...unitExtras })
+  .refine(validCoOwnership, { path: ["coOwnershipNumerator"] });
 export interface Unit {
   readonly id: string;
   readonly buildingId: string;
@@ -56,6 +104,9 @@ export interface Unit {
   readonly usage: UnitUsage;
   /** Area valid today, or null if none is recorded for today. */
   readonly areaCentiSqm: number | null;
+  readonly roomsTenths?: number;
+  readonly coOwnershipNumerator?: number;
+  readonly coOwnershipDenominator?: number;
 }
 export interface UnitAreaVersion {
   readonly areaCentiSqm: number;
@@ -108,8 +159,72 @@ export const tenancyInputSchema = z
   .refine((t) => !t.endDate || t.endDate >= t.startDate, { path: ["endDate"] })
   .refine((t) => new Set(t.personIds).size === t.personIds.length, { path: ["personIds"] });
 
+export const RENT_CHANGE_MODES = ["correction", "increase"] as const;
+export type RentChangeMode = (typeof RENT_CHANGE_MODES)[number];
+export const RENT_INCREASE_BASES = ["agreement", "comparison_rent", "modernisation", "graduated", "indexed"] as const;
+export type RentIncreaseBasis = (typeof RENT_INCREASE_BASES)[number];
+
 export const tenancyEndSchema = z.object({ endDate: isoDateSchema });
-export const rentChangeSchema = z.object({ kind: z.enum(RENT_COMPONENT_KINDS), amountCents: centsSchema, validFrom: isoDateSchema });
+export const rentChangeSchema = z.object({
+  kind: z.enum(RENT_COMPONENT_KINDS),
+  amountCents: centsSchema,
+  validFrom: isoDateSchema,
+  /** "increase" refuses retroactive effective dates (L4 proposal); "correction" allows fixing past data. */
+  mode: z.enum(RENT_CHANGE_MODES).default("correction"),
+  legalBasis: z.enum(RENT_INCREASE_BASES).optional(),
+});
+
+/** Graduated rent steps (§ 557a BGB): at least 12 months between steps. */
+export const graduatedStepsSchema = z.object({
+  steps: z
+    .array(z.object({ validFrom: isoDateSchema, amountCents: centsSchema.min(1) }))
+    .min(1)
+    .max(50),
+});
+
+/** Consumer price index (VPI) string with up to 3 decimals, strictly positive. */
+const cpiSchema = z
+  .string()
+  .regex(/^\d{1,4}(\.\d{1,3})?$/)
+  .refine((v) => Number(v) > 0);
+
+export const indexBaseSchema = z.object({
+  baseCpi: cpiSchema,
+  baseDate: isoDateSchema,
+});
+
+export const indexAdjustmentSchema = z.object({
+  currentCpi: cpiSchema,
+  effectiveDate: isoDateSchema,
+  apply: z.boolean().default(false),
+});
+
+export interface IndexAdjustmentResult {
+  readonly baseCpi: string;
+  readonly currentCpi: string;
+  readonly baseDate: string;
+  readonly effectiveDate: string;
+  readonly previousRentCents: number;
+  readonly newRentCents: number;
+  /** Percentage change rounded to two decimals. */
+  readonly changePercent: number;
+  readonly applied: boolean;
+}
+
+export const depositInterestSchema = z.object({
+  creditedOn: isoDateSchema,
+  amountCents: centsSchema.min(1),
+  note: optionalText(200),
+});
+
+export interface DepositInterest {
+  readonly id: string;
+  readonly tenancyId: string;
+  readonly creditedOn: string;
+  readonly amountCents: number;
+  readonly note: string | null;
+  readonly reversed: boolean;
+}
 
 export interface Tenancy {
   readonly id: string;
@@ -128,6 +243,13 @@ export interface Tenancy {
   readonly depositHeld: string | null;
   /** People living in the unit on the requested day; null if not recorded. */
   readonly occupants: number | null;
+  /** Sum of non-reversed deposit interest credited to this tenancy (355000). Omitted when 0. */
+  readonly depositInterestCents?: number;
+  /** True if agreed deposit exceeds 3× initial base rent (§ 551 (1) BGB warning). Omitted when false. */
+  readonly depositExceedsLimit?: boolean;
+  /** Consumer price index baseline for indexed rent (§ 557b BGB). Omitted when not set. */
+  readonly indexBaseCpi?: string;
+  readonly indexBaseDate?: string;
 }
 
 export const tenancyDepositSchema = z.object({ depositCents: centsSchema.nullable(), depositHeld: optionalText(200) });
@@ -154,12 +276,21 @@ export interface Meter {
   readonly kind: (typeof METER_KINDS)[number];
   readonly measure: (typeof METER_MEASURES)[number];
   readonly serialNumber: string;
+  readonly replacedMeterId?: string;
+  readonly replacedOn?: string;
 }
 
 /** Reading as a decimal string with up to three decimals, e.g. "1234.5". Never a float. */
 export const meterReadingInputSchema = z.object({
   readingDate: isoDateSchema,
   value: z.string().regex(/^\d{1,11}(\.\d{1,3})?$/),
+});
+
+export const meterReplaceSchema = z.object({
+  serialNumber: text(100),
+  replacedOn: isoDateSchema,
+  finalReading: z.string().regex(/^\d{1,11}(\.\d{1,3})?$/),
+  initialReading: z.string().regex(/^\d{1,11}(\.\d{1,3})?$/).default("0"),
 });
 export interface MeterReading {
   readonly id: string;

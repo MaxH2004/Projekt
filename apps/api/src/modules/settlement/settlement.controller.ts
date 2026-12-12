@@ -1,8 +1,10 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
 import {
+  heatingPreviewSchema,
   settlementConfigSchema,
   settlementFinalizeSchema,
   settlementPeriodSchema,
+  type HeatingPreviewResult,
   type Settlement,
   type SettlementDraft,
   type SettlementResult,
@@ -26,8 +28,13 @@ export class SettlementController {
   /** Data a settlement of the property for the period would use. */
   @Get("draft")
   draft(@Auth() auth: AuthContext, @Query() query: Record<string, string>): Promise<SettlementDraft> {
-    const p = parseBody(settlementPeriodSchema, { propertyId: query.propertyId, from: query.from, to: query.to });
-    return this.settlements.draft(auth.tenantId, p.propertyId, p.from, p.to);
+    const p = parseBody(settlementPeriodSchema, {
+      propertyId: query.propertyId,
+      from: query.from,
+      to: query.to,
+      ...(query.costBasis ? { costBasis: query.costBasis } : {}),
+    });
+    return this.settlements.draft(auth.tenantId, p.propertyId, p.from, p.to, p.costBasis);
   }
 
   @Post("preview")
@@ -36,9 +43,20 @@ export class SettlementController {
     return this.settlements.preview(auth.tenantId, parseBody(settlementConfigSchema, body));
   }
 
+  @Post("heating-preview")
+  @HttpCode(200)
+  previewHeating(@Auth() auth: AuthContext, @Body() body: unknown): Promise<HeatingPreviewResult> {
+    return this.settlements.previewHeating(auth.tenantId, parseBody(heatingPreviewSchema, body));
+  }
+
   @Post()
   finalize(@Auth() auth: AuthContext, @Body() body: unknown): Promise<Settlement> {
     return this.settlements.finalize(auth.tenantId, parseBody(settlementFinalizeSchema, body));
+  }
+
+  @Post(":id/correct")
+  correct(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Settlement> {
+    return this.settlements.correct(auth.tenantId, parseId(id), parseBody(settlementFinalizeSchema, body));
   }
 
   @Post(":id/cancel")

@@ -21,7 +21,7 @@ packages/
                        document-extraction, subscription-billing, file-storage
   contracts/           shared types and API schemas, supported locales
   pdf-templates/       localized HTML templates for letters and settlements
-  ui/                  shared interface components (not created yet)
+  ui/                  shared interface components
 docs/
   adr/                 architecture decisions, one file per decision
   domain-rules/        rules and sources for BetrKV, HeizkostenV, CO2KostAufG

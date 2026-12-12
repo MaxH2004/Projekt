@@ -1,7 +1,8 @@
-import { migrate } from "@hv/db";
+import { enqueueJob, migrate, withTenant } from "@hv/db";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { chartSyncJob, dueDatesJob, rentChargesJob, runExclusive, sessionCleanupJob } from "./jobs.js";
+import { processQueueBatch } from "./queue.js";
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url || !new URL(url).pathname.endsWith("_test")) throw new Error("TEST_DATABASE_URL must name a database ending in _test");
@@ -103,5 +104,26 @@ describe("chart sync job", () => {
     // The organization above was inserted without a chart.
     expect(await chartSyncJob.run(pool, new Date())).toBe("38 accounts added in 1 organizations");
     expect(await chartSyncJob.run(pool, new Date())).toBe("0 accounts added in 1 organizations");
+  });
+});
+
+describe("event-driven job queue worker", () => {
+  it("executes enqueued tenant jobs and retries or fails unknown jobs", async () => {
+    const org = (await admin.query<{ id: string }>("SELECT id FROM organization LIMIT 1")).rows[0]!.id;
+    const now = new Date("2027-01-05T10:00:00Z");
+    await withTenant(pool, org, async (c) => {
+      await enqueueJob(c, { tenantId: org, kind: "rent_charges.generate", payload: { month: "2027-01" }, runAt: now });
+      await enqueueJob(c, { tenantId: org, kind: "due_dates.refresh", runAt: now });
+      await enqueueJob(c, { tenantId: org, kind: "unknown.job", maxAttempts: 1, runAt: now });
+    });
+
+    const outcomes = await processQueueBatch(pool, "test-worker", { now });
+    expect(outcomes).toEqual([
+      expect.objectContaining({ kind: "rent_charges.generate", status: "done", detail: "2 charges for 2027-01" }),
+      expect.objectContaining({ kind: "due_dates.refresh", status: "done", detail: "0 due dates corrected" }),
+      expect.objectContaining({ kind: "unknown.job", status: "failed" }),
+    ]);
+    // Queue is now empty.
+    expect(await processQueueBatch(pool, "test-worker", { now })).toEqual([]);
   });
 });

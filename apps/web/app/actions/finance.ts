@@ -116,6 +116,65 @@ export async function importStatement(previous: FormState, data: FormData): Prom
   });
 }
 
+function parseColRef(raw: string | null): string | number | undefined {
+  if (!raw) return undefined;
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
+}
+
+export async function importCsvStatement(previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    const file = f.file("file");
+    if (file.size > 1_500_000) throw new InvalidInput(["file"]);
+    const iban = f.text("iban");
+    const delimiter = f.text("delimiter");
+    const decimalSeparator = f.text("decimalSeparator");
+    const dateFormat = f.text("dateFormat");
+    const skipRowsRaw = f.optionalText("skipRows");
+    const skipRows = skipRowsRaw ? Number(skipRowsRaw) : 0;
+    if (!Number.isInteger(skipRows) || skipRows < 0 || skipRows > 50) throw new InvalidInput(["skipRows"]);
+    const hasHeader = data.get("hasHeader") === "true";
+
+    const bookingDate = parseColRef(f.text("bookingDateCol"));
+    const amount = parseColRef(f.text("amountCol"));
+    if (bookingDate === undefined) throw new InvalidInput(["bookingDateCol"]);
+    if (amount === undefined) throw new InvalidInput(["amountCol"]);
+
+    const remittanceRaw = f.optionalText("remittanceCol");
+    const remittanceParts = remittanceRaw
+      ? remittanceRaw
+          .split(",")
+          .map((s) => parseColRef(s.trim()))
+          .filter((v): v is string | number => v !== undefined)
+      : [];
+
+    await api("POST", "/bank-imports", {
+      format: "csv",
+      iban,
+      content: await file.text(),
+      mapping: {
+        delimiter,
+        decimalSeparator,
+        dateFormat,
+        hasHeader,
+        skipRows,
+        columns: {
+          bookingDate,
+          amount,
+          valueDate: parseColRef(f.optionalText("valueDateCol")),
+          creditDebit: parseColRef(f.optionalText("creditDebitCol")),
+          counterpartyName: parseColRef(f.optionalText("counterpartyNameCol")),
+          counterpartyIban: parseColRef(f.optionalText("counterpartyIbanCol")),
+          remittanceInfo: remittanceParts.length > 1 ? remittanceParts : remittanceParts[0],
+          currency: parseColRef(f.optionalText("currencyCol")),
+          status: parseColRef(f.optionalText("statusCol")),
+        },
+      },
+    });
+    revalidatePath("/bank");
+  });
+}
+
 export async function bookTransaction(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     await api("POST", `/bank-transactions/${id}/book`, { tenancyId: fields(data).text("tenancyId") });
@@ -155,6 +214,8 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
         propertyId: f.text(`propertyId_${i}`),
         amountCents: f.money(`amount_${i}`),
         operatingCostCategory: f.optionalText(`category_${i}`),
+        section35aHouseholdCents: f.optionalMoney(`section35aHousehold_${i}`),
+        section35aCraftsmanCents: f.optionalMoney(`section35aCraftsman_${i}`),
       });
     }
     const expense = await api<Expense>("POST", "/expenses", {
@@ -164,8 +225,10 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
       description: f.optionalText("description"),
       lines,
     });
+    const inboxDocumentId = f.optionalText("inboxDocumentId");
     // The expense is booked first; a refused receipt leaves it without one and says so.
     if (file) await sendDocument(file, "receipt", { expenseId: expense.id });
+    if (inboxDocumentId) await api("POST", `/documents/${inboxDocumentId}/attach`, { expenseId: expense.id });
     revalidatePath("/expenses");
   });
 }

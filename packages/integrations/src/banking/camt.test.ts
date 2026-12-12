@@ -91,6 +91,61 @@ describe("camt.053", () => {
     expect(ids).toEqual(["key:2026-03-05|100|||#1", "key:2026-03-05|200|||#1"]);
   });
 
+  it("splits batch bookings when each transaction detail carries a EUR amount", () => {
+    const batch = entry(`
+      <Amt Ccy="EUR">1500.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+      <BookgDt><Dt>2026-03-02</Dt></BookgDt><ValDt><Dt>2026-03-02</Dt></ValDt>
+      <AcctSvcrRef>BATCH-42</AcctSvcrRef>
+      <NtryDtls>
+        <TxDtls>
+          <Amt Ccy="EUR">850.00</Amt>
+          <RltdPties><Dbtr><Pty><Nm>Erika Sample</Nm></Pty></Dbtr><DbtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></DbtrAcct></RltdPties>
+          <RmtInf><Ustrd>Rent Apt 1</Ustrd></RmtInf>
+        </TxDtls>
+        <TxDtls>
+          <AmtDtls><TxAmt><Amt Ccy="EUR">650.00</Amt></TxAmt></AmtDtls>
+          <RltdPties><Dbtr><Pty><Nm>Max Example</Nm></Pty></Dbtr><DbtrAcct><Id><IBAN>DE75512108001245126199</IBAN></Id></DbtrAcct></RltdPties>
+          <RmtInf><Ustrd>Rent Apt 2</Ustrd></RmtInf>
+        </TxDtls>
+      </NtryDtls>`);
+    const [stmt] = parseCamt053(statement("08", batch));
+    expect(stmt!.transactions).toEqual([
+      {
+        providerTransactionId: "ref:BATCH-42#1",
+        bookingDate: "2026-03-02",
+        valueDate: "2026-03-02",
+        amountCents: 85000n,
+        currency: "EUR",
+        counterpartyName: "Erika Sample",
+        counterpartyIban: "DE02120300000000202051",
+        remittanceInfo: "Rent Apt 1",
+      },
+      {
+        providerTransactionId: "ref:BATCH-42#2",
+        bookingDate: "2026-03-02",
+        valueDate: "2026-03-02",
+        amountCents: 65000n,
+        currency: "EUR",
+        counterpartyName: "Max Example",
+        counterpartyIban: "DE75512108001245126199",
+        remittanceInfo: "Rent Apt 2",
+      },
+    ]);
+  });
+
+  it("keeps a batch booking as one entry when transaction details carry no amounts", () => {
+    const batch = entry(`
+      <Amt Ccy="EUR">200.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts>
+      <BookgDt><Dt>2026-03-06</Dt></BookgDt><AcctSvcrRef>BATCH-NO-AMT</AcctSvcrRef>
+      <NtryDtls>
+        <TxDtls><RltdPties><Cdtr><Nm>First Payee</Nm></Cdtr></RltdPties></TxDtls>
+        <TxDtls><RltdPties><Cdtr><Nm>Second Payee</Nm></Cdtr></RltdPties></TxDtls>
+      </NtryDtls>`);
+    const [stmt] = parseCamt053(statement("02", batch));
+    expect(stmt!.transactions).toHaveLength(1);
+    expect(stmt!.transactions[0]).toMatchObject({ providerTransactionId: "ref:BATCH-NO-AMT", amountCents: -20000n, counterpartyName: "First Payee" });
+  });
+
   it("rejects what is not a statement", () => {
     expect(() => parseCamt053("<html></html>")).toThrow(CamtFormatError);
     expect(() => parseCamt053("not xml at all <")).toThrow(CamtFormatError);

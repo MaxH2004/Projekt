@@ -146,11 +146,95 @@ describe("preview and finalize", () => {
     ]);
   });
 
-  it("refuses the area key when an area changes within the period", async () => {
+  it("weights a mid-period area change by area-days and refuses units with uncovered area days", async () => {
+    // Unit B changes from 40.00 m² to 41.00 m² on 2026-06-01 (151 days at 40 m², 214 days at 41 m²).
     await ok(anna, "PUT", `/units/${unitB}/area`, { areaCentiSqm: 4100, validFrom: "2026-06-01" });
     const draft = await ok(anna, "GET", `/settlements/draft?propertyId=${property}&from=2026-01-01&to=2026-12-31`);
-    expect(draft.units.find((u: { id: string }) => u.id === unitB).areaCentiSqm).toBeNull();
-    expect((await call(anna, "POST", "/settlements/preview", config())).body).toEqual({ code: "settlement_unit_area", fields: [`units.${unitB}`] });
+    // Weighted average for B = (4000*151 + 4100*214)/365 = 1481400/365 = 4059 centi-m².
+    expect(draft.units.find((u: { id: string }) => u.id === unitB).areaCentiSqm).toBe(4059);
+    const preview = await ok(anna, "POST", "/settlements/preview", config());
+    const t1Share = preview.statements.find((s: { tenancyId: string }) => s.tenancyId === t1).lines.find((l: { category: string }) => l.category === "insurance").shareCents;
+    const t2Share = preview.statements.find((s: { tenancyId: string }) => s.tenancyId === t2).lines.find((l: { category: string }) => l.category === "insurance").shareCents;
+    // Area-days: A=6000*365=2190000, B_T2=4100*184=754400, B_vac=4000*151+4100*30=727000, total=3671400.
+    expect(t1Share).toBe(59650);
+    expect(t2Share).toBe(20548);
+    expect(t1Share + t2Share).toBeLessThan(100000);
+
+    // An extra unit without any area recorded still triggers settlement_unit_area.
+    const [b] = await ok(anna, "GET", `/properties/${property}/buildings`);
+    const unitNoArea = (await ok(anna, "POST", `/buildings/${b.id}/units`, { label: "C-no-area" })).id;
+    expect((await call(anna, "POST", "/settlements/preview", config())).body).toEqual({ code: "settlement_unit_area", fields: [`units.${unitNoArea}`] });
+    await ok(anna, "DELETE", `/units/${unitNoArea}`);
+  });
+
+  it("supports metered consumption key (including replaced meter chains), service-period costs, heating/CO2 preview, and correction statements", async () => {
+    // 1. Metered consumption key across unit A (with meter replacement!) and unit B.
+    const mA1 = await ok(anna, "POST", "/meters", { unitId: unitA, kind: "water_cold", measure: "m3", serialNumber: "WA-1" });
+    await ok(anna, "POST", `/meters/${mA1.id}/readings`, { readingDate: "2026-01-01", value: "100" });
+    const mA2 = await ok(anna, "POST", `/meters/${mA1.id}/replace`, { serialNumber: "WA-2", replacedOn: "2026-06-01", finalReading: "120", initialReading: "0" });
+    await ok(anna, "POST", `/meters/${mA2.id}/readings`, { readingDate: "2026-12-31", value: "40" }); // A total = 20 + 40 = 60 m³.
+    const mB = await ok(anna, "POST", "/meters", { unitId: unitB, kind: "water_cold", measure: "m3", serialNumber: "WB-1" });
+    await ok(anna, "POST", `/meters/${mB.id}/readings`, { readingDate: "2026-01-01", value: "10" });
+    await ok(anna, "POST", `/meters/${mB.id}/readings`, { readingDate: "2026-12-31", value: "50" }); // B total = 40 m³.
+
+    const consPreview = await ok(anna, "POST", "/settlements/preview", {
+      ...config(),
+      keys: { insurance: { key: "area" }, street_cleaning_waste: { key: "units" }, water_supply: { key: "consumption" } },
+    });
+    // Water 730.00 split 60:40 -> A=438.00 (T1), B=292.00 (T2 184/365 = 147.20).
+    const waterT1 = consPreview.statements.find((s: { tenancyId: string }) => s.tenancyId === t1).lines.find((l: { category: string }) => l.category === "water_supply").shareCents;
+    const waterT2 = consPreview.statements.find((s: { tenancyId: string }) => s.tenancyId === t2).lines.find((l: { category: string }) => l.category === "water_supply").shareCents;
+    expect(waterT1).toBe(43800);
+    expect(waterT2).toBe(14720);
+
+    // 2. Expense paid in 2027 with 2026 service period included when costBasis="service_period".
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2027-01-15",
+      paidFrom: "bank",
+      vendor: "Late 2026 Invoice",
+      lines: [
+        {
+          accountCode: "630300",
+          propertyId: property,
+          amountCents: 20000,
+          operatingCostCategory: "garden",
+          servicePeriodFrom: "2026-01-01",
+          servicePeriodTo: "2026-12-31",
+        },
+      ],
+    });
+    const draftPay = await ok(anna, "GET", `/settlements/draft?propertyId=${property}&from=2026-01-01&to=2026-12-31`);
+    expect(draftPay.costs.some((c: { category: string }) => c.category === "garden")).toBe(false);
+    const draftSvc = await ok(anna, "GET", `/settlements/draft?propertyId=${property}&from=2026-01-01&to=2026-12-31&costBasis=service_period`);
+    expect(draftSvc.costs.find((c: { category: string }) => c.category === "garden")?.amountCents).toBe(20000);
+
+    // 3. Heating & CO2 preview (heating expense 500.00 recorded in beforeAll).
+    const heating = await ok(anna, "POST", "/settlements/heating-preview", {
+      propertyId: property,
+      ...period,
+      heatingConsumptionSharePercent: 70,
+      heatingConsumptionByUnit: { [unitA]: 700, [unitB]: 300 },
+      co2: { co2CostCents: 10000, totalCo2Grams: 3000000 },
+    });
+    expect(heating.co2.tier).toBe(5);
+    expect(heating.co2.landlordShareCents).toBe(4000);
+    expect(heating.heatingTotalCents).toBe(46000);
+    const sumHeating = heating.statements.reduce((s: number, x: { totalCents: number }) => s + x.totalCents, 0) + heating.landlord.totalCents;
+    expect(sumHeating).toBe(50000);
+
+    // 4. Correction settlement superseding the finalized 2026 settlement with the late 2026 garden expense.
+    const [orig] = await ok(anna, "GET", `/settlements?propertyId=${property}`);
+    const corrected = await ok(anna, "POST", `/settlements/${orig.id}/correct`, {
+      ...config(),
+      costBasis: "service_period",
+      keys: { ...keys, garden: { key: "units" } },
+      dueDate: "2027-03-15",
+    });
+    expect(corrected.correctsSettlementId).toBe(orig.id);
+    expect(corrected.result.correction.previousSettlementId).toBe(orig.id);
+    // Original settlement is now marked superseded and cannot be corrected a second time.
+    expect((await ok(anna, "GET", `/settlements/${orig.id}`)).superseded).toBe(true);
+    expect((await call(anna, "POST", `/settlements/${orig.id}/correct`, { ...config(), dueDate: "2027-03-20" })).status).toBe(409);
   });
 
   it("keeps settlements apart between organizations and immutable", async () => {

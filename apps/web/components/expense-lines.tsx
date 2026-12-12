@@ -8,9 +8,9 @@ export interface Option {
 }
 
 /**
- * Lines of an expense: account, property, amount and category each. One line
- * to start with; more can be added to split an invoice over properties or
- * accounts. Field names carry the line number: accountCode_0, amount_0, …
+ * Lines of an expense: account, property, amount, category and optional
+ * § 35a EStG labour shares each. One line to start with; more can be added
+ * to split an invoice over properties or accounts.
  */
 export function ExpenseLines({
   accounts,
@@ -21,7 +21,18 @@ export function ExpenseLines({
   accounts: readonly Option[];
   properties: readonly Option[];
   categories: readonly Option[];
-  labels: { account: string; property: string; amount: string; category: string; chooseAccount: string; add: string; remove: string; line: string };
+  labels: {
+    account: string;
+    property: string;
+    amount: string;
+    category: string;
+    section35aHousehold: string;
+    section35aCraftsman: string;
+    chooseAccount: string;
+    add: string;
+    remove: string;
+    line: string;
+  };
 }) {
   const id = useId();
   const [lines, setLines] = useState([0]);
@@ -75,6 +86,18 @@ export function ExpenseLines({
                 </option>
               ))}
             </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor={`${id}-${key}-s35h`}>
+              {labels.section35aHousehold}
+            </label>
+            <input id={`${id}-${key}-s35h`} name={`section35aHousehold_${index}`} inputMode="decimal" data-field={`lines.${index}.section35aHouseholdCents`} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor={`${id}-${key}-s35c`}>
+              {labels.section35aCraftsman}
+            </label>
+            <input id={`${id}-${key}-s35c`} name={`section35aCraftsman_${index}`} inputMode="decimal" data-field={`lines.${index}.section35aCraftsmanCents`} />
           </div>
           {lines.length > 1 ? (
             <button type="button" className="link-button" onClick={() => setLines(lines.filter((k) => k !== key))}>

@@ -1,4 +1,4 @@
-import { ERROR_CODES, MATCH_REASONS, OPERATING_COST_CATEGORY_KEYS, RENT_COMPONENT_KINDS, RENT_TYPES, SUPPORTED_LOCALES } from "@hv/contracts";
+import { ANLAGE_V_LINE_KEYS, ERROR_CODES, MATCH_REASONS, OPERATING_COST_CATEGORY_KEYS, RENT_COMPONENT_KINDS, RENT_TYPES, SUPPORTED_LOCALES } from "@hv/contracts";
 import { describe, expect, it } from "vitest";
 import { createTranslate, isMessageKey, MESSAGES } from "./messages";
 
@@ -26,6 +26,7 @@ describe("interface messages", () => {
       ...ERROR_CODES.map((c) => `error.${c}`),
       ...MATCH_REASONS.map((r) => `match.${r}`),
       ...OPERATING_COST_CATEGORY_KEYS.map((c) => `category.${c}`),
+      ...ANLAGE_V_LINE_KEYS.map((k) => `anlageV.${k}`),
       ...RENT_COMPONENT_KINDS.map((k) => `rentComponent.${k}`),
       ...RENT_TYPES.map((r) => `rentType.${r}`),
     ];

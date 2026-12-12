@@ -8,10 +8,10 @@ import { found, TenantDb } from "../../common/tenant-db.js";
  * organization data; the audit log is exported separately if ever needed.
  */
 export const EXPORT_TABLES = [
-  "organization_details", "account", "property", "building", "unit", "unit_area", "person", "tenancy", "tenancy_party",
+  "organization_details", "account", "owner", "property", "building", "unit", "unit_area", "person", "tenancy", "tenancy_party",
   "rent_component", "tenancy_occupants", "meter", "meter_reading", "journal_entry", "journal_line", "rent_charge",
   "bank_account", "bank_transaction", "payment", "payment_allocation", "expense", "expense_line", "settlement",
-  "settlement_statement", "credit_refund", "bank_booking", "document",
+  "settlement_statement", "credit_refund", "bank_booking", "deposit_interest", "document",
 ] as const;
 
 export type OrganizationDetailsInput = Omit<{ [K in keyof OrganizationDetails]?: OrganizationDetails[K] | null }, "name">;

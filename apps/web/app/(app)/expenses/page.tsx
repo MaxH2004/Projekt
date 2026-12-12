@@ -2,23 +2,25 @@ import { OPERATING_COST_CATEGORY_KEYS, type Account, type DocumentInfo, type Exp
 import { Documents } from "../../../components/documents";
 import { ExpenseLines } from "../../../components/expense-lines";
 import { Field } from "../../../components/field";
-import { Form } from "../../../components/form";
+import { ActionButton, Form } from "../../../components/form";
 import { apiGet } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
 import { accountName } from "../../../lib/messages";
 import { formatDate, formatMoney, today } from "../../../lib/money";
 import { loadPortfolio } from "../../../lib/portfolio";
+import { attachReceipt, deleteDocument, uploadDocument } from "../../actions/documents";
 import { recordExpense, reverseExpense } from "../../actions/finance";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
   const { locale, t } = await getTranslate();
   const requested = (await searchParams).year;
   const year = requested && /^\d{4}$/.test(requested) ? requested : today().slice(0, 4);
-  const [portfolio, accounts, expenses, receipts] = await Promise.all([
+  const [portfolio, accounts, expenses, receipts, inbox] = await Promise.all([
     loadPortfolio(),
     apiGet<Account[]>("/accounts"),
     apiGet<Expense[]>(`/expenses?from=${year}-01-01&to=${year}-12-31`),
     apiGet<DocumentInfo[]>("/documents?receipts=true"),
+    apiGet<DocumentInfo[]>("/documents?inbox=true"),
   ]);
   const accountByCode = new Map(accounts.map((a) => [a.code, a]));
   const property = (id: string) => portfolio.properties.find((p) => p.id === id)?.name ?? "–";
@@ -57,6 +59,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                 property: t("field.property"),
                 amount: t("field.amount"),
                 category: t("field.operatingCostCategory"),
+                section35aHousehold: t("field.section35aHousehold"),
+                section35aCraftsman: t("field.section35aCraftsman"),
                 chooseAccount: t("expenses.chooseAccount"),
                 add: t("expenses.addLine"),
                 remove: t("expenses.removeLine"),
@@ -67,7 +71,59 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
             <Field label={t("documents.receipt")} hint={t("documents.fileHint")}>
               <input name="receipt" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" />
             </Field>
+            {inbox.length > 0 ? (
+              <Field label={t("expenses.inboxSelect")}>
+                <select name="inboxDocumentId" defaultValue="">
+                  <option value="">–</option>
+                  {inbox.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.fileName} ({formatDate(d.uploadedAt.slice(0, 10), locale)})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            ) : null}
           </Form>
+        )}
+      </section>
+
+      <section className="card">
+        <h2>{t("expenses.inbox", { count: inbox.length })}</h2>
+        <p className="muted small">{t("expenses.inboxHint")}</p>
+        <Form action={uploadDocument.bind(null, { path: "/expenses" })} submit={t("expenses.inboxUpload")} className="form inline">
+          <Field label={t("documents.file")} hint={t("documents.fileHint")}>
+            <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" />
+          </Field>
+          <input type="hidden" name="kind" value="receipt" />
+        </Form>
+        {inbox.length === 0 ? (
+          <p className="muted">{t("expenses.inboxEmpty")}</p>
+        ) : (
+          <ul className="document-list">
+            {inbox.map((d) => (
+              <li key={d.id}>
+                <a href={`/documents/${d.id}`}>{d.fileName}</a>
+                <span className="muted small">{formatDate(d.uploadedAt.slice(0, 10), locale)}</span>
+                {expenses.length > 0 ? (
+                  <Form action={attachReceipt.bind(null, d.id, "/expenses")} submit={t("expenses.inboxAttach")} className="form inline">
+                    <Field label={t("expenses.inboxTarget")}>
+                      <select name="expenseId" required defaultValue="">
+                        <option value="" disabled>
+                          {t("expenses.inboxChooseExpense")}
+                        </option>
+                        {expenses.map((e) => (
+                          <option key={e.id} value={e.id}>
+                            {formatDate(e.paidOn, locale)} · {e.vendor ?? "–"} · {formatMoney(e.amountCents, locale)}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  </Form>
+                ) : null}
+                <ActionButton action={deleteDocument.bind(null, d.id, "/expenses")} label={t("action.delete")} className="link-button" confirm={t("documents.deleteConfirm")} />
+              </li>
+            ))}
+          </ul>
         )}
       </section>
       <section className="card">
@@ -111,6 +167,12 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                         <div key={i}>
                           {account ? accountName(t, account) : l.accountCode}
                           {l.operatingCostCategory ? <span className="badge">{t(`category.${l.operatingCostCategory}`)}</span> : null}
+                          {l.section35aHouseholdCents > 0 ? (
+                            <span className="badge">{t("expenses.section35aHouseholdTag", { amount: formatMoney(l.section35aHouseholdCents, locale) })}</span>
+                          ) : null}
+                          {l.section35aCraftsmanCents > 0 ? (
+                            <span className="badge">{t("expenses.section35aCraftsmanTag", { amount: formatMoney(l.section35aCraftsmanCents, locale) })}</span>
+                          ) : null}
                         </div>
                       );
                     })}

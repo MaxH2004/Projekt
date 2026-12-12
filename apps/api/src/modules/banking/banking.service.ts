@@ -1,7 +1,7 @@
 import { Injectable } from "@nestjs/common";
-import type { BankImportResult, BankTransactionView, CreditRefund, CreditRefundReason, Expense, Payment } from "@hv/contracts";
+import type { BankImportInput, BankImportResult, BankReconciliation, BankReconciliationAccount, BankTransactionView, CreditRefund, CreditRefundReason, Expense, Payment } from "@hv/contracts";
 import { postJournalEntry, reverseJournalEntry } from "@hv/db";
-import { CamtFormatError, parseCamt053, type CamtStatement } from "@hv/integrations";
+import { CamtFormatError, CsvFormatError, parseBankCsv, parseCamt053, type CamtStatement } from "@hv/integrations";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
@@ -22,16 +22,16 @@ export class BankingService {
   ) {}
 
   /**
-   * Stores the transactions of a camt.053 file. The accounts of the statement
-   * are created on first import. Transactions imported before stay as they
-   * are, so overlapping statements can be imported safely.
+   * Stores the transactions of a camt.053 or CSV file. The accounts of the
+   * statement are created on first import. Transactions imported before stay as
+   * they are, so overlapping statements can be imported safely.
    */
-  importCamt(tenantId: string, content: string): Promise<BankImportResult> {
+  importStatement(tenantId: string, input: BankImportInput): Promise<BankImportResult> {
     let statements: CamtStatement[];
     try {
-      statements = parseCamt053(content);
+      statements = input.format === "camt053" ? parseCamt053(input.content) : [parseBankCsv(input.content, input.iban, input.mapping)];
     } catch (err) {
-      if (err instanceof CamtFormatError) throw new ApiError("bank_statement_unreadable");
+      if (err instanceof CamtFormatError || err instanceof CsvFormatError) throw new ApiError("bank_statement_unreadable");
       throw err;
     }
     return this.db.run(tenantId, async (c) => {
@@ -53,6 +53,97 @@ export class BankingService {
         accounts.push({ iban: stmt.iban, imported, duplicates: stmt.transactions.length - imported, skipped: stmt.skipped.length });
       }
       return { accounts };
+    });
+  }
+
+  /** Compares the ledger's bank account (180000) against imported bank transactions. */
+  reconciliation(tenantId: string): Promise<BankReconciliation> {
+    return this.db.run(tenantId, async (c) => {
+      const ledgerRow = (
+        await c.query<{ balance: string }>(
+          `SELECT coalesce(sum(jl.amount_cents), 0)::text AS balance
+           FROM journal_line jl
+           JOIN account a ON a.id = jl.account_id
+           WHERE a.code = $1`,
+          [POSTING_ACCOUNTS.bank],
+        )
+      ).rows[0]!;
+      const ledgerBankBalance = BigInt(ledgerRow.balance);
+
+      const rows = (
+        await c.query<{
+          iban: string;
+          bookedCount: number;
+          bookedCents: string;
+          openCount: number;
+          openCents: string;
+          ignoredCount: number;
+          ignoredCents: string;
+          lastBookingDate: string | null;
+        }>(
+          `SELECT a.iban,
+                  count(t.id) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'booked')::int AS "bookedCount",
+                  coalesce(sum(t.amount_cents) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'booked'), 0)::text AS "bookedCents",
+                  count(t.id) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'open')::int AS "openCount",
+                  coalesce(sum(t.amount_cents) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'open'), 0)::text AS "openCents",
+                  count(t.id) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'ignored')::int AS "ignoredCount",
+                  coalesce(sum(t.amount_cents) FILTER (WHERE t.id IS NOT NULL AND (${STATUS}) = 'ignored'), 0)::text AS "ignoredCents",
+                  max(t.booking_date)::text AS "lastBookingDate"
+           FROM bank_account a
+           LEFT JOIN bank_transaction t ON t.bank_account_id = a.id
+           LEFT JOIN payment p ON p.bank_transaction_id = t.id AND p.reversal_entry_id IS NULL
+           LEFT JOIN expense x ON x.bank_transaction_id = t.id AND x.reversal_entry_id IS NULL
+           LEFT JOIN credit_refund r ON r.bank_transaction_id = t.id AND r.reversal_entry_id IS NULL
+           LEFT JOIN bank_booking o ON o.bank_transaction_id = t.id AND o.reversal_entry_id IS NULL
+           GROUP BY a.id, a.iban
+           ORDER BY a.iban`,
+        )
+      ).rows;
+
+      let bookedImported = 0n;
+      let openImported = 0n;
+      let ignoredImported = 0n;
+      let bookedCount = 0;
+      let openCount = 0;
+      let ignoredCount = 0;
+      const accounts: BankReconciliationAccount[] = rows.map((r) => {
+        const b = BigInt(r.bookedCents);
+        const o = BigInt(r.openCents);
+        const ig = BigInt(r.ignoredCents);
+        bookedImported += b;
+        openImported += o;
+        ignoredImported += ig;
+        bookedCount += r.bookedCount;
+        openCount += r.openCount;
+        ignoredCount += r.ignoredCount;
+        return {
+          iban: r.iban,
+          importedTotalCents: Number(b + o + ig),
+          bookedCount: r.bookedCount,
+          bookedCents: Number(b),
+          openCount: r.openCount,
+          openCents: Number(o),
+          ignoredCount: r.ignoredCount,
+          ignoredCents: Number(ig),
+          lastBookingDate: r.lastBookingDate,
+        };
+      });
+
+      const importedTotal = bookedImported + openImported + ignoredImported;
+      const manualLedgerBank = ledgerBankBalance - bookedImported;
+      return {
+        ledgerBankBalanceCents: Number(ledgerBankBalance),
+        importedTotalCents: Number(importedTotal),
+        bookedImportedCents: Number(bookedImported),
+        bookedCount,
+        openImportedCents: Number(openImported),
+        openCount,
+        ignoredImportedCents: Number(ignoredImported),
+        ignoredCount,
+        manualLedgerBankCents: Number(manualLedgerBank),
+        differenceCents: Number(ledgerBankBalance - importedTotal),
+        accounts,
+      };
     });
   }
 

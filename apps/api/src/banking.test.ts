@@ -77,7 +77,7 @@ describe("import", () => {
 
   it("refuses unreadable files and accepts statements larger than the default body limit", async () => {
     expect(await call(anna, "POST", "/bank-imports", { format: "camt053", content: "<x/>" })).toEqual({ status: 400, body: { code: "bank_statement_unreadable" } });
-    expect((await call(anna, "POST", "/bank-imports", { format: "csv", content: march })).body).toEqual({ code: "validation_failed", fields: ["format"] });
+    expect((await call(anna, "POST", "/bank-imports", { format: "mt940", content: march })).body).toEqual({ code: "validation_failed", fields: ["format"] });
 
     const many = Array.from({ length: 400 }, (_, i) => entry({ ref: `BIG${i}`, amount: "1.00", dir: "DBIT", date: "2026-02-01", name: "Shop", text: "x".repeat(100) })).join("");
     const big = camt(many);
@@ -144,6 +144,108 @@ describe("ignoring", () => {
     const booked = all.find((t) => t.status === "booked")!;
     expect((await call(anna, "PUT", `/bank-transactions/${booked.id}/ignored`, { ignored: true })).body).toEqual({ code: "bank_transaction_not_bookable" });
     expect((await call(ben, "PUT", `/bank-transactions/${outgoing.id}/ignored`, { ignored: true })).status).toBe(404);
+  });
+});
+
+describe("CSV import, batch split and reconciliation", () => {
+  it("imports CSV statements with column mapping, deduplicates and reconciles against ledger 180000", async () => {
+    const secondIban = "DE02120300000000202051";
+    const csv = [
+      "Buchungstag;Empfänger;Betrag;Verwendungszweck;Währung",
+      "10.04.2026;Erika Mueller;250,00;Nachzahlung;EUR",
+      "11.04.2026;Handwerker GmbH;-100,00;Reparatur;EUR",
+      "12.04.2026;Ausland;-5,00;Gebühr;USD",
+    ].join("\n");
+    const mapping = {
+      delimiter: ";" as const,
+      decimalSeparator: "," as const,
+      dateFormat: "de" as const,
+      hasHeader: true,
+      skipRows: 0,
+      columns: { bookingDate: "Buchungstag", counterpartyName: "Empfänger", amount: "Betrag", remittanceInfo: "Verwendungszweck", currency: "Währung" },
+    };
+
+    expect(await ok(anna, "POST", "/bank-imports", { format: "csv", iban: secondIban, content: csv, mapping })).toEqual({
+      accounts: [{ iban: secondIban, imported: 2, duplicates: 0, skipped: 1 }],
+    });
+    expect(await ok(anna, "POST", "/bank-imports", { format: "csv", iban: secondIban, content: csv, mapping })).toEqual({
+      accounts: [{ iban: secondIban, imported: 0, duplicates: 2, skipped: 1 }],
+    });
+    expect(await call(anna, "POST", "/bank-imports", { format: "csv", iban: secondIban, content: "Wrong;Header\n1;2", mapping })).toEqual({
+      status: 400,
+      body: { code: "bank_statement_unreadable" },
+    });
+
+    // Ignore one outgoing transaction (-42.50) and record a manual bank payment (+50.00) without bank transaction link.
+    const all = await transactions(anna);
+    const outgoing = all.find((t) => t.amountCents === -4250)!;
+    await ok(anna, "PUT", `/bank-transactions/${outgoing.id}/ignored`, { ignored: true });
+    await ok(anna, "POST", "/payments", { tenancyId: tenancy, receivedOn: "2026-04-15", amountCents: 5000, allocations: [] });
+
+    const rec = await ok(anna, "GET", "/bank-reconciliation");
+    // Anna's imported transactions:
+    //   OWN_IBAN: +85000 (booked), -4250 (ignored), +80000 (open) -> total +160750
+    //   secondIban: +25000 (open), -10000 (open) -> total +15000
+    //   Grand importedTotal = +175750, booked = +85000 (1), open = +95000 (3), ignored = -4250 (1)
+    // Ledger 180000 = +85000 (booked) + 5000 (manual) = +90000 -> difference = 90000 - 175750 = -85750
+    expect(rec).toEqual({
+      ledgerBankBalanceCents: 90000,
+      importedTotalCents: 175750,
+      bookedImportedCents: 85000,
+      bookedCount: 1,
+      openImportedCents: 95000,
+      openCount: 3,
+      ignoredImportedCents: -4250,
+      ignoredCount: 1,
+      manualLedgerBankCents: 5000,
+      differenceCents: -85750,
+      accounts: [
+        {
+          iban: secondIban,
+          importedTotalCents: 15000,
+          bookedCount: 0,
+          bookedCents: 0,
+          openCount: 2,
+          openCents: 15000,
+          ignoredCount: 0,
+          ignoredCents: 0,
+          lastBookingDate: "2026-04-11",
+        },
+        {
+          iban: OWN_IBAN,
+          importedTotalCents: 160750,
+          bookedCount: 1,
+          bookedCents: 85000,
+          openCount: 1,
+          openCents: 80000,
+          ignoredCount: 1,
+          ignoredCents: -4250,
+          lastBookingDate: "2026-04-03",
+        },
+      ],
+    });
+  });
+
+  it("splits CAMT.053 batch bookings into individual transactions on import", async () => {
+    const batchXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><BkToCstmrStmt>
+  <GrpHdr><MsgId>B</MsgId><CreDtTm>2026-05-01T08:00:00</CreDtTm></GrpHdr>
+  <Stmt><Id>SB</Id><Acct><Id><IBAN>${OWN_IBAN}</IBAN></Id></Acct>
+    <Ntry>
+      <Amt Ccy="EUR">300.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>
+      <BookgDt><Dt>2026-05-01</Dt></BookgDt><AcctSvcrRef>BATCH99</AcctSvcrRef>
+      <NtryDtls>
+        <TxDtls><Amt Ccy="EUR">180.00</Amt><RltdPties><Dbtr><Pty><Nm>Tenant A</Nm></Pty></Dbtr></RltdPties><RmtInf><Ustrd>May A</Ustrd></RmtInf></TxDtls>
+        <TxDtls><Amt Ccy="EUR">120.00</Amt><RltdPties><Dbtr><Pty><Nm>Tenant B</Nm></Pty></Dbtr></RltdPties><RmtInf><Ustrd>May B</Ustrd></RmtInf></TxDtls>
+      </NtryDtls>
+    </Ntry>
+  </Stmt>
+</BkToCstmrStmt></Document>`;
+    expect(await ok(anna, "POST", "/bank-imports", { format: "camt053", content: batchXml })).toEqual({
+      accounts: [{ iban: OWN_IBAN, imported: 2, duplicates: 0, skipped: 0 }],
+    });
+    const all = await transactions(anna);
+    expect(all.filter((t) => t.amountCents === 18000 || t.amountCents === 12000)).toHaveLength(2);
   });
 });
 

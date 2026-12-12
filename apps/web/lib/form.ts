@@ -1,14 +1,10 @@
 import { ERROR_CODES, type ErrorCode } from "@hv/contracts";
+import type { FormState } from "@hv/ui";
 import { ApiFailure } from "./api";
 import { getTranslate } from "./locale";
 import { parseMoney } from "./money";
 
-/** What a form action returns to its form. */
-export interface FormState {
-  readonly error?: { readonly message: string; readonly fields: readonly string[] };
-  /** Increases with every success, so the form knows to clear itself. */
-  readonly done?: number;
-}
+export type { FormState };
 
 /** Input the interface itself rejects before calling the API. */
 export class InvalidInput extends Error {

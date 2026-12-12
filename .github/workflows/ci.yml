@@ -132,6 +132,12 @@ jobs:
           for target in migrate api worker web; do
             docker build -f infra/docker/Dockerfile --target $target --label org.opencontainers.image.revision=$GITHUB_SHA -t hv/$target:ci .
           done
+      - name: Smoke-check container images
+        run: |
+          docker run --rm hv/api:ci node --input-type=module -e "await import('./dist/app.module.js'); await import('/app/packages/integrations/dist/index.js')"
+          docker run --rm hv/api:ci sh -c "node /app/infra/scripts/upload-backup.mjs; test \$? -eq 2"
+          docker run --rm hv/worker:ci node --input-type=module -e "await import('./dist/jobs.js')"
+          docker run --rm hv/migrate:ci node --input-type=module -e "await import('./dist/migrate.js'); const fs = await import('node:fs'); if (!fs.existsSync('migrations/0001_init.sql')) process.exit(1)"
       - name: Wait for verify and e2e
         if: github.ref == 'refs/heads/main'
         env:

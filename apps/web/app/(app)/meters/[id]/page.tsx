@@ -7,7 +7,7 @@ import { apiGet } from "../../../../lib/api";
 import { getTranslate } from "../../../../lib/locale";
 import { formatDate, today } from "../../../../lib/money";
 import { loadPortfolio } from "../../../../lib/portfolio";
-import { addReading, deleteReading } from "../../../actions/master-data";
+import { addReading, deleteReading, replaceMeter } from "../../../actions/master-data";
 
 export default async function MeterPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -15,6 +15,8 @@ export default async function MeterPage({ params }: { params: Promise<{ id: stri
   const [meters, portfolio] = await Promise.all([apiGet<Meter[]>("/meters"), loadPortfolio()]);
   const meter = meters.find((m) => m.id === id);
   if (!meter) notFound();
+  const replacedOld = meter.replacedMeterId ? meters.find((m) => m.id === meter.replacedMeterId) : undefined;
+  const replacedBy = meters.find((m) => m.replacedMeterId === meter.id);
   const readings = await apiGet<MeterReading[]>(`/meters/${id}/readings`);
   const unit = meter.unitId ? portfolio.unit(meter.unitId) : undefined;
   const building = unit?.building ?? portfolio.units.find((u) => u.building.id === meter.buildingId)?.building;
@@ -29,6 +31,22 @@ export default async function MeterPage({ params }: { params: Promise<{ id: stri
       </h1>
       <p className="muted">
         {unit ? `${building?.street ?? ""} · ${unit.label}` : `${building?.street ?? ""} · ${t("meters.wholeBuilding")}`} · {t(`meter.measure.${meter.measure}`)}
+        {replacedOld ? (
+          <>
+            {" · "}
+            {t("meters.replaces")}{" "}
+            <Link href={`/meters/${replacedOld.id}`}>{replacedOld.serialNumber}</Link>
+            {meter.replacedOn ? ` (${formatDate(meter.replacedOn, locale)})` : ""}
+          </>
+        ) : null}
+        {replacedBy ? (
+          <>
+            {" · "}
+            {t("meters.replacedBy")}{" "}
+            <Link href={`/meters/${replacedBy.id}`}>{replacedBy.serialNumber}</Link>
+            {replacedBy.replacedOn ? ` (${formatDate(replacedBy.replacedOn, locale)})` : ""}
+          </>
+        ) : null}
       </p>
       <section className="card">
         <h2>{t("meters.readings")}</h2>
@@ -74,6 +92,26 @@ export default async function MeterPage({ params }: { params: Promise<{ id: stri
           </Field>
         </Form>
       </section>
+      {replacedBy ? null : (
+        <details className="card">
+          <summary>{t("meters.replace")}</summary>
+          <p className="muted small">{t("meters.replaceHint")}</p>
+          <Form action={replaceMeter.bind(null, id)} submit={t("meters.replaceSubmit")} className="form inline">
+            <Field label={t("meters.newSerialNumber")}>
+              <input name="serialNumber" required maxLength={100} />
+            </Field>
+            <Field label={t("meters.replacedOn")}>
+              <input name="replacedOn" type="date" required defaultValue={today()} />
+            </Field>
+            <Field label={t("meters.finalReading")}>
+              <input name="finalReading" inputMode="decimal" required />
+            </Field>
+            <Field label={t("meters.initialReading")}>
+              <input name="initialReading" inputMode="decimal" defaultValue="0" />
+            </Field>
+          </Form>
+        </details>
+      )}
     </>
   );
 }

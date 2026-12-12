@@ -76,4 +76,37 @@ describe("documents", () => {
     const [receipt] = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body;
     expect(await call(anna, "DELETE", `/documents/${receipt.id}`)).toEqual({ status: 409, body: { code: "conflict" } });
   });
+
+  it("supports a receipt inbox: upload without expense, delete if unused, or attach once to an expense", async () => {
+    const tmpRes = await upload(anna, { kind: "receipt", fileName: "inbox-discard.pdf" }, pdf);
+    expect(tmpRes.status).toBe(201);
+    const tmp = await tmpRes.json();
+    expect(tmp).toMatchObject({ kind: "receipt", expenseId: null, propertyId: null, tenancyId: null, deletable: true });
+    expect((await call(anna, "GET", "/documents?inbox=true")).body.map((d: { id: string }) => d.id)).toEqual([tmp.id]);
+    expect((await call(anna, "GET", "/documents?receipts=true")).body.some((d: { id: string }) => d.id === tmp.id)).toBe(false);
+    expect((await call(anna, "DELETE", `/documents/${tmp.id}`)).status).toBe(204);
+    expect((await call(anna, "GET", "/documents?inbox=true")).body).toEqual([]);
+
+    const inboxRes = await upload(anna, { kind: "receipt", fileName: "inbox-keep.pdf" }, pdf);
+    expect(inboxRes.status).toBe(201);
+    const inboxDoc = await inboxRes.json();
+
+    // Another organization cannot see or attach Anna's inbox receipt or attach to Anna's expense.
+    expect((await call(ben, "GET", "/documents?inbox=true")).body).toEqual([]);
+    expect((await call(ben, "POST", `/documents/${inboxDoc.id}/attach`, { expenseId: expense })).status).toBe(404);
+
+    const attached = await call(anna, "POST", `/documents/${inboxDoc.id}/attach`, { expenseId: expense });
+    expect(attached.status).toBe(200);
+    expect(attached.body).toMatchObject({ id: inboxDoc.id, expenseId: expense, deletable: false });
+    expect((await call(anna, "GET", "/documents?inbox=true")).body).toEqual([]);
+    expect((await call(anna, "GET", `/documents?expenseId=${expense}`)).body.map((d: { id: string }) => d.id)).toContain(inboxDoc.id);
+
+    // Once attached, it cannot be re-attached or deleted.
+    expect(await call(anna, "POST", `/documents/${inboxDoc.id}/attach`, { expenseId: expense })).toEqual({ status: 409, body: { code: "conflict" } });
+    expect(await call(anna, "DELETE", `/documents/${inboxDoc.id}`)).toEqual({ status: 409, body: { code: "conflict" } });
+
+    // A non-receipt document cannot be attached to an expense.
+    const propDoc = await (await upload(anna, { kind: "other", fileName: "note.pdf", propertyId: property }, pdf)).json();
+    expect(await call(anna, "POST", `/documents/${propDoc.id}/attach`, { expenseId: expense })).toEqual({ status: 409, body: { code: "conflict" } });
+  });
 });
