@@ -5,7 +5,10 @@ import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getTranslate();
-  return { title: t("app.name") };
+  return {
+    title: t("app.name"),
+    applicationName: "Flataro",
+  };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

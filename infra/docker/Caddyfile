@@ -23,3 +23,7 @@
 		format console
 	}
 }
+
+# REDIRECT=on (production): redirects www.$DOMAIN, $ALT_DOMAIN and www.$ALT_DOMAIN
+# permanently to https://$DOMAIN. REDIRECT=off (staging): disabled.
+import redirect-{$REDIRECT}.caddy

@@ -1,5 +1,5 @@
 import type { MeResponse } from "@hv/contracts";
-import { Icon, NavGroup, type IconName } from "@hv/ui";
+import { BrandMark, Icon, NavGroup, type IconName } from "@hv/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { NavLink } from "../../components/nav-link";
@@ -54,7 +54,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         <div className="sidebar-brand">
           <Link href="/" className="brand-link">
             <span className="brand-mark">
-              <Icon name="building" size={18} />
+              <BrandMark size={30} />
             </span>
             <span className="brand-copy">
               <span className="brand">{t("app.name")}</span>

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ActionButton, Form } from "./client.js";
-import { Badge, Card, EmptyState, Field, Icon, NavGroup, PageHeader, ProgressBar, StatTile } from "./index.js";
+import { Badge, BrandMark, Card, EmptyState, Field, Icon, NavGroup, PageHeader, ProgressBar, StatTile } from "./index.js";
 
 describe("@hv/ui", () => {
   it("links Field label and hint to its control", () => {
@@ -81,6 +81,10 @@ describe("@hv/ui", () => {
     );
     expect(group).toContain("nav-group-title");
     expect(group).toContain("Finance");
+
+    const mark = renderToStaticMarkup(<BrandMark size={28} />);
+    expect(mark).toContain('viewBox="0 0 32 32"');
+    expect(mark).toContain('aria-hidden="true"');
   });
 
   it("renders Form and ActionButton", () => {

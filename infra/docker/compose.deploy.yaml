@@ -74,6 +74,9 @@ services:
       GATE: ${GATE:?set in .env to on or off}
       GATE_USER: ${GATE_USER:-}
       GATE_PASSWORD_HASH: ${GATE_PASSWORD_HASH:-}
+      # on (production): redirect www.$DOMAIN, $ALT_DOMAIN and www.$ALT_DOMAIN to $DOMAIN.
+      REDIRECT: ${REDIRECT:-off}
+      ALT_DOMAIN: ${ALT_DOMAIN:-}
     ports:
       - "80:80"
       - "443:443"
@@ -82,6 +85,8 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ./gate-on.caddy:/etc/caddy/gate-on.caddy:ro
       - ./gate-off.caddy:/etc/caddy/gate-off.caddy:ro
+      - ./redirect-on.caddy:/etc/caddy/redirect-on.caddy:ro
+      - ./redirect-off.caddy:/etc/caddy/redirect-off.caddy:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

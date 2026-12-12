@@ -117,11 +117,13 @@ environment, so staging credentials can never reach production data.
    outbound accept, and inbound rules accepting TCP 22, 80, 443 and UDP 443
    from anywhere; Scaleway's own rules that block outgoing SMTP stay. Add the
    server's address to the database's Allowed IPs.
-5. **Domain.** A DNS A record (e.g. `staging.example.de`) to the server's IP.
-   Staging can do without a domain: `<ip-with-dashes>.sslip.io` (e.g.
-   `203-0-113-10.sslip.io`) resolves to that IP through a free public
-   service, and Let's Encrypt issues certificates for it. Production needs a
-   domain of its own.
+5. **Domain.** Point DNS A (and optionally AAAA) records to the server's IP:
+   - Staging: `staging.flataro.com` (`DOMAIN=staging.flataro.com`, `REDIRECT=off`).
+   - Production: `flataro.com` as primary (`DOMAIN=flataro.com`, `REDIRECT=on`,
+     `ALT_DOMAIN=flataro.de`), with DNS records for `flataro.com`,
+     `www.flataro.com`, `flataro.de` and `www.flataro.de` so Caddy issues TLS
+     certificates and permanently redirects the secondary hosts to
+     `https://flataro.com`.
 6. **Prepare the server.** The repository is private: create a read-only
    deploy key on the server and add its public half under the repository's
    Settings → Deploy keys (without write access):

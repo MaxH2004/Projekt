@@ -35,7 +35,9 @@ storage).
   object (`If-None-Match: *`); checked on Scaleway.
 - **Server: one Scaleway instance** with 2 GB memory, Ubuntu 26.04 LTS, a
   security group that lets in only TCP 22, 80, 443 and UDP 443. Staging runs
-  under an sslip.io name until there is a domain.
+  under `staging.flataro.com`; production runs under `flataro.com` with
+  permanent redirects from `www.flataro.com`, `flataro.de` and
+  `www.flataro.de`.
 - **Staging follows green `main`** through a timer on the server
   (`infra/scripts/auto-deploy.sh`). Production keeps a fixed `sha-` tag and
   is updated by hand.
@@ -56,4 +58,3 @@ storage).
 - Monitoring and error tracking beyond the deployment notice.
 - Infrastructure as code (Terraform with the Scaleway provider); the setup is
   done by hand in the console for now.
-- A domain for production.
