@@ -1,0 +1,6 @@
+# Imported by the Caddyfile when REDIRECT=on: redirects the www host and
+# secondary TLD (e.g. www.flataro.com, flataro.de, www.flataro.de) permanently
+# to the canonical DOMAIN.
+www.{$DOMAIN}, {$ALT_DOMAIN}, www.{$ALT_DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

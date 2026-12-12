@@ -24,7 +24,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: required("DATABASE_URL"),
     authSecretKey: required("AUTH_SECRET_KEY"),
     cookieSecure: env.COOKIE_SECURE !== "false",
-    totpIssuer: env.TOTP_ISSUER ?? "Hausverwaltung",
+    totpIssuer: env.TOTP_ISSUER ?? "Flataro",
     fileStorage: {
       kind: env.FILE_STORAGE ?? "none",
       directory: env.FILE_STORAGE_DIR,

@@ -31,6 +31,32 @@ const PATHS: Record<IconName, string> = {
   alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
 };
 
+/** Flataro brand mark: pitched roofline enclosing three apartment units. */
+export function BrandMark({ size = 28, className }: { size?: number; className?: string }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      className={className ? `brand-svg ${className}` : "brand-svg"}
+    >
+      <rect width="32" height="32" rx="6" fill="var(--brand-mark-bg, #0F1218)" />
+      <path
+        d="M6.5 14.5L16 7L25.5 14.5"
+        stroke="var(--brand-mark-fg, #FFFFFF)"
+        strokeWidth="2.2"
+        strokeLinecap="square"
+        strokeLinejoin="miter"
+      />
+      <rect x="9.5" y="15.5" width="5.5" height="5.5" rx="0.8" fill="var(--brand-mark-fg, #FFFFFF)" />
+      <rect x="17" y="15.5" width="5.5" height="5.5" rx="0.8" fill="var(--brand-cobalt, #2546F0)" />
+      <rect x="9.5" y="22.5" width="5.5" height="4.2" rx="0.8" fill="var(--brand-mark-fg, #FFFFFF)" fillOpacity="0.72" />
+    </svg>
+  );
+}
+
 /** Minimal inline stroke icon; decorative by default so screen readers skip it. */
 export function Icon({ name, size = 16, className }: { name: IconName; size?: number; className?: string }) {
   return (
