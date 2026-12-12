@@ -35,15 +35,20 @@ export async function enterTenant(client: PoolClient, tenantId: string): Promise
 
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  let broken = false;
   try {
     await client.query("BEGIN");
     const result = await fn(client);
     await client.query("COMMIT");
     return result;
   } catch (err) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      broken = true;
+    }
     throw err;
   } finally {
-    client.release();
+    client.release(broken);
   }
 }

@@ -32,6 +32,9 @@ export interface SettlementCorrectionDiff {
 export function diffSettlements(previous: SettlementSnapshot, corrected: SettlementSnapshot): SettlementCorrectionDiff {
   const prevById = new Map(previous.statements.map((s) => [s.occupancyId, s]));
   const corrById = new Map(corrected.statements.map((s) => [s.occupancyId, s]));
+  if (prevById.size !== previous.statements.length || corrById.size !== corrected.statements.length) {
+    throw new RangeError("Occupancy ids in settlement snapshot must be unique");
+  }
   const ids = [...new Set([...prevById.keys(), ...corrById.keys()])];
 
   const lines: CorrectionLine[] = ids.map((occupancyId) => {

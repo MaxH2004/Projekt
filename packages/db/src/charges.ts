@@ -32,27 +32,48 @@ export async function generateRentCharges(client: PoolClient, tenantId: string, 
     )
   ).rows;
 
-  const created: string[] = [];
+  const versionsByTenancy = new Map<string, { kind: string; amountCents: bigint; from: string; to: string | null }[]>();
+  for (const v of versions) {
+    const list = versionsByTenancy.get(v.tenancyId) ?? [];
+    list.push({ kind: v.kind, amountCents: BigInt(v.amountCents), from: v.from, to: v.to });
+    versionsByTenancy.set(v.tenancyId, list);
+  }
+
+  const rowsToInsert: { tenancyId: string; kind: string; amount: string; due: string }[] = [];
   for (const tenancy of tenancies) {
-    const own = versions
-      .filter((v) => v.tenancyId === tenancy.id)
-      .map((v) => ({ kind: v.kind, amountCents: BigInt(v.amountCents), from: v.from, to: v.to }));
+    const own = versionsByTenancy.get(tenancy.id) ?? [];
     for (const charge of monthlyCharges(month, tenancy, own, tenancy.proration)) {
-      const row = (
-        await client.query<{ id: string }>(
-          `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           ON CONFLICT (tenancy_id, period_month, kind) DO NOTHING RETURNING id`,
-          [tenantId, tenancy.id, period.from, charge.kind, charge.amountCents.toString(), rentDueDate(charge.dueDate, tenancy.state)],
-        )
-      ).rows[0];
-      if (row) created.push(row.id);
+      rowsToInsert.push({
+        tenancyId: tenancy.id,
+        kind: charge.kind,
+        amount: charge.amountCents.toString(),
+        due: rentDueDate(charge.dueDate, tenancy.state),
+      });
     }
   }
-  const withNew = (
-    await client.query<{ tenancy_id: string }>("SELECT DISTINCT tenancy_id FROM rent_charge WHERE id = ANY($1::uuid[]) ORDER BY tenancy_id", [created])
+  if (rowsToInsert.length === 0) return [];
+
+  const inserted = (
+    await client.query<{ id: string; tenancyId: string }>(
+      `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date)
+       SELECT $1, t.tenancy_id, $2::date, t.kind, t.amount_cents, t.due_date
+       FROM unnest($3::uuid[], $4::text[], $5::bigint[], $6::date[]) AS t(tenancy_id, kind, amount_cents, due_date)
+       ON CONFLICT (tenancy_id, period_month, kind) WHERE kind <> 'settlement_balance' DO NOTHING
+       RETURNING id, tenancy_id AS "tenancyId"`,
+      [
+        tenantId,
+        period.from,
+        rowsToInsert.map((r) => r.tenancyId),
+        rowsToInsert.map((r) => r.kind),
+        rowsToInsert.map((r) => r.amount),
+        rowsToInsert.map((r) => r.due),
+      ],
+    )
   ).rows;
-  for (const { tenancy_id } of withNew) await applyTenancyCredit(client, tenantId, tenancy_id, bookingDate);
+
+  const created = inserted.map((r) => r.id);
+  const withNew = [...new Set(inserted.map((r) => r.tenancyId))].sort();
+  for (const tenancyId of withNew) await applyTenancyCredit(client, tenantId, tenancyId, bookingDate);
   return created;
 }
 
@@ -71,12 +92,20 @@ export async function refreshDueDates(client: PoolClient): Promise<number> {
        WHERE c.kind <> 'settlement_balance' AND c.cancelled_at IS NULL`,
     )
   ).rows;
-  let changed = 0;
+  const ids: string[] = [];
+  const dues: string[] = [];
   for (const row of rows) {
     const due = rentDueDate(row.start, row.state);
     if (due === row.due) continue;
-    await client.query("UPDATE rent_charge SET due_date = $2 WHERE id = $1", [row.id, due]);
-    changed += 1;
+    ids.push(row.id);
+    dues.push(due);
   }
-  return changed;
+  if (ids.length === 0) return 0;
+  await client.query(
+    `UPDATE rent_charge c SET due_date = u.due_date
+     FROM unnest($1::uuid[], $2::date[]) AS u(id, due_date)
+     WHERE c.id = u.id`,
+    [ids, dues],
+  );
+  return ids.length;
 }

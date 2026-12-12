@@ -391,7 +391,7 @@
   "category.laundry_facilities": "Lavandería",
   "category.other": "Otros gastos",
   "reports.title": "Ingresos y gastos {year}",
-  "reports.hint": "Por fecha de contabilización, por inmueble. No es una declaración fiscal: la amortización no se tiene en cuenta.",
+  "reports.hint": "Ingresos y gastos por inmueble según fecha de contabilización, además del resumen fiscal § 21 y § 35a EStG.",
   "reports.empty": "No hay asientos en este año.",
   "reports.noProperty": "Sin inmueble",
   "reports.income": "Ingresos",
@@ -423,7 +423,7 @@
   "error.not_found": "No encontrado. Quizá se haya modificado entretanto.",
   "error.conflict": "Esto choca con datos existentes, p. ej. un nombre duplicado o un periodo solapado.",
   "error.allocation_exceeds_open_amount": "El importe supera lo pendiente.",
-  "error.bank_statement_unreadable": "El archivo no es un extracto CAMT.053 legible.",
+  "error.bank_statement_unreadable": "El archivo no es un extracto bancario legible (CAMT.053 o CSV).",
   "error.bank_transaction_not_bookable": "Este movimiento no se puede registrar así. Quizá ya esté registrado.",
   "account.120000": "Créditos frente a inquilinos",
   "account.135000": "Fianzas entregadas",
@@ -612,5 +612,12 @@
   "settlementKey.consumption": "Consumo (contador)",
   "settlements.supersededHint": "Esta liquidación ha sido sustituida por una liquidación rectificativa.",
   "settlements.correctsHint": "Esta es una liquidación rectificativa.",
-  "settlements.previousLink": "Ver liquidación anterior"
+  "settlements.previousLink": "Ver liquidación anterior",
+  "settlements.supersededBadge": "Sustituida",
+  "settlements.correctionBadge": "Rectificativa",
+  "settlements.correctionDelta": "Diferencia",
+  "audit.table.document": "Documento",
+  "audit.table.credit_refund": "Reembolso de saldo",
+  "audit.table.bank_booking": "Asiento bancario directo",
+  "audit.table.tenancy_occupants": "Número de ocupantes"
 }

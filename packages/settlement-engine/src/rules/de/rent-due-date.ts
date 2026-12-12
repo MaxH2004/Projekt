@@ -47,7 +47,7 @@ const RULES: readonly HolidayRule[] = [
   { name: "german_unity_day", date: "10-03", states: ALL },
   { name: "reformation_day", date: "10-31", states: ["BB", "MV", "SN", "ST", "TH"] },
   { name: "reformation_day", date: "10-31", states: ["HB", "HH", "NI", "SH"], fromYear: 2018 },
-  { name: "reformation_day", date: "10-31", states: ["BW", "BY", "BE", "HE", "NW", "RP", "SL"], onlyYears: [2017] },
+  { name: "reformation_day", date: "10-31", states: ALL, onlyYears: [2017] },
   { name: "all_saints_day", date: "11-01", states: ["BW", "BY", "NW", "RP", "SL"] },
   { name: "repentance_day", date: "repentance_day", states: ["SN"] },
   { name: "christmas_day", date: "12-25", states: ALL },
@@ -145,9 +145,13 @@ export function rentDueDate(periodStart: IsoDate, state: FederalState | null): I
   let day = toDayNumber(periodStart);
   let count = 0;
   for (;;) {
-    if (isWorkingDay(fromDayNumber(day), state)) {
-      count += 1;
-      if (count === 3) return fromDayNumber(day);
+    const wd = weekday(day);
+    if (wd !== 0 && wd !== 6) {
+      const iso = fromDayNumber(day);
+      if (!holidaySet(Number(iso.slice(0, 4)), state).has(iso)) {
+        count += 1;
+        if (count === 3) return iso;
+      }
     }
     day += 1;
   }

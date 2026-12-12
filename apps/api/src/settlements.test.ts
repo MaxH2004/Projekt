@@ -254,3 +254,92 @@ describe("preview and finalize", () => {
     }
   });
 });
+
+describe("audit regression guards", () => {
+  it("prorates service_period costs across partial overlap, allows same-month correction settlements, blocks cancelling superseded settlements, and excludes superseded settlements from § 35a", async () => {
+    const p2 = (await ok(anna, "POST", "/properties", { name: "Oak Lane 2" })).id;
+    const b2 = (await ok(anna, "POST", `/properties/${p2}/buildings`, { street: "Oak Lane 2", postalCode: "12345", city: "Sampletown" })).id;
+    const u2 = (await ok(anna, "POST", `/buildings/${b2}/units`, { label: "1", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Regression" })).id;
+    const ten = (await ok(anna, "POST", "/tenancies", { unitId: u2, startDate: "2026-01-01", personIds: [pers], baseRentCents: 50000, operatingCostAdvanceCents: 0 })).id;
+
+    // 365-day service period (2026-07-01..2027-06-30): 184 days fall in 2026 -> round(36500 * 184 / 365) = 18400 cents.
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2027-01-10",
+      paidFrom: "bank",
+      lines: [
+        {
+          accountCode: "630300",
+          propertyId: p2,
+          amountCents: 36500,
+          operatingCostCategory: "garden",
+          section35aHouseholdCents: 36500,
+          servicePeriodFrom: "2026-07-01",
+          servicePeriodTo: "2027-06-30",
+        },
+      ],
+    });
+
+    const p2Keys = { garden: { key: "area" as const }, chimney_cleaning: { key: "area" as const } };
+    const prev = await ok(anna, "POST", "/settlements/preview", {
+      propertyId: p2,
+      ...period,
+      costBasis: "service_period",
+      keys: p2Keys,
+    });
+    expect(prev.statements[0].totalCents).toBe(18400);
+    expect(prev.statements[0].section35a).toEqual({ householdCents: 18400, craftsmanCents: 0 });
+
+    const s1 = await ok(anna, "POST", "/settlements", {
+      propertyId: p2,
+      ...period,
+      costBasis: "service_period",
+      keys: p2Keys,
+      dueDate: "2027-02-10",
+    });
+
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-08-01",
+      paidFrom: "bank",
+      lines: [
+        {
+          accountCode: "632200",
+          propertyId: p2,
+          amountCents: 10000,
+          operatingCostCategory: "chimney_cleaning",
+          section35aCraftsmanCents: 10000,
+          servicePeriodFrom: "2026-01-01",
+          servicePeriodTo: "2026-12-31",
+        },
+      ],
+    });
+
+    // Same-month correction settlement (both due dates in 2027-02): succeeds with partial unique index,
+    // cancels s1's unpaid charge, and issues a replacement 28400 charge (corrected 28400 - 0 net paid).
+    const s2 = await ok(anna, "POST", `/settlements/${s1.id}/correct`, {
+      propertyId: p2,
+      ...period,
+      costBasis: "service_period",
+      keys: p2Keys,
+      dueDate: "2027-02-20",
+    });
+    expect(s2.result.correction.lines[0]).toEqual({
+      tenancyId: ten,
+      previousBalanceCents: 18400,
+      correctedBalanceCents: 28400,
+      deltaBalanceCents: 28400,
+    });
+    expect(await ok(anna, "GET", `/charges?tenancyId=${ten}&status=open`)).toHaveLength(1);
+
+    // Superseded original settlement cannot be cancelled.
+    expect((await call(anna, "POST", `/settlements/${s1.id}/cancel`)).status).toBe(409);
+
+    // Section 35a report includes only the active correction settlement s2, not superseded s1.
+    const s35 = (await ok(anna, "GET", `/tax/section-35a?year=2026&propertyId=${p2}`)) as {
+      properties: { tenancyShares: { settlementId: string; tenancyId: string; householdCents: number; craftsmanCents: number }[] }[];
+    };
+    expect(s35.properties[0]!.tenancyShares).toEqual([
+      { settlementId: s2.id, from: "2026-01-01", to: "2026-12-31", tenancyId: ten, householdCents: 18400, craftsmanCents: 10000 },
+    ]);
+  });
+});

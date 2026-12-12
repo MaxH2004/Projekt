@@ -63,6 +63,8 @@ export default async function SettlementsPage() {
                   <td>
                     {formatDate(s.from, locale)} – {formatDate(s.to, locale)}
                     {s.cancelled ? <span className="badge">{t("settlements.cancelledBadge")}</span> : null}
+                    {s.superseded ? <span className="badge">{t("settlements.supersededBadge")}</span> : null}
+                    {s.correctsSettlementId ? <span className="badge">{t("settlements.correctionBadge")}</span> : null}
                   </td>
                   <td className="num">{s.statementCount}</td>
                 </tr>

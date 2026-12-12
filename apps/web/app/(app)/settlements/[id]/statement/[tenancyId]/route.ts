@@ -25,6 +25,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
 
   const [sender, portfolio, locale] = await Promise.all([loadSender(), loadPortfolio(), getLocale()]);
   const recipient = recipientOf(portfolio, tenancyId);
+  const correctionLine = settlement.result.correction?.lines.find((l) => l.tenancyId === tenancyId);
 
   const payload: OperatingCostStatementData = {
     ...sender,
@@ -50,6 +51,14 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     dueDate: settlement.dueDate,
     ...(statement.section35a
       ? { section35a: { householdCents: BigInt(statement.section35a.householdCents), craftsmanCents: BigInt(statement.section35a.craftsmanCents) } }
+      : {}),
+    ...(correctionLine
+      ? {
+          correction: {
+            previousBalanceCents: BigInt(correctionLine.previousBalanceCents),
+            deltaBalanceCents: BigInt(correctionLine.deltaBalanceCents),
+          },
+        }
       : {}),
   };
 

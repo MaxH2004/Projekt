@@ -8,7 +8,7 @@ export async function GET(): Promise<Response> {
   return new Response(res.body, {
     headers: {
       "content-type": "application/json; charset=utf-8",
-      "content-disposition": `attachment; filename="hausverwaltung-export-${day}.json"`,
+      "content-disposition": `attachment; filename="flataro-export-${day}.json"`,
       "cache-control": "private, no-store",
     },
   });

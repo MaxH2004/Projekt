@@ -156,8 +156,16 @@ export function settle(data: SettlementData, config: SettlementConfig): { input:
     const days = daysOf.get(tenancy.id)!;
     const unit = data.units.find((u) => u.id === tenancy.unitId)!;
     switch (cost.key) {
-      case "area":
-        return { key: "area", ownWeight: unit.areaCentiSqm!, totalWeight: totalArea, days, periodDays };
+      case "area": {
+        let ownArea = unit.areaCentiSqm!;
+        if (unit.areaPeriods && unit.areaPeriods.length > 1 && days > 0) {
+          const activeFrom = tenancy.from > period.from ? tenancy.from : period.from;
+          const activeTo = tenancy.to !== null && tenancy.to < period.to ? tenancy.to : period.to;
+          const areaDays = unit.areaPeriods.reduce((sum, seg) => sum + seg.areaCentiSqm * BigInt(overlapDays({ from: activeFrom, to: activeTo }, seg)), 0n);
+          ownArea = Number((areaDays * 2n + BigInt(days)) / (BigInt(days) * 2n));
+        }
+        return { key: "area", ownWeight: ownArea, totalWeight: totalArea, days, periodDays };
+      }
       case "units":
         return { key: "units", ownWeight: 1, totalWeight: data.units.length, days, periodDays };
       case "persons":
@@ -190,13 +198,20 @@ export function settle(data: SettlementData, config: SettlementConfig): { input:
       let householdTotal = 0;
       let craftsmanTotal = 0;
       const lines = s.lines.map((l) => {
-        const hh = s35Share(l.category, "household");
-        const cr = s35Share(l.category, "craftsman");
+        const shareCents = Number(l.shareCents);
+        let hh = s35Share(l.category, "household");
+        let cr = s35Share(l.category, "craftsman");
+        // Independent half-up rounding on household + craftsman cannot exceed the tenant's line share.
+        if (shareCents >= 0 && hh + cr > shareCents) {
+          const overflow = hh + cr - shareCents;
+          if (cr >= overflow) cr -= overflow;
+          else hh = Math.max(0, hh - overflow);
+        }
         householdTotal += hh;
         craftsmanTotal += cr;
         return {
           category: l.category,
-          shareCents: Number(l.shareCents),
+          shareCents,
           basis: basis(costs.find((c) => c.id === l.costId)!, tenancy),
           ...(hh > 0 ? { section35aHouseholdCents: hh } : {}),
           ...(cr > 0 ? { section35aCraftsmanCents: cr } : {}),

@@ -73,6 +73,9 @@ describe("PostgreSQL event job queue", () => {
     expect(await reclaimStaleJobs(pool, 600, new Date("2026-06-01T10:15:00Z"))).toBe(1);
     const reclaimed = await claimNextJob(pool, "worker-3", { now: new Date("2026-06-01T10:15:00Z") });
     expect(reclaimed).toMatchObject({ id: claimed2!.id, attempts: 2 });
-    await completeJob(pool, reclaimed!.id);
+    // Previous owner (worker-2) lost the lease and cannot fail or complete the job anymore.
+    expect(await failJob(pool, claimed2!.id, "stale worker timeout", { workerId: "worker-2", now: new Date("2026-06-01T10:16:00Z") })).toBeNull();
+    expect(await completeJob(pool, claimed2!.id, "worker-2")).toBe(false);
+    expect(await completeJob(pool, reclaimed!.id, "worker-3")).toBe(true);
   });
 });

@@ -391,7 +391,7 @@
   "category.laundry_facilities": "Buanderie",
   "category.other": "Autres charges",
   "reports.title": "Recettes et dépenses {year}",
-  "reports.hint": "Par date de comptabilisation, par bien. Ce n'est pas une déclaration fiscale : l'amortissement n'est pas pris en compte.",
+  "reports.hint": "Recettes et dépenses par bien et par date de comptabilisation, avec synthèse fiscale § 21 et § 35a EStG.",
   "reports.empty": "Aucune écriture cette année.",
   "reports.noProperty": "Sans bien",
   "reports.income": "Recettes",
@@ -423,7 +423,7 @@
   "error.not_found": "Introuvable. Il a peut-être été modifié entre-temps.",
   "error.conflict": "Cela entre en conflit avec des données existantes, par ex. un nom en double ou une période qui se chevauche.",
   "error.allocation_exceeds_open_amount": "Le montant dépasse le montant dû.",
-  "error.bank_statement_unreadable": "Le fichier n'est pas un relevé CAMT.053 lisible.",
+  "error.bank_statement_unreadable": "Le fichier n'est pas un relevé bancaire lisible (CAMT.053 ou CSV).",
   "error.bank_transaction_not_bookable": "Cette opération ne peut pas être enregistrée ainsi. Elle l'est peut-être déjà.",
   "account.120000": "Créances sur locataires",
   "account.135000": "Dépôts versés",
@@ -612,5 +612,12 @@
   "settlementKey.consumption": "Consommation (compteur)",
   "settlements.supersededHint": "Ce décompte a été remplacé par un décompte rectificatif.",
   "settlements.correctsHint": "Ceci est un décompte rectificatif.",
-  "settlements.previousLink": "Voir le décompte initial"
+  "settlements.previousLink": "Voir le décompte initial",
+  "settlements.supersededBadge": "Remplacé",
+  "settlements.correctionBadge": "Rectificatif",
+  "settlements.correctionDelta": "Différence",
+  "audit.table.document": "Document",
+  "audit.table.credit_refund": "Remboursement d'avoir",
+  "audit.table.bank_booking": "Écriture bancaire directe",
+  "audit.table.tenancy_occupants": "Nombre d'occupants"
 }

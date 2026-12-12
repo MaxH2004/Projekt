@@ -8,7 +8,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) return new Response(null, { status: 404 });
   const res = await apiRequest("GET", `/documents/${id}/content`);
-  if (!res.ok) return new Response(null, { status: res.status === 401 ? 401 : 404 });
+  if (!res.ok) return new Response(null, { status: res.status === 401 || res.status === 404 || res.status === 503 ? res.status : 500 });
   return new Response(res.body, {
     headers: {
       "content-type": res.headers.get("content-type") ?? "application/octet-stream",

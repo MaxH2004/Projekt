@@ -64,6 +64,9 @@ export function splitCo2Costs(input: Co2SplitInput): Co2SplitResult {
     CO2_RESIDENTIAL_TIERS[CO2_RESIDENTIAL_TIERS.length - 1]!;
 
   const restriction = input.restriction ?? "none";
+  if (restriction !== "none" && restriction !== "half" && restriction !== "exempt") {
+    throw new RangeError(`Invalid CO2 restriction: ${String(restriction)}`);
+  }
   // Basis points (10000 = 100%) allow exact halving of odd percentages (e.g. 95% -> 47.5% = 4750 bps).
   let landlordBps = tier.landlordPercent * 100;
   if (restriction === "half") landlordBps = Math.floor(landlordBps / 2);

@@ -210,4 +210,28 @@ describe("binary PDF 1.4 rendering", () => {
     const startXref = Number(/startxref\n(\d+)\n%%EOF/.exec(text)?.[1]);
     expect(ascii(bytes.subarray(startXref, startXref + 4))).toBe("xref");
   });
+
+  it("renders correction statement delta, omits heating disclaimer when heating is included, and rejects invalid dates", () => {
+    const corrHtml = renderTemplate("operating-cost-statement", "de", {
+      ...statement,
+      lines: [{ category: "heating", totalCostCents: 100_000n, key: "direct", ownWeight: 1, totalWeight: 1, shareCents: 100_000n }],
+      balanceCents: 20_000n,
+      correction: { previousBalanceCents: 15_000n, deltaBalanceCents: 5_000n },
+    });
+    expect(corrHtml).toContain("Korrekturabrechnung");
+    expect(corrHtml).toContain("50,00");
+    expect(corrHtml).not.toContain("sind nicht Teil dieser Abrechnung");
+
+    // French large money amount keeps currency glued (no standalone (\200) Tj line).
+    const frPdf = ascii(
+      renderTemplatePdf("payment-reminder", "fr", {
+        ...data,
+        items: [{ dueDate: "2025-04-03", description: "Loyer", amountCents: 123_456_789n }],
+      }),
+    );
+    expect(frPdf).not.toContain("(\\200) Tj");
+
+    // Calendar date validation rejects non-existent dates like Feb 30.
+    expect(() => renderTemplate("payment-reminder", "de", { ...data, letterDate: "2026-02-30" })).toThrow(RangeError);
+  });
 });

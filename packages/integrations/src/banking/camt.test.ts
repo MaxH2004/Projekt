@@ -152,5 +152,24 @@ describe("camt.053", () => {
     expect(() => parseCamt053(`<!DOCTYPE x [<!ENTITY a "aaaa">]>${statement("02", rentV2)}`)).toThrow(/document type/);
     const badAmount = entry(`<Amt Ccy="EUR">1,00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt>`);
     expect(() => parseCamt053(statement("02", badAmount))).toThrow(/invalid amount/);
+    // Truncated / malformed XML and invalid calendar dates are rejected.
+    expect(() => parseCamt053(statement("02", rentV2).slice(0, -30))).toThrow(CamtFormatError);
+    const badDate = entry(`<Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-02-31</Dt></BookgDt>`);
+    expect(() => parseCamt053(statement("02", badDate))).toThrow(/invalid date/);
+  });
+
+  it("skips zero-amount entries and falls back cleanly when batch sub-amounts do not reconcile", () => {
+    const zero = entry(`<Amt Ccy="EUR">0.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt>`);
+    const badBatch = entry(`
+      <Amt Ccy="EUR">1500.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts>
+      <BookgDt><Dt>2026-03-06</Dt></BookgDt><AcctSvcrRef>BATCH-FEE</AcctSvcrRef>
+      <NtryDtls>
+        <TxDtls><Amt Ccy="EUR">850.00</Amt><Refs><AcctSvcrRef>CHILD-1</AcctSvcrRef></Refs></TxDtls>
+        <TxDtls><Amt Ccy="EUR">645.00</Amt><Refs><AcctSvcrRef>CHILD-2</AcctSvcrRef></Refs></TxDtls>
+      </NtryDtls>`);
+    const [stmt] = parseCamt053(statement("02", zero + badBatch));
+    expect(stmt!.skipped).toEqual([{ reason: "zero_amount", bookingDate: "2026-03-05" }]);
+    expect(stmt!.transactions).toHaveLength(1);
+    expect(stmt!.transactions[0]).toMatchObject({ providerTransactionId: "ref:BATCH-FEE", amountCents: 150000n });
   });
 });

@@ -16,7 +16,7 @@ export default async function OverviewPage() {
     apiGet<Deadline[]>("/deadlines"),
   ]);
   const day = today();
-  const overdue = open.filter((c) => c.dueDate <= day);
+  const overdue = open.filter((c) => c.dueDate < day);
   const overdueTotal = overdue.reduce((s, c) => s + c.openCents, 0);
   const running = portfolio.tenancies.filter((tn) => tn.startDate <= day && (tn.endDate === null || tn.endDate >= day));
   const rentedUnitIds = new Set(running.map((tn) => tn.unitId));

@@ -24,10 +24,17 @@ if (!Number.isFinite(queuePollMs) || queuePollMs < 250) {
 }
 
 const workerId = `${hostname()}:${process.pid}`;
-const pool = new pg.Pool({ connectionString: url, max: 4 });
+const pool = new pg.Pool({ connectionString: url, max: 4, connectionTimeoutMillis: 10_000, idleTimeoutMillis: 30_000 });
+pool.on("error", (err) => log({ poolError: err.message }));
+
 let runningPeriodic: Promise<void> = Promise.resolve();
 let runningQueue: Promise<void> = Promise.resolve();
+let periodicTimer: NodeJS.Timeout | null = null;
+let queueTimer: NodeJS.Timeout | null = null;
 let stopping = false;
+let lastReclaimAt = 0;
+const RECLAIM_INTERVAL_MS = 5 * 60_000;
+const registeredKinds = Object.keys(QUEUE_HANDLERS);
 
 async function tickPeriodic(): Promise<void> {
   for (const job of JOBS) {
@@ -42,10 +49,17 @@ async function tickPeriodic(): Promise<void> {
   }
 }
 
-async function tickQueue(reclaimStale = false): Promise<void> {
+async function tickQueue(): Promise<void> {
   if (stopping) return;
+  const nowMs = Date.now();
+  const reclaimStale = nowMs - lastReclaimAt >= RECLAIM_INTERVAL_MS;
   try {
-    const outcomes = await processQueueBatch(pool, workerId, { reclaimStale });
+    const outcomes = await processQueueBatch(pool, workerId, {
+      kinds: registeredKinds,
+      reclaimStale,
+      shouldStop: () => stopping,
+    });
+    if (reclaimStale) lastReclaimAt = nowMs;
     for (const o of outcomes) log({ queueJobId: o.id, kind: o.kind, status: o.status, detail: o.detail });
   } catch (err) {
     log({ queue: "poll_error", error: err instanceof Error ? err.message : String(err) });
@@ -56,23 +70,29 @@ function log(entry: Record<string, unknown>): void {
   console.log(JSON.stringify({ at: new Date().toISOString(), ...entry }));
 }
 
-const periodicTimer = setInterval(() => {
-  runningPeriodic = runningPeriodic.then(tickPeriodic);
-  runningQueue = runningQueue.then(() => tickQueue(true));
-}, intervalMinutes * 60_000);
+function schedulePeriodic(): void {
+  if (stopping) return;
+  periodicTimer = setTimeout(() => {
+    runningPeriodic = tickPeriodic().finally(schedulePeriodic);
+  }, intervalMinutes * 60_000);
+}
 
-const queueTimer = setInterval(() => {
-  runningQueue = runningQueue.then(() => tickQueue(false));
-}, queuePollMs);
+function scheduleQueue(): void {
+  if (stopping) return;
+  queueTimer = setTimeout(() => {
+    runningQueue = tickQueue().finally(scheduleQueue);
+  }, queuePollMs);
+}
 
-runningPeriodic = tickPeriodic();
-runningQueue = tickQueue(true);
-log({ started: true, workerId, intervalMinutes, queuePollMs, jobs: JOBS.map((j) => j.name), queueHandlers: Object.keys(QUEUE_HANDLERS) });
+runningPeriodic = tickPeriodic().finally(schedulePeriodic);
+runningQueue = tickQueue().finally(scheduleQueue);
+log({ started: true, workerId, intervalMinutes, queuePollMs, jobs: JOBS.map((j) => j.name), queueHandlers: registeredKinds });
 
 async function shutdown(signal: string): Promise<void> {
+  if (stopping) return;
   stopping = true;
-  clearInterval(periodicTimer);
-  clearInterval(queueTimer);
+  if (periodicTimer) clearTimeout(periodicTimer);
+  if (queueTimer) clearTimeout(queueTimer);
   log({ stopping: signal });
   await Promise.all([runningPeriodic, runningQueue]);
   await pool.end();

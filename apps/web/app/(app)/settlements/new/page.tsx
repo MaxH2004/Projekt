@@ -19,7 +19,9 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
 
   let draft: SettlementDraft;
   try {
-    draft = await apiGet<SettlementDraft>(`/settlements/draft?propertyId=${encodeURIComponent(period.propertyId)}&from=${period.from}&to=${period.to}`);
+    draft = await apiGet<SettlementDraft>(
+      `/settlements/draft?propertyId=${encodeURIComponent(period.propertyId)}&from=${period.from}&to=${period.to}&costBasis=${period.costBasis}`,
+    );
   } catch (err) {
     if (err instanceof ApiFailure && err.code !== "unauthenticated") {
       return (
@@ -68,6 +70,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
         <input type="hidden" name="propertyId" value={period.propertyId} />
         <input type="hidden" name="from" value={period.fromMonth} />
         <input type="hidden" name="to" value={period.toMonth} />
+        <input type="hidden" name="costBasis" value={period.costBasis} />
         <input type="hidden" name="preview" value="1" />
 
         <section className="card">

@@ -23,6 +23,8 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
   const property = portfolio.properties.find((p) => p.id === settlement.propertyId);
   const money = (cents: number) => formatMoney(cents, locale);
   const { result } = settlement;
+  const correctionByTenancy = new Map(result.correction?.lines.map((l) => [l.tenancyId, l]) ?? []);
+  const active = !settlement.cancelled && !settlement.superseded;
 
   return (
     <>
@@ -56,40 +58,50 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
             </tr>
           </thead>
           <tbody>
-            {result.statements.map((s) => (
-              <tr key={s.tenancyId}>
-                <td>
-                  <Link href={`/tenancies/${s.tenancyId}`}>{portfolio.tenancyLabel(s.tenancyId)}</Link>
-                </td>
-                <td className="num">{money(s.totalCents)}</td>
-                <td className="num">{money(s.advancesPaidCents)}</td>
-                <td className="num">
-                  {s.balanceCents >= 0 ? t("settlements.toPay", { amount: money(s.balanceCents) }) : t("settlements.toRefund", { amount: money(-s.balanceCents) })}
-                </td>
-                <td className="actions">
-                  <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}`} target="_blank" rel="noopener">
-                    {t("settlements.openStatement")}
-                  </a>{" "}
-                  <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}?format=pdf`} className="button secondary-btn">
-                    {t("action.downloadPdf")}
-                  </a>
-                  {s.balanceCents < 0 && !settlement.cancelled ? (
-                    settlement.refundIds[s.tenancyId] ? (
-                      <div className="ok small">{t("settlements.creditPaidOut")}</div>
-                    ) : (
-                      <details>
-                        <summary>{t("settlements.payOutCredit")}</summary>
-                        <Form action={refundCredit.bind(null, s.tenancyId, settlement.id)} submit={t("settlements.payOutCredit")} className="form compact">
-                          <Field label={t("field.paidOn")}>
-                            <input name="paidOn" type="date" required defaultValue={today()} />
-                          </Field>
-                        </Form>
-                      </details>
-                    )
-                  ) : null}
-                </td>
-              </tr>
-            ))}
+            {result.statements.map((s) => {
+              const corr = correctionByTenancy.get(s.tenancyId);
+              const effectiveBalance = corr ? corr.deltaBalanceCents : s.balanceCents;
+              return (
+                <tr key={s.tenancyId}>
+                  <td>
+                    <Link href={`/tenancies/${s.tenancyId}`}>{portfolio.tenancyLabel(s.tenancyId)}</Link>
+                  </td>
+                  <td className="num">{money(s.totalCents)}</td>
+                  <td className="num">{money(s.advancesPaidCents)}</td>
+                  <td className="num">
+                    {s.balanceCents >= 0 ? t("settlements.toPay", { amount: money(s.balanceCents) }) : t("settlements.toRefund", { amount: money(-s.balanceCents) })}
+                    {corr ? (
+                      <div className="muted small">
+                        {t("settlements.correctionDelta")}:{" "}
+                        {corr.deltaBalanceCents >= 0 ? t("settlements.toPay", { amount: money(corr.deltaBalanceCents) }) : t("settlements.toRefund", { amount: money(-corr.deltaBalanceCents) })}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="actions">
+                    <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}`} target="_blank" rel="noopener">
+                      {t("settlements.openStatement")}
+                    </a>{" "}
+                    <a href={`/settlements/${settlement.id}/statement/${s.tenancyId}?format=pdf`} className="button secondary-btn">
+                      {t("action.downloadPdf")}
+                    </a>
+                    {effectiveBalance < 0 && active ? (
+                      settlement.refundIds[s.tenancyId] ? (
+                        <div className="ok small">{t("settlements.creditPaidOut")}</div>
+                      ) : (
+                        <details>
+                          <summary>{t("settlements.payOutCredit")}</summary>
+                          <Form action={refundCredit.bind(null, s.tenancyId, settlement.id)} submit={t("settlements.payOutCredit")} className="form compact">
+                            <Field label={t("field.paidOn")}>
+                              <input name="paidOn" type="date" required defaultValue={today()} />
+                            </Field>
+                          </Form>
+                        </details>
+                      )
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
           <tfoot>
             <tr>
@@ -101,13 +113,13 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
         </table>
         <p className="muted">{t("settlements.chargesHint", { date: formatDate(settlement.dueDate, locale) })}</p>
       </section>
-      {settlement.cancelled ? null : (
+      {active && !settlement.correctsSettlementId ? (
         <section className="card">
           <h2>{t("settlements.cancel")}</h2>
           <p className="muted">{t("settlements.cancelHint")}</p>
           <ActionButton action={cancelSettlement.bind(null, settlement.id)} label={t("settlements.cancel")} confirm={t("settlements.cancelConfirm")} />
         </section>
-      )}
+      ) : null}
       <section className="card">
         <h2>{t("settlements.costs")}</h2>
         <table>

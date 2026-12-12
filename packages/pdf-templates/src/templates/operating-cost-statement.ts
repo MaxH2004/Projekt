@@ -1,4 +1,4 @@
-import { formatIban, type OperatingCostCategoryKey, type SettlementKey } from "@hv/contracts";
+import { formatIban, HEATING_CATEGORY_KEYS, type OperatingCostCategoryKey, type SettlementKey } from "@hv/contracts";
 import { html } from "../html.js";
 import type { Translator } from "../i18n.js";
 import { letterLayout, senderLine } from "./layout.js";
@@ -36,6 +36,8 @@ export interface OperatingCostStatementData {
   readonly dueDate: string;
   /** Optional tenant share of § 35a EStG labour costs included in the settled expenses. */
   readonly section35a?: { readonly householdCents: bigint; readonly craftsmanCents: bigint };
+  /** Present on correction statements: bills/refunds only the delta against the superseded statement. */
+  readonly correction?: { readonly previousBalanceCents: bigint; readonly deltaBalanceCents: bigint };
 }
 
 /**
@@ -45,7 +47,7 @@ export interface OperatingCostStatementData {
  */
 export function operatingCostStatement(tr: Translator, data: OperatingCostStatementData): string {
   if (data.lines.length === 0) throw new RangeError("A statement needs at least one cost");
-  const title = tr.t("statement.title");
+  const title = tr.t(data.correction ? "statement.correction.title" : "statement.title");
   const area = (centiSqm: number) => tr.decimal(centiSqm / 100, 2);
   const keyText = (line: OperatingCostStatementData["lines"][number]) => {
     switch (line.key) {
@@ -71,16 +73,18 @@ export function operatingCostStatement(tr: Translator, data: OperatingCostStatem
 </tr>`,
   );
   const partYear = data.days < data.periodDays;
+  const effectiveBalance = data.correction ? data.correction.deltaBalanceCents : data.balanceCents;
   const balance =
-    data.balanceCents > 0n
+    effectiveBalance > 0n
       ? html`<p><strong>${
           data.iban
-            ? tr.t("statement.payIban", { amount: tr.money(data.balanceCents), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
-            : tr.t("statement.pay", { amount: tr.money(data.balanceCents), date: tr.date(data.dueDate) })
+            ? tr.t("statement.payIban", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
+            : tr.t("statement.pay", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate) })
         }</strong></p>`
-      : data.balanceCents < 0n
-        ? html`<p><strong>${tr.t("statement.refund", { amount: tr.money(-data.balanceCents) })}</strong></p>`
-        : html`<p><strong>${tr.t("statement.even")}</strong></p>`;
+      : effectiveBalance < 0n
+        ? html`<p><strong>${tr.t("statement.refund", { amount: tr.money(-effectiveBalance) })}</strong></p>`
+        : html`<p><strong>${tr.t(data.correction ? "statement.correction.even" : "statement.even")}</strong></p>`;
+  const hasHeatingLines = data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category));
 
   const section35aRows = [
     data.section35a && data.section35a.householdCents > 0n
@@ -115,11 +119,17 @@ ${partYear ? html`<p>${tr.t("statement.partYear", { days: data.days, periodDays:
 <tr><td colspan="3">${tr.t("statement.sum")}</td><td class="amount">${tr.money(data.totalCents)}</td></tr>
 <tr><td colspan="3">${tr.t("statement.advances")}</td><td class="amount">${tr.money(-data.advancesPaidCents)}</td></tr>
 <tr><td colspan="3">${tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit")}</td><td class="amount">${tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents)}</td></tr>
+${
+  data.correction
+    ? html`<tr><td colspan="3">${tr.t("statement.correction.previous")}</td><td class="amount">${tr.money(data.correction.previousBalanceCents)}</td></tr>
+<tr><td colspan="3">${tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit")}</td><td class="amount">${tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents)}</td></tr>`
+    : html``
+}
 </tfoot>
 </table>
 ${balance}
 ${section35aBlock}
-<p>${tr.t("statement.heating")}</p>
+${hasHeatingLines ? html`` : html`<p>${tr.t("statement.heating")}</p>`}
 <p>${tr.t("statement.inspection")}</p>
 <p>${tr.t("statement.closing")}<br>${data.senderName}</p>`,
   ).value;

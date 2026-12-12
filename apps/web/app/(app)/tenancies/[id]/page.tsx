@@ -20,7 +20,7 @@ import { getTranslate } from "../../../../lib/locale";
 import { formatDate, formatMonth, formatMoney, moneyInput, today } from "../../../../lib/money";
 import { loadPortfolio, personName } from "../../../../lib/portfolio";
 import { applyCredit, cancelCharge, recordPayment, refundCredit, reversePayment, reverseRefund } from "../../../actions/finance";
-import { applyIndexedRent, changeRent, deleteTenancy, endTenancy, recordDepositInterest, setDeposit, setIndexBase, setOccupants, setProration } from "../../../actions/master-data";
+import { applyIndexedRent, changeRent, deleteTenancy, endTenancy, recordDepositInterest, reverseDepositInterest, setDeposit, setIndexBase, setOccupants, setProration } from "../../../actions/master-data";
 
 export default async function TenancyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -353,6 +353,16 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
                   <span>{formatDate(di.creditedOn, locale)}</span>
                   <strong>{money(di.amountCents)}</strong>
                   {di.note ? <span className="muted small">{di.note}</span> : null}
+                  {di.reversed ? <span className="muted small">{t("payments.reversed")}</span> : (
+                    <details>
+                      <summary>{t("payments.reverse")}</summary>
+                      <Form action={reverseDepositInterest.bind(null, di.id, id)} submit={t("payments.reverse")} className="form compact">
+                        <Field label={t("field.bookingDate")}>
+                          <input name="bookingDate" type="date" required defaultValue={today()} />
+                        </Field>
+                      </Form>
+                    </details>
+                  )}
                 </li>
               ))}
             </ul>
@@ -405,7 +415,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
           </Form>
         </details>
       </div>
-      {charges.length === 0 && payments.length === 0 && documents.length === 0 ? (
+      {charges.length === 0 && payments.length === 0 && documents.length === 0 && depositInterest.length === 0 && refunds.length === 0 ? (
         <section className="card">
           <p className="muted">{t("tenancies.deleteHint")}</p>
           <ActionButton action={deleteTenancy.bind(null, id)} label={t("tenancies.delete")} confirm={t("tenancies.deleteConfirm")} />

@@ -2,8 +2,14 @@ import { z } from "zod";
 import { centsSchema, idSchema, isoDateSchema, type ChargeKind, type RentComponentKind } from "./master-data.js";
 import { ibanSchema } from "./organization.js";
 
-/** Calendar month YYYY-MM. */
-export const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+/** Calendar month YYYY-MM (years 1900–2199). */
+export const monthSchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+  .refine((value) => {
+    const year = Number(value.slice(0, 4));
+    return year >= 1900 && year <= 2199;
+  });
 
 // --- Rent charges ---
 
@@ -189,10 +195,12 @@ export interface BankTransactionView {
   readonly suggestions: readonly MatchSuggestion[];
 }
 
-export const bankTransactionBookSchema = z.object({
-  tenancyId: idSchema,
-  allocations: z.array(z.object({ chargeId: idSchema, amountCents: positiveCents })).max(500).optional(),
-});
+export const bankTransactionBookSchema = z
+  .object({
+    tenancyId: idSchema,
+    allocations: z.array(z.object({ chargeId: idSchema, amountCents: positiveCents })).max(500).optional(),
+  })
+  .refine((p) => !p.allocations || new Set(p.allocations.map((a) => a.chargeId)).size === p.allocations.length, { path: ["allocations"] });
 
 export const bankTransactionIgnoreSchema = z.object({ ignored: z.boolean() });
 

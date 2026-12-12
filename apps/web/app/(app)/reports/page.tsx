@@ -10,7 +10,8 @@ import { loadPortfolio } from "../../../lib/portfolio";
 export default async function ReportsPage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
   const { locale, t } = await getTranslate();
   const requested = (await searchParams).year;
-  const year = requested && /^\d{4}$/.test(requested) ? requested : today().slice(0, 4);
+  const parsedYear = requested && /^\d{4}$/.test(requested) ? Number(requested) : NaN;
+  const year = Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? String(parsedYear) : today().slice(0, 4);
   const [portfolio, accounts, statement, anlageV, section35a] = await Promise.all([
     loadPortfolio(),
     apiGet<Account[]>("/accounts"),
@@ -156,6 +157,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
                           <td>{e.accountCode}</td>
                           <td>
                             {t(`anlageV.${e.lineKey}`)}
+                            {e.description && e.description !== e.lineKey ? <span className="muted small"> · {e.description}</span> : null}
                             {e.adjustment !== "none" ? <Badge label={t(`tax.adjustment.${e.adjustment}`)} tone="warn" /> : null}
                           </td>
                           <td className="num">{money(e.amountCents)}</td>

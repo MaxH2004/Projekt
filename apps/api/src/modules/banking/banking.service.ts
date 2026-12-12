@@ -40,15 +40,27 @@ export class BankingService {
         await c.query("INSERT INTO bank_account (tenant_id, iban) VALUES ($1, $2) ON CONFLICT (tenant_id, iban) DO NOTHING", [tenantId, stmt.iban]);
         const accountId = (await c.query<{ id: string }>("SELECT id FROM bank_account WHERE iban = $1", [stmt.iban])).rows[0]!.id;
         let imported = 0;
-        for (const t of stmt.transactions) {
+        if (stmt.transactions.length > 0) {
           const inserted = await c.query(
             `INSERT INTO bank_transaction
                (tenant_id, bank_account_id, external_id, booking_date, value_date, amount_cents, counterparty_name, counterparty_iban, remittance_info)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             SELECT $1, $2, t.external_id, t.booking_date, t.value_date, t.amount_cents, t.counterparty_name, t.counterparty_iban, t.remittance_info
+             FROM unnest($3::text[], $4::date[], $5::date[], $6::bigint[], $7::text[], $8::text[], $9::text[])
+               AS t(external_id, booking_date, value_date, amount_cents, counterparty_name, counterparty_iban, remittance_info)
              ON CONFLICT (bank_account_id, external_id) DO NOTHING`,
-            [tenantId, accountId, t.providerTransactionId, t.bookingDate, t.valueDate, t.amountCents.toString(), t.counterpartyName, t.counterpartyIban, t.remittanceInfo],
+            [
+              tenantId,
+              accountId,
+              stmt.transactions.map((t) => t.providerTransactionId),
+              stmt.transactions.map((t) => t.bookingDate),
+              stmt.transactions.map((t) => t.valueDate),
+              stmt.transactions.map((t) => t.amountCents.toString()),
+              stmt.transactions.map((t) => t.counterpartyName),
+              stmt.transactions.map((t) => t.counterpartyIban),
+              stmt.transactions.map((t) => t.remittanceInfo),
+            ],
           );
-          imported += inserted.rowCount ?? 0;
+          imported = inserted.rowCount ?? 0;
         }
         accounts.push({ iban: stmt.iban, imported, duplicates: stmt.transactions.length - imported, skipped: stmt.skipped.length });
       }
@@ -149,11 +161,10 @@ export class BankingService {
 
   /** `open` = neither booked nor ignored. Open incoming transactions carry suggestions. */
   async listTransactions(tenantId: string, onlyOpen: boolean): Promise<BankTransactionView[]> {
-    const openCharges = await this.finance.listCharges(tenantId, { openOnly: true });
     return this.db.run(tenantId, async (c) => {
       const rows = await this.read(c, onlyOpen ? `(${STATUS}) = 'open'` : "true", []);
       const needSuggestions = rows.some((r) => r.status === "open" && BigInt(r.amountCents) > 0n);
-      const candidates = needSuggestions ? await this.candidates(c, openCharges) : () => [];
+      const candidates = needSuggestions ? await this.candidates(c) : () => [];
       return rows.map((row) => {
         const amountCents = BigInt(row.amountCents);
         const suggestions =
@@ -208,8 +219,8 @@ export class BankingService {
    */
   bookOther(tenantId: string, id: string, input: { accountCode: string; propertyId?: string | null; description?: string | null }): Promise<BankTransactionView> {
     return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM bank_transaction WHERE id = $1 FOR UPDATE", [id])).rows[0]);
       const tx = found((await this.read(c, "t.id = $1", [id]))[0]);
-      await c.query("SELECT 1 FROM bank_transaction WHERE id = $1 FOR UPDATE", [id]);
       if (tx.status !== "open") throw new ApiError("bank_transaction_not_bookable");
       const account = (await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1 AND NOT (code = ANY($2::text[]))", [input.accountCode, NOT_FOR_OTHER_BOOKINGS])).rows[0];
       if (!account) throw new ApiError("validation_failed", ["accountCode"]);
@@ -255,6 +266,7 @@ export class BankingService {
 
   setIgnored(tenantId: string, id: string, ignored: boolean): Promise<BankTransactionView> {
     return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM bank_transaction WHERE id = $1 FOR UPDATE", [id])).rows[0]);
       const tx = found((await this.read(c, "t.id = $1", [id]))[0]);
       if (tx.status === "booked") throw new ApiError("bank_transaction_not_bookable");
       await c.query(`UPDATE bank_transaction SET ignored_at = ${ignored ? "coalesce(ignored_at, now())" : "NULL"} WHERE id = $1`, [id]);
@@ -287,7 +299,7 @@ export class BankingService {
    * the candidates for a booking date: tenancies running on that day or with
    * open charges, with the rent valid on that day as one expected amount.
    */
-  private async candidates(c: pg.PoolClient, openCharges: Awaited<ReturnType<FinanceService["listCharges"]>>) {
+  private async candidates(c: pg.PoolClient) {
     const tenancies = (
       await c.query<{ id: string; from: string; to: string | null; names: string[]; ibans: string[] }>(
         `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to,
@@ -299,9 +311,27 @@ export class BankingService {
          FROM tenancy t`,
       )
     ).rows;
-    const rent = (
+    const rentRows = (
       await c.query<{ tenancyId: string; amountCents: string; from: string; to: string | null }>(
         `SELECT tenancy_id AS "tenancyId", amount_cents::text AS "amountCents", lower(valid)::text AS from, (upper(valid) - 1)::text AS to FROM rent_component`,
+      )
+    ).rows;
+    const rentByTenancy = new Map<string, { amountCents: bigint; from: string; to: string | null }[]>();
+    for (const r of rentRows) {
+      const list = rentByTenancy.get(r.tenancyId) ?? [];
+      list.push({ amountCents: BigInt(r.amountCents), from: r.from, to: r.to });
+      rentByTenancy.set(r.tenancyId, list);
+    }
+
+    const openCharges = (
+      await c.query<{ tenancyId: string; month: string; openCents: string }>(
+        `WITH open_c AS (
+           SELECT c.tenancy_id AS "tenancyId", to_char(c.period_month, 'YYYY-MM') AS month,
+                  (c.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+                                              WHERE a.charge_id = c.id AND p.reversal_entry_id IS NULL), 0)) AS open_cents
+           FROM rent_charge c WHERE c.cancelled_at IS NULL
+         )
+         SELECT "tenancyId", month, open_cents::text AS "openCents" FROM open_c WHERE open_cents > 0`,
       )
     ).rows;
 
@@ -317,9 +347,9 @@ export class BankingService {
         .filter((t) => (t.from <= day && (t.to === null || t.to >= day)) || openByTenancy.has(t.id))
         .map((t) => {
           const months = [...(openByTenancy.get(t.id)?.values() ?? [])];
-          const monthlyRent = rent
-            .filter((r) => r.tenancyId === t.id && r.from <= day && (r.to === null || r.to >= day))
-            .reduce((sum, r) => sum + BigInt(r.amountCents), 0n);
+          const monthlyRent = (rentByTenancy.get(t.id) ?? [])
+            .filter((r) => r.from <= day && (r.to === null || r.to >= day))
+            .reduce((sum, r) => sum + r.amountCents, 0n);
           const expectedAmounts = [...months, months.reduce((a, b) => a + b, 0n), monthlyRent].filter((a) => a > 0n);
           return { tenancyId: t.id, partyNames: t.names, knownIbans: t.ibans, expectedAmounts };
         });

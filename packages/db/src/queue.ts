@@ -89,21 +89,30 @@ export function claimNextJob(pool: pg.Pool, workerId: string, options?: { kinds?
   });
 }
 
-/** Marks a claimed job as completed. */
-export function completeJob(pool: pg.Pool, id: number): Promise<void> {
+/** Marks a claimed job as completed, guarding against stale-reclaim races via optional `workerId`. */
+export function completeJob(pool: pg.Pool, id: number, workerId?: string): Promise<boolean> {
   return withIdentity(pool, async (c) => {
-    await c.query(
-      `UPDATE job_queue SET status = 'done', completed_at = now(), last_error = NULL WHERE id = $1`,
-      [id],
+    const res = await c.query(
+      `UPDATE job_queue
+       SET status = 'done', completed_at = now(), locked_at = NULL, locked_by = NULL, last_error = NULL
+       WHERE id = $1 AND status = 'running' AND ($2::text IS NULL OR locked_by = $2)`,
+      [id, workerId ?? null],
     );
+    return (res.rowCount ?? 0) === 1;
   });
 }
 
 /**
  * Records a job failure. Re-queues with exponential backoff while attempts remain,
  * or moves the job to `failed` (dead-lettered) once `max_attempts` is reached.
+ * When `workerId` is supplied, only updates if this worker still holds the lease.
  */
-export function failJob(pool: pg.Pool, id: number, error: string, options?: { retryDelaySeconds?: number; now?: Date }): Promise<"pending" | "failed"> {
+export function failJob(
+  pool: pg.Pool,
+  id: number,
+  error: string,
+  options?: { workerId?: string; retryDelaySeconds?: number; now?: Date },
+): Promise<"pending" | "failed" | null> {
   const nowIso = (options?.now ?? new Date()).toISOString();
   const truncated = error.slice(0, 2000);
   return withIdentity(pool, async (c) => {
@@ -118,11 +127,11 @@ export function failJob(pool: pg.Pool, id: number, error: string, options?: { re
            locked_by = NULL,
            completed_at = CASE WHEN attempts >= max_attempts THEN $3::timestamptz ELSE NULL END,
            last_error = $2
-       WHERE id = $1
+       WHERE id = $1 AND status = 'running' AND ($5::text IS NULL OR locked_by = $5)
        RETURNING status`,
-      [id, truncated, nowIso, options?.retryDelaySeconds ?? null],
+      [id, truncated, nowIso, options?.retryDelaySeconds ?? null, options?.workerId ?? null],
     );
-    return res.rows[0]?.status ?? "failed";
+    return res.rows[0]?.status ?? null;
   });
 }
 

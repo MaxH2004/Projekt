@@ -1,16 +1,16 @@
 "use server";
 
-import type { RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
+import type { MeResponse, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
-import { api, RECOVERY_CODES_COOKIE, TOTP_SETUP_COOKIE } from "../../lib/api";
+import { api, apiGet, RECOVERY_CODES_COOKIE, TOTP_SETUP_COOKIE } from "../../lib/api";
 import { config } from "../../lib/config";
 import { fields, formAction, type FormState } from "../../lib/form";
 
 export async function startTotpSetup(previous: FormState): Promise<FormState> {
   return formAction(previous, async () => {
-    const setup = await api<TotpSetupResponse>("POST", "/auth/totp/setup");
-    (await cookies()).set(TOTP_SETUP_COOKIE, JSON.stringify(setup), {
+    const [me, setup] = await Promise.all([apiGet<MeResponse>("/auth/me"), api<TotpSetupResponse>("POST", "/auth/totp/setup")]);
+    (await cookies()).set(TOTP_SETUP_COOKIE, JSON.stringify({ userId: me.userId, ...setup }), {
       httpOnly: true,
       sameSite: "strict",
       secure: config.cookieSecure,
@@ -23,16 +23,17 @@ export async function startTotpSetup(previous: FormState): Promise<FormState> {
 
 export async function enableTotp(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    const { codes } = await api<RecoveryCodesResponse>("POST", "/auth/totp/enable", { code: fields(data).text("code") });
+    const code = fields(data).text("code").replace(/\s+/g, "");
+    const [{ codes }, me] = await Promise.all([api<RecoveryCodesResponse>("POST", "/auth/totp/enable", { code }), apiGet<MeResponse>("/auth/me")]);
     (await cookies()).delete({ name: TOTP_SETUP_COOKIE, path: "/account" });
-    await showRecoveryCodes(codes);
+    await showRecoveryCodes(me.userId, codes);
     revalidatePath("/account");
   });
 }
 
-/** The codes stay readable for a few minutes, only on the account page, until the user confirms. */
-async function showRecoveryCodes(codes: readonly string[]): Promise<void> {
-  (await cookies()).set(RECOVERY_CODES_COOKIE, JSON.stringify(codes), {
+/** The codes stay readable for a few minutes, bound to the current user, only on /account. */
+async function showRecoveryCodes(userId: string, codes: readonly string[]): Promise<void> {
+  (await cookies()).set(RECOVERY_CODES_COOKIE, JSON.stringify({ userId, codes }), {
     httpOnly: true,
     sameSite: "strict",
     secure: config.cookieSecure,
@@ -50,14 +51,17 @@ export async function dismissRecoveryCodes(): Promise<FormState> {
 /** Password plus either a code from the app or a recovery code, from one field. */
 function confirmation(data: FormData) {
   const f = fields(data);
-  const code = f.text("code");
+  const code = f.text("code").replace(/\s+/g, "");
   return { password: f.text("password"), ...(/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) };
 }
 
 export async function regenerateRecoveryCodes(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    const { codes } = await api<RecoveryCodesResponse>("POST", "/auth/totp/recovery-codes", confirmation(data));
-    await showRecoveryCodes(codes);
+    const [{ codes }, me] = await Promise.all([
+      api<RecoveryCodesResponse>("POST", "/auth/totp/recovery-codes", confirmation(data)),
+      apiGet<MeResponse>("/auth/me"),
+    ]);
+    await showRecoveryCodes(me.userId, codes);
     revalidatePath("/account");
   });
 }
@@ -65,6 +69,9 @@ export async function regenerateRecoveryCodes(previous: FormState, data: FormDat
 export async function disableTotp(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     await api("POST", "/auth/totp/disable", confirmation(data));
+    const jar = await cookies();
+    jar.delete({ name: TOTP_SETUP_COOKIE, path: "/account" });
+    jar.delete({ name: RECOVERY_CODES_COOKIE, path: "/account" });
     revalidatePath("/account");
   });
 }

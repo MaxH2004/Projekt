@@ -122,13 +122,34 @@ export async function applyTenancyCredit(c: PoolClient, tenantId: string, tenanc
       [tenancyId, KIND_ORDER],
     )
   ).rows.map((ch) => ({ ...ch, open: Number(ch.open) })).filter((ch) => ch.open > 0);
+  const refundedRow = (
+    await c.query<{ total: string }>(
+      `SELECT coalesce(sum(r.amount_cents), 0)::text AS total FROM credit_refund r
+       WHERE r.tenancy_id = $1 AND r.reason = 'overpayment' AND r.reversal_entry_id IS NULL`,
+      [tenancyId],
+    )
+  ).rows[0]!;
+  let refundedLeft = Number(refundedRow.total);
+
   const payments = (
-    await c.query<{ id: string; unallocated: string }>(
-      `SELECT p.id, (p.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a WHERE a.payment_id = p.id), 0))::text AS unallocated
+    await c.query<{ id: string; unallocated: string; receivedOn: string }>(
+      `SELECT p.id, (p.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a WHERE a.payment_id = p.id), 0))::text AS unallocated,
+              p.received_on::text AS "receivedOn"
        FROM payment p WHERE p.tenancy_id = $1 AND p.reversal_entry_id IS NULL ORDER BY p.received_on, p.created_at, p.id FOR UPDATE`,
       [tenancyId],
     )
-  ).rows.map((p) => ({ id: p.id, left: Number(p.unallocated) })).filter((p) => p.left > 0);
+  ).rows
+    .map((p) => {
+      let left = Number(p.unallocated);
+      // Consume prior overpayment refunds FIFO so newly arriving credit is never attributed to an older refunded payment.
+      if (left > 0 && refundedLeft > 0) {
+        const consumed = Math.min(left, refundedLeft);
+        left -= consumed;
+        refundedLeft -= consumed;
+      }
+      return { id: p.id, left, receivedOn: p.receivedOn };
+    })
+    .filter((p) => p.left > 0 && p.receivedOn <= bookingDate);
 
   // Pair charges with payment credit, oldest of each first, up to the available credit.
   const byPayment = new Map<string, { chargeId: string; kind: ChargeKind; amountCents: number }[]>();
@@ -173,15 +194,15 @@ export async function applyTenancyCredit(c: PoolClient, tenantId: string, tenanc
 export async function correctCharges(c: PoolClient, tenantId: string, tenancyId: string, bookingDate: string): Promise<number> {
   const tenancy = await lockTenancy(c, tenancyId);
   const charges = (
-    await c.query<{ id: string; month: string; kind: ChargeKind; amount: number; cancelled: boolean; byCorrection: boolean; covered: string }>(
-      `SELECT c.id, to_char(c.period_month, 'YYYY-MM') AS month, c.kind, c.amount_cents::int AS amount,
+    await c.query<{ id: string; month: string; kind: ChargeKind; amount: string; cancelled: boolean; byCorrection: boolean; covered: string }>(
+      `SELECT c.id, to_char(c.period_month, 'YYYY-MM') AS month, c.kind, c.amount_cents::text AS amount,
               c.cancelled_at IS NOT NULL AS cancelled, c.cancelled_by_correction AS "byCorrection",
               coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                         WHERE a.charge_id = c.id AND p.reversal_entry_id IS NULL), 0)::text AS covered
        FROM rent_charge c WHERE c.tenancy_id = $1 AND c.kind <> 'settlement_balance' FOR UPDATE OF c`,
       [tenancyId],
     )
-  ).rows;
+  ).rows.map((ch) => ({ ...ch, amount: Number(ch.amount) }));
   if (charges.length === 0) return 0;
   const versions = (
     await c.query<{ kind: string; amountCents: string; from: string; to: string | null }>(

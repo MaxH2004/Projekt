@@ -1,4 +1,4 @@
-import { XMLParser } from "fast-xml-parser";
+import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { BankTransaction } from "./port.js";
 
 /**
@@ -13,7 +13,7 @@ export interface CamtStatement {
   /** IBAN of the account the statement belongs to. */
   readonly iban: string;
   readonly transactions: readonly BankTransaction[];
-  readonly skipped: readonly { readonly reason: "not_booked" | "not_eur"; readonly bookingDate: string | null }[];
+  readonly skipped: readonly { readonly reason: "not_booked" | "not_eur" | "zero_amount"; readonly bookingDate: string | null }[];
 }
 
 export class CamtFormatError extends Error {
@@ -40,9 +40,15 @@ const parser = new XMLParser({
   processEntities: true,
 });
 
+const IBAN_FORMAT = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
+
 export function parseCamt053(xml: string): CamtStatement[] {
   // Statements need no DTD; refusing one rules out entity expansion attacks.
   if (/<!DOCTYPE/i.test(xml)) throw new CamtFormatError("document type declarations are not accepted");
+  const valid = XMLValidator.validate(xml);
+  if (valid !== true) {
+    throw new CamtFormatError(valid.err?.msg ?? "malformed XML");
+  }
   let doc: Node;
   try {
     doc = parser.parse(xml) as Node;
@@ -51,14 +57,22 @@ export function parseCamt053(xml: string): CamtStatement[] {
   }
   const statements = path(doc, "Document", "BkToCstmrStmt", "Stmt");
   if (!Array.isArray(statements) || statements.length === 0) throw new CamtFormatError("no statement");
-  return statements.map((stmt) => readStatement(stmt as Node));
+
+  // Group paginated/multi-day <Stmt> blocks by IBAN before deduplicating keys/refs.
+  const entriesByIban = new Map<string, Node[]>();
+  for (const rawStmt of statements) {
+    const stmt = rawStmt as Node;
+    const iban = text(path(stmt, "Acct", "Id", "IBAN"))?.replace(/\s+/g, "").toUpperCase();
+    if (!iban || !IBAN_FORMAT.test(iban)) throw new CamtFormatError("statement without valid IBAN");
+    const entries = (path(stmt, "Ntry") as Node[] | undefined) ?? [];
+    const bucket = entriesByIban.get(iban) ?? [];
+    bucket.push(...entries);
+    entriesByIban.set(iban, bucket);
+  }
+  return [...entriesByIban.entries()].map(([iban, entries]) => buildStatement(iban, entries));
 }
 
-function readStatement(stmt: Node): CamtStatement {
-  const iban = text(path(stmt, "Acct", "Id", "IBAN"))?.replace(/\s+/g, "").toUpperCase();
-  if (!iban) throw new CamtFormatError("statement without IBAN");
-  const entries = (path(stmt, "Ntry") as Node[] | undefined) ?? [];
-
+function buildStatement(iban: string, entries: readonly Node[]): CamtStatement {
   const readGroups = entries.map((entry) => readEntry(entry));
   // An entry-level bank reference identifies an entry only if it is unique across entries in the statement.
   const entryRefCount = new Map<string, number>();
@@ -67,7 +81,7 @@ function readStatement(stmt: Node): CamtStatement {
   }
   type FlatEntry =
     | { kind: "ok"; transaction: Omit<BankTransaction, "providerTransactionId">; endToEndId: string | null; bankRef: string | null }
-    | { kind: "skip"; reason: "not_booked" | "not_eur"; bookingDate: string | null };
+    | { kind: "skip"; reason: "not_booked" | "not_eur" | "zero_amount"; bookingDate: string | null };
 
   const read: FlatEntry[] = readGroups.flatMap<FlatEntry>((group) => {
     if (group.kind === "skip") return [group];
@@ -116,7 +130,7 @@ interface ReadItem {
 
 type ReadEntry =
   | { kind: "ok"; entryRef: string | null; items: readonly ReadItem[] }
-  | { kind: "skip"; reason: "not_booked" | "not_eur"; bookingDate: string | null };
+  | { kind: "skip"; reason: "not_booked" | "not_eur" | "zero_amount"; bookingDate: string | null };
 
 function readEntry(entry: Node): ReadEntry {
   // 001.02 writes <Sts>BOOK</Sts>, later versions <Sts><Cd>BOOK</Cd></Sts>.
@@ -129,9 +143,11 @@ function readEntry(entry: Node): ReadEntry {
   const currency = typeof amountNode === "object" ? text(amountNode["@Ccy"]) : null;
   if (currency !== "EUR") return { kind: "skip", reason: "not_eur", bookingDate };
   const magnitude = cents(typeof amountNode === "object" ? text(amountNode["#text"]) : text(amountNode));
+  if (magnitude === 0n) return { kind: "skip", reason: "zero_amount", bookingDate };
 
   const direction = text(path(entry, "CdtDbtInd"));
   if (direction !== "CRDT" && direction !== "DBIT") throw new CamtFormatError("entry without credit or debit indicator");
+  const signedEntry = direction === "CRDT" ? magnitude : -magnitude;
   const entryRef = reference(path(entry, "AcctSvcrRef"));
   const valueDate = date(path(entry, "ValDt"));
   const addtlInfo = text(path(entry, "AddtlNtryInf"));
@@ -139,24 +155,29 @@ function readEntry(entry: Node): ReadEntry {
   const entryDetails = (path(entry, "NtryDtls") as Node[] | undefined) ?? [];
   const allTxDetails = entryDetails.flatMap((d) => (path(d, "TxDtls") as Node[] | undefined) ?? []);
 
-  // Split batch bookings when multiple transaction details each carry a EUR amount.
+  // Split batch bookings only when every detail has a positive EUR amount whose signed sum matches the entry.
   if (allTxDetails.length > 1) {
     const subAmounts = allTxDetails.map((d) => txDetailAmount(d));
-    if (subAmounts.every((a) => a !== null && a.currency === "EUR")) {
+    if (subAmounts.every((a) => a !== null && a.currency === "EUR" && a.magnitude > 0n)) {
       const items = allTxDetails.map((details, index) => {
         const subDir = text(path(details, "CdtDbtInd")) ?? direction;
         if (subDir !== "CRDT" && subDir !== "DBIT") throw new CamtFormatError("transaction detail without credit or debit indicator");
         return buildItem(details, bookingDate, valueDate, subAmounts[index]!.magnitude, subDir === "CRDT", addtlInfo, index + 1);
       });
-      return { kind: "ok", entryRef, items };
+      const signedSum = items.reduce((sum, item) => sum + item.transaction.amountCents, 0n);
+      if (signedSum === signedEntry) {
+        return { kind: "ok", entryRef, items };
+      }
     }
   }
 
   const first = allTxDetails[0] ?? {};
+  const item = buildItem(first, bookingDate, valueDate, magnitude, direction === "CRDT", addtlInfo, 1);
   return {
     kind: "ok",
     entryRef,
-    items: [buildItem(first, bookingDate, valueDate, magnitude, direction === "CRDT", addtlInfo, 1)],
+    // Do not adopt a single child's txRef when collapsing an unsplit multi-detail batch.
+    items: [allTxDetails.length > 1 ? { ...item, txRef: null } : item],
   };
 }
 
@@ -191,15 +212,29 @@ function buildItem(
   };
 }
 
-function txDetailAmount(details: Node): { currency: string | null; magnitude: bigint } | null {
-  const node =
-    (path(details, "Amt") as Node | string | undefined) ??
-    (path(details, "AmtDtls", "TxAmt", "Amt") as Node | string | undefined) ??
-    (path(details, "AmtDtls", "InstdAmt", "Amt") as Node | string | undefined);
-  if (node === undefined) return null;
-  const currency = typeof node === "object" && node !== null ? text((node as Node)["@Ccy"]) : null;
-  const raw = typeof node === "object" && node !== null ? text((node as Node)["#text"]) : text(node);
+function readAmountNode(node: unknown): { currency: string | null; magnitude: bigint } | null {
+  if (node === undefined || node === null) return null;
+  const currency = typeof node === "object" ? text((node as Node)["@Ccy"]) : null;
+  const raw = typeof node === "object" ? text((node as Node)["#text"]) : text(node);
+  if (raw === null) return null;
   return { currency, magnitude: cents(raw) };
+}
+
+function txDetailAmount(details: Node): { currency: string | null; magnitude: bigint } | null {
+  const candidates = [
+    path(details, "Amt"),
+    path(details, "AmtDtls", "TxAmt", "Amt"),
+    path(details, "AmtDtls", "CntrValAmt", "Amt"),
+    path(details, "AmtDtls", "InstdAmt", "Amt"),
+  ];
+  let firstNonEur: { currency: string | null; magnitude: bigint } | null = null;
+  for (const node of candidates) {
+    const parsed = readAmountNode(node);
+    if (!parsed) continue;
+    if (parsed.currency === "EUR") return parsed;
+    firstNonEur ??= parsed;
+  }
+  return firstNonEur;
 }
 
 function path(node: unknown, ...keys: string[]): unknown {
@@ -228,6 +263,11 @@ function date(node: unknown): string | null {
   if (!value) return null;
   const day = value.slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new CamtFormatError(`invalid date ${value}`);
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (y < 1900 || y > 2199 || check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+    throw new CamtFormatError(`invalid date ${value}`);
+  }
   return day;
 }
 

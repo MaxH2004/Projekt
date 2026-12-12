@@ -28,7 +28,7 @@ export class DeadlinesService {
           await c.query<{ id: string }>(
             `SELECT DISTINCT b.property_id AS id FROM tenancy t JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
              WHERE t.term && daterange($1::date, $2::date, '[]')
-               AND NOT EXISTS (SELECT FROM settlement s WHERE s.property_id = b.property_id AND s.cancelled_at IS NULL
+               AND NOT EXISTS (SELECT FROM settlement s WHERE s.property_id = b.property_id AND s.cancelled_at IS NULL AND s.superseded_at IS NULL
                                AND s.period && daterange($1::date, $2::date, '[]'))`,
             [from, to],
           )

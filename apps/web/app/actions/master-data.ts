@@ -144,6 +144,13 @@ export async function recordDepositInterest(tenancyId: string, previous: FormSta
   });
 }
 
+export async function reverseDepositInterest(id: string, tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("POST", `/deposit-interest/${id}/reverse`, { bookingDate: fields(data).text("bookingDate") });
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}
+
 export async function setIndexBase(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);

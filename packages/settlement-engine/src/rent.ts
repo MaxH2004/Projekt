@@ -52,6 +52,24 @@ export function monthlyCharges<K extends RentComponentKind>(
   method: ProrationMethod = "calendar_days",
 ): MonthlyCharge<K>[] {
   const period = monthPeriod(month);
+  if (tenancy.to !== null && toDayNumber(tenancy.to) < toDayNumber(tenancy.from)) {
+    throw new RangeError("Tenancy end date must not be before its start date");
+  }
+  const seenByKind = new Map<K, { from: number; to: number }[]>();
+  for (const v of versions) {
+    if (v.amountCents < 0n) throw new RangeError(`Rent component ${v.kind} amount must not be negative`);
+    const vFrom = toDayNumber(v.from);
+    const vTo = v.to === null ? Infinity : toDayNumber(v.to);
+    if (vTo < vFrom) throw new RangeError(`Rent component ${v.kind} end date must not be before its start date`);
+    const list = seenByKind.get(v.kind) ?? [];
+    for (const prev of list) {
+      if (vFrom <= prev.to && prev.from <= vTo) {
+        throw new RangeError(`Overlapping rent component versions for ${v.kind}`);
+      }
+    }
+    list.push({ from: vFrom, to: vTo });
+    seenByKind.set(v.kind, list);
+  }
   const monthDays = method === "calendar_days" ? daysInclusive(period) : 30;
   if (overlapDays(period, tenancy) === 0) return [];
   const dueDate = tenancy.from > period.from ? tenancy.from : period.from;
@@ -75,15 +93,16 @@ export function monthlyCharges<K extends RentComponentKind>(
 
 /**
  * Days a version applies within `period`, on the 30-day scale: day numbers
- * above 30 do not count, and the last day of a shorter month counts as the 30th.
+ * above 30 do not count, and the last day of a shorter month counts up to the 30th.
+ * Only `last` is scaled to 30 so a move-in or rent change on Feb 28/29 still
+ * receives the remaining days through day 30 (e.g. Feb 1–27 = 27, Feb 28 = 3 -> 30).
  */
 function thirtyDayCount(from: string, period: Period, calendarDays: number): number {
   const first = from > period.from ? from : period.from;
   const last = fromDayNumber(toDayNumber(first) + calendarDays - 1);
   const lastOfMonth = Number(period.to.slice(8));
-  const scaled = (date: string) => {
-    const day = Number(date.slice(8));
-    return day === lastOfMonth && lastOfMonth < 30 ? 30 : day;
-  };
-  return Math.max(0, Math.min(scaled(last), 30) - scaled(first) + 1);
+  const firstDay = Number(first.slice(8));
+  const rawLast = Number(last.slice(8));
+  const lastDay = rawLast === lastOfMonth && lastOfMonth < 30 ? 30 : Math.min(rawLast, 30);
+  return Math.max(0, lastDay - firstDay + 1);
 }

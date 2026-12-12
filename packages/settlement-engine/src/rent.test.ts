@@ -112,4 +112,20 @@ describe("monthlyCharges on a 30-day scale", () => {
     // April: 30 days; 16th–30th = 15: 80 000 × 15 / 30 = 40 000; January 16th–31st = 16/31: 41 290.32 → 41 290
     expect(monthlyCharges("2026-01", { from: "2026-01-16", to: null }, rent(80_000n)).map((c) => c.amountCents)).toEqual([41_290n]);
   });
+
+  it("preserves all 30/30 days when rent changes on Feb 28 or Feb 29", () => {
+    // Non-leap Feb 2026: 1–27 = 27/30 (81 000), 28 = days 28..30 = 3/30 (9 000) -> 90 000 total.
+    const nonLeap = [...rent(90_000n, "2025-01-01", "2026-02-27"), ...rent(90_000n, "2026-02-28")];
+    expect(base("2026-02", { from: "2025-01-01", to: null }, nonLeap)).toEqual([90_000n]);
+    // Leap Feb 2028: 1–28 = 28/30 (84 000), 29 = days 29..30 = 2/30 (6 000) -> 90 000 total.
+    const leap = [...rent(90_000n, "2025-01-01", "2028-02-28"), ...rent(90_000n, "2028-02-29")];
+    expect(base("2028-02", { from: "2025-01-01", to: null }, leap)).toEqual([90_000n]);
+    // Rejects overlapping versions of the same component kind.
+    expect(() =>
+      monthlyCharges("2026-02", { from: "2025-01-01", to: null }, [
+        ...rent(80_000n, "2025-01-01", "2026-02-15"),
+        ...rent(90_000n, "2026-02-10"),
+      ]),
+    ).toThrow(/Overlapping/);
+  });
 });

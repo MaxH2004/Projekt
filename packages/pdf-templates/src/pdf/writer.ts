@@ -43,12 +43,18 @@ const CP1252_EXTRAS: Readonly<Record<number, number>> = {
 
 /** Encodes a Unicode string as a WinAnsi PDF string literal using pure ASCII + octal escapes. */
 export function encodePdfString(text: string): string {
+  const normalized = text.normalize("NFC");
   let out = "(";
-  for (const ch of text) {
+  for (const ch of normalized) {
     const cp = ch.codePointAt(0)!;
+    if (cp === 0x000d) continue;
     let byte: number;
-    if (cp === 0x00a0 || cp === 0x202f || cp === 0x2009 || cp === 0x0009) {
+    if (cp === 0x00a0 || cp === 0x202f || cp === 0x2009 || cp === 0x0009 || cp === 0x000a) {
       byte = 0x20;
+    } else if (cp === 0x2212 || cp === 0x2010 || cp === 0x2011) {
+      byte = 0x2d; // '-'
+    } else if (cp === 0x2082) {
+      byte = 0x32; // '2' (e.g. CO₂ -> CO2)
     } else if (cp >= 0x20 && cp <= 0x7e) {
       byte = cp;
     } else if (cp >= 0xa1 && cp <= 0xff) {
@@ -74,10 +80,10 @@ function charWidthEm(ch: string): number {
   if (cp === 0x20 || cp === 0xa0 || cp === 0x202f) return 0.278;
   if ("ilI!|.,:;`'´·".includes(ch)) return 0.278;
   if ("frtj()[]-/„“”‘’".includes(ch)) return 0.333;
-  if ("mwMW@%Œ".includes(ch)) return 0.833;
-  if ("ABCDGHKNOQRSUVXYZÄÖÜ".includes(ch)) return 0.722;
-  if ("EFLPT".includes(ch)) return 0.611;
-  if ("–—".includes(ch)) return 0.556;
+  if (ch === "—") return 1.0;
+  if ("mwMW@%Œœ".includes(ch)) return 0.889;
+  if ("ABCDGHKNOQRSUVXYZÄÖÜÀÁÂÃÅÇÑÒÓÔÕØÙÚÛ".includes(ch)) return 0.722;
+  if ("EFLPTÈÉÊË".includes(ch)) return 0.611;
   return 0.556;
 }
 
@@ -87,15 +93,37 @@ export function measureText(text: string, fontSize: number, bold = false): numbe
   return sum * fontSize * (bold ? 1.05 : 1);
 }
 
-/** Wraps text into lines fitting within maxWidth points, preserving explicit newlines. */
+/** Splits a single word that exceeds maxWidth into character chunks that fit. */
+function breakLongToken(token: string, maxWidth: number, fontSize: number, bold: boolean): string[] {
+  if (measureText(token, fontSize, bold) <= maxWidth) return [token];
+  const chunks: string[] = [];
+  let cur = "";
+  for (const ch of token) {
+    const next = cur + ch;
+    if (cur.length > 0 && measureText(next, fontSize, bold) > maxWidth) {
+      chunks.push(cur);
+      cur = ch;
+    } else {
+      cur = next;
+    }
+  }
+  if (cur.length > 0) chunks.push(cur);
+  return chunks;
+}
+
+/**
+ * Wraps text into lines fitting within maxWidth points, preserving explicit
+ * newlines and non-breaking spaces (NBSP/NNBSP from Intl.NumberFormat).
+ */
 function wrapText(text: string, maxWidth: number, fontSize: number, bold = false): string[] {
   const result: string[] = [];
-  for (const para of text.split("\n")) {
-    const words = para.trim().split(/\s+/).filter(Boolean);
-    if (words.length === 0) {
+  for (const para of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const rawWords = para.replace(/^[ \t]+|[ \t]+$/g, "").split(/[ \t]+/).filter(Boolean);
+    if (rawWords.length === 0) {
       result.push("");
       continue;
     }
+    const words = rawWords.flatMap((w) => breakLongToken(w, maxWidth, fontSize, bold));
     let line = words[0]!;
     for (let i = 1; i < words.length; i++) {
       const candidate = `${line} ${words[i]}`;
@@ -227,32 +255,42 @@ export class PdfDocument {
     const cellPadX = 4;
     const cellPadY = 5;
 
-    const drawHeader = () => {
-      const headerHeight = 19;
-      this.ensureSpace(headerHeight + lineHeight + cellPadY * 2);
+    const headerWrapped = columns.map((col, idx) => wrapText(col.header, colWidths[idx]! - cellPadX * 2, fontSize, true));
+    const headerLines = Math.max(1, ...headerWrapped.map((w) => w.length));
+    const headerHeight = headerLines * lineHeight + 7;
+
+    const preparedRows = rows.map((row) => {
+      const wrapped = columns.map((_, idx) => wrapText(row[idx] ?? "", colWidths[idx]! - cellPadX * 2, fontSize));
+      const maxLines = Math.max(1, ...wrapped.map((w) => w.length));
+      return { wrapped, rowHeight: maxLines * lineHeight + cellPadY * 2 };
+    });
+
+    const drawHeader = (minRowHeight: number) => {
+      this.ensureSpace(headerHeight + minRowHeight);
       this.drawRect(MARGIN_X, this.y - headerHeight + 4, CONTENT_WIDTH, headerHeight, 0.94);
       columns.forEach((col, idx) => {
-        this.drawText(colXs[idx]! + cellPadX, this.y - 9, col.header, {
-          size: fontSize,
-          bold: true,
-          align: col.align ?? "left",
-          width: colWidths[idx]! - cellPadX * 2,
+        const lines = headerWrapped[idx]!;
+        lines.forEach((line, lineIdx) => {
+          this.drawText(colXs[idx]! + cellPadX, this.y - 9 - lineIdx * lineHeight, line, {
+            size: fontSize,
+            bold: true,
+            align: col.align ?? "left",
+            width: colWidths[idx]! - cellPadX * 2,
+          });
         });
       });
       this.drawLine(MARGIN_X, this.y - headerHeight + 4, MARGIN_X + CONTENT_WIDTH, this.y - headerHeight + 4, 0.5, 0.8);
       this.y -= headerHeight + 2;
     };
 
-    drawHeader();
+    const firstRowHeight = preparedRows[0]?.rowHeight ?? lineHeight + cellPadY * 2;
+    drawHeader(firstRowHeight);
 
-    for (const row of rows) {
-      const wrapped = columns.map((_, idx) => wrapText(row[idx] ?? "", colWidths[idx]! - cellPadX * 2, fontSize));
-      const maxLines = Math.max(1, ...wrapped.map((w) => w.length));
-      const rowHeight = maxLines * lineHeight + cellPadY * 2;
+    for (const { wrapped, rowHeight } of preparedRows) {
       if (this.y - rowHeight < MARGIN_BOTTOM) {
         this.pages.push([]);
         this.y = PAGE_HEIGHT - MARGIN_TOP;
-        drawHeader();
+        drawHeader(rowHeight);
       }
       const startY = this.y - cellPadY - 3;
       columns.forEach((col, idx) => {
@@ -270,17 +308,24 @@ export class PdfDocument {
     }
 
     if (footerRows.length > 0) {
-      this.drawLine(MARGIN_X, this.y + 3, MARGIN_X + CONTENT_WIDTH, this.y + 3, 0.4, 0.8);
       const lastColIdx = columns.length - 1;
       const labelWidth = CONTENT_WIDTH - colWidths[lastColIdx]! - cellPadX * 2;
-      for (const f of footerRows) {
-        const rowHeight = lineHeight + cellPadY * 2;
-        this.ensureSpace(rowHeight);
+      const preparedFooter = footerRows.map((f) => {
+        const bold = f.bold ?? true;
+        const lines = wrapText(f.label, labelWidth, fontSize, bold);
+        return { f, bold, lines, rowHeight: Math.max(1, lines.length) * lineHeight + cellPadY * 2 };
+      });
+      const footerTotalHeight = preparedFooter.reduce((sum, item) => sum + item.rowHeight, 0);
+      this.ensureSpace(footerTotalHeight);
+      this.drawLine(MARGIN_X, this.y + 3, MARGIN_X + CONTENT_WIDTH, this.y + 3, 0.4, 0.8);
+      for (const { f, bold, lines, rowHeight } of preparedFooter) {
         const textY = this.y - cellPadY - 3;
-        this.drawText(MARGIN_X + cellPadX, textY, f.label, { size: fontSize, bold: f.bold ?? true, width: labelWidth });
+        lines.forEach((line, lineIdx) => {
+          this.drawText(MARGIN_X + cellPadX, textY - lineIdx * lineHeight, line, { size: fontSize, bold });
+        });
         this.drawText(colXs[lastColIdx]! + cellPadX, textY, f.value, {
           size: fontSize,
-          bold: f.bold ?? true,
+          bold,
           align: "right",
           width: colWidths[lastColIdx]! - cellPadX * 2,
         });
@@ -290,17 +335,16 @@ export class PdfDocument {
     this.y -= 10;
   }
 
-  /** Serializes the document as valid PDF 1.4 bytes, adding page numbers via `pageFooter`. */
+  /** Serializes the document as valid PDF 1.4 bytes without mutating internal page state. */
   toBytes(pageFooter?: (page: number, total: number) => string): Uint8Array {
     const total = this.pages.length;
-    if (pageFooter) {
-      for (let i = 0; i < total; i++) {
-        const label = pageFooter(i + 1, total);
-        const w = measureText(label, 8.5, false);
-        const x = MARGIN_X + Math.max(0, CONTENT_WIDTH - w);
-        this.pages[i]!.push(`BT /F1 8.50 Tf 0.45 g 1 0 0 1 ${fmt(x)} 32.00 Tm ${encodePdfString(label)} Tj ET`);
-      }
-    }
+    const renderedPages = this.pages.map((pageOps, i) => {
+      if (!pageFooter) return pageOps;
+      const label = pageFooter(i + 1, total);
+      const w = measureText(label, 8.5, false);
+      const x = MARGIN_X + Math.max(0, CONTENT_WIDTH - w);
+      return [...pageOps, `BT /F1 8.50 Tf 0.45 g 1 0 0 1 ${fmt(x)} 32.00 Tm ${encodePdfString(label)} Tj ET`];
+    });
 
     const objects: string[] = [];
     const pageObjIds: number[] = [];
@@ -316,7 +360,7 @@ export class PdfDocument {
 
     for (let i = 0; i < total; i++) {
       const contentObjId = 5 + i * 2;
-      const stream = this.pages[i]!.join("\n");
+      const stream = renderedPages[i]!.join("\n");
       objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
       objects.push(
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(PAGE_WIDTH)} ${fmt(PAGE_HEIGHT)}] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${contentObjId} 0 R >>`,

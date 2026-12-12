@@ -13,6 +13,7 @@ import {
   type SettlementSummary,
 } from "@hv/contracts";
 import {
+  daysInclusive,
   diffSettlements,
   overlapDays,
   settleHeatingCosts,
@@ -123,7 +124,14 @@ export class SettlementService {
 
   /** Calculates without storing anything. */
   preview(tenantId: string, config: SettlementConfig): Promise<SettlementResult> {
-    return this.db.run(tenantId, async (c) => settle(await this.load(c, config.propertyId, config.from, config.to, config.costBasis), config).result);
+    return this.db.run(tenantId, async (c) => {
+      try {
+        return settle(await this.load(c, config.propertyId, config.from, config.to, config.costBasis), config).result;
+      } catch (err) {
+        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
+        throw err;
+      }
+    });
   }
 
   /**
@@ -188,7 +196,9 @@ export class SettlementService {
             advancesPaidCents: t.heatingAdvancesPaidCents,
             reductionPercent: input.reductionByTenancy?.[t.id],
           })),
-          ...(combinedCost !== undefined ? { combinedCostCents: combinedCost, combinedSeparation } : { heatingCostCents: heatingCost, hotWaterCostCents: hotWaterCost }),
+          heatingCostCents: heatingCost,
+          hotWaterCostCents: hotWaterCost,
+          ...(combinedCost !== undefined ? { combinedCostCents: combinedCost, combinedSeparation } : {}),
           heatingConsumptionSharePercent: input.heatingConsumptionSharePercent,
           hotWaterConsumptionSharePercent: input.hotWaterConsumptionSharePercent,
           pre1994UninsulatedOilGas: input.pre1994UninsulatedOilGas,
@@ -257,7 +267,14 @@ export class SettlementService {
       // One settlement per property at a time, so two runs cannot both pass the overlap check.
       await c.query("SELECT 1 FROM property WHERE id = $1 FOR UPDATE", [config.propertyId]);
       const data = await this.load(c, config.propertyId, config.from, config.to, config.costBasis);
-      const { input, result } = settle(data, config);
+      let input: ReturnType<typeof settle>["input"];
+      let result: SettlementResult;
+      try {
+        ({ input, result } = settle(data, config));
+      } catch (err) {
+        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
+        throw err;
+      }
       const id = (
         await c.query<{ id: string }>(
           `INSERT INTO settlement (tenant_id, property_id, period, rule_set_id, due_date, input, result)
@@ -309,8 +326,68 @@ export class SettlementService {
       // Marks the earlier settlement superseded (DB trigger refuses cancelled or already-superseded).
       await c.query("UPDATE settlement SET superseded_at = now() WHERE id = $1", [previousId]);
 
+      // Walk the full correction chain up to previousId, close any stale unpaid receivable portions
+      // on superseded settlements, and compute exact net cash already settled per tenancy.
+      const chainRows = (
+        await c.query<{ id: string }>(
+          `WITH RECURSIVE chain AS (
+             SELECT id, corrects_settlement_id FROM settlement WHERE id = $1
+             UNION ALL
+             SELECT s.id, s.corrects_settlement_id FROM settlement s JOIN chain ch ON s.id = ch.corrects_settlement_id
+           )
+           SELECT id FROM chain`,
+          [previousId],
+        )
+      ).rows;
+      const chainIds = chainRows.map((r) => r.id);
+
+      const priorCharges = (
+        await c.query<{ tenancyId: string; chargeId: string; amount: string; covered: string; cancelled: boolean }>(
+          `SELECT st.tenancy_id AS "tenancyId", rc.id AS "chargeId", rc.amount_cents::text AS amount,
+                  rc.cancelled_at IS NOT NULL AS cancelled,
+                  coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
+                            WHERE a.charge_id = rc.id AND p.reversal_entry_id IS NULL), 0)::text AS covered
+           FROM settlement_statement st
+           JOIN rent_charge rc ON rc.id = st.charge_id
+           WHERE st.settlement_id = ANY($1::uuid[]) FOR UPDATE OF rc`,
+          [chainIds],
+        )
+      ).rows;
+
+      const paidByTenancy = new Map<string, number>();
+      for (const ch of priorCharges) {
+        const covered = Number(ch.covered);
+        const amount = Number(ch.amount);
+        paidByTenancy.set(ch.tenancyId, (paidByTenancy.get(ch.tenancyId) ?? 0) + covered);
+        if (!ch.cancelled) {
+          if (covered === 0) {
+            await c.query("UPDATE rent_charge SET cancelled_at = now(), cancelled_by_correction = true WHERE id = $1", [ch.chargeId]);
+          } else if (covered < amount) {
+            await c.query("UPDATE rent_charge SET amount_cents = $2 WHERE id = $1", [ch.chargeId, covered]);
+          }
+        }
+      }
+
+      const priorRefunds = (
+        await c.query<{ tenancyId: string; refunded: string }>(
+          `SELECT tenancy_id AS "tenancyId", coalesce(sum(amount_cents), 0)::text AS refunded
+           FROM credit_refund
+           WHERE settlement_id = ANY($1::uuid[]) AND reversal_entry_id IS NULL
+           GROUP BY tenancy_id`,
+          [chainIds],
+        )
+      ).rows;
+      const refundedByTenancy = new Map(priorRefunds.map((r) => [r.tenancyId, Number(r.refunded)]));
+
       const data = await this.load(c, config.propertyId, config.from, config.to, config.costBasis);
-      const { input, result: rawResult } = settle(data, config);
+      let input: ReturnType<typeof settle>["input"];
+      let rawResult: SettlementResult;
+      try {
+        ({ input, result: rawResult } = settle(data, config));
+      } catch (err) {
+        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
+        throw err;
+      }
       const diff = diffSettlements(
         {
           statements: prev.result.statements.map((s) => ({
@@ -332,16 +409,26 @@ export class SettlementService {
         },
       );
 
+      // Effective net cash delta per tenancy: correctedBalance - (paidOnChain - refundedOnChain).
+      const effectiveDeltaByTenancy = new Map<string, number>();
+      const correctionLines = diff.lines.map((l) => {
+        const netCashSettled = (paidByTenancy.get(l.occupancyId) ?? 0) - (refundedByTenancy.get(l.occupancyId) ?? 0);
+        const correctedBalance = Number(l.correctedBalanceCents);
+        const effectiveDelta = correctedBalance - netCashSettled;
+        effectiveDeltaByTenancy.set(l.occupancyId, effectiveDelta);
+        return {
+          tenancyId: l.occupancyId,
+          previousBalanceCents: Number(l.previousBalanceCents),
+          correctedBalanceCents: correctedBalance,
+          deltaBalanceCents: effectiveDelta,
+        };
+      });
+
       const result: SettlementResult = {
         ...rawResult,
         correction: {
           previousSettlementId: previousId,
-          lines: diff.lines.map((l) => ({
-            tenancyId: l.occupancyId,
-            previousBalanceCents: Number(l.previousBalanceCents),
-            correctedBalanceCents: Number(l.correctedBalanceCents),
-            deltaBalanceCents: Number(l.deltaBalanceCents),
-          })),
+          lines: correctionLines,
           landlordDeltaCents: Number(diff.landlordDeltaCents),
         },
       };
@@ -354,23 +441,28 @@ export class SettlementService {
         )
       ).rows[0]!.id;
 
-      const deltaByTenancy = new Map(diff.lines.map((l) => [l.occupancyId, Number(l.deltaBalanceCents)]));
-      for (const s of result.statements) {
-        const delta = deltaByTenancy.get(s.tenancyId) ?? s.balanceCents;
+      const statementByTenancy = new Map(result.statements.map((s) => [s.tenancyId, s]));
+      const allTenancyIds = [...new Set([...result.statements.map((s) => s.tenancyId), ...diff.lines.map((l) => l.occupancyId)])];
+      for (const tenancyId of allTenancyIds) {
+        const s = statementByTenancy.get(tenancyId);
+        const totalCents = s?.totalCents ?? 0;
+        const advancesPaidCents = s?.advancesPaidCents ?? 0;
+        const balanceCents = s?.balanceCents ?? 0;
+        const delta = effectiveDeltaByTenancy.get(tenancyId) ?? balanceCents;
         let chargeId: string | null = null;
         if (delta > 0) {
           chargeId = (
             await c.query<{ id: string }>(
               `INSERT INTO rent_charge (tenant_id, tenancy_id, period_month, kind, amount_cents, due_date)
                VALUES ($1, $2, date_trunc('month', $3::date)::date, 'settlement_balance', $4, $3) RETURNING id`,
-              [tenantId, s.tenancyId, config.dueDate, delta],
+              [tenantId, tenancyId, config.dueDate, delta],
             )
           ).rows[0]!.id;
         }
         await c.query(
           `INSERT INTO settlement_statement (tenant_id, settlement_id, tenancy_id, total_cents, advances_paid_cents, balance_cents, delta_balance_cents, charge_id)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [tenantId, id, s.tenancyId, s.totalCents, s.advancesPaidCents, s.balanceCents, delta, chargeId],
+          [tenantId, id, tenancyId, totalCents, advancesPaidCents, balanceCents, delta, chargeId],
         );
       }
 
@@ -550,23 +642,57 @@ export class SettlementService {
     });
 
     // Costs: expense lines of the property with a category, filtered by payment date or service period.
+    // Under service_period, lines spanning beyond the settlement period are prorated by overlapping days.
     const datePredicate =
       costBasis === "service_period"
         ? `((l.service_period IS NOT NULL AND l.service_period && daterange($2::date, $3::date, '[]'))
             OR (l.service_period IS NULL AND e.paid_on BETWEEN $2::date AND $3::date))`
         : `e.paid_on BETWEEN $2::date AND $3::date`;
 
-    const sums = (
-      await c.query<{ category: OperatingCostCategoryKey; amount: string; lines: number; hh: string; cr: string }>(
-        `SELECT l.operating_cost_category AS category, sum(l.amount_cents)::text AS amount, count(*)::int AS lines,
-                sum(l.section35a_household_cents)::text AS hh, sum(l.section35a_craftsman_cents)::text AS cr
+    const rawLines = (
+      await c.query<{
+        category: OperatingCostCategoryKey;
+        amount: string;
+        hh: string;
+        cr: string;
+        spFrom: string | null;
+        spTo: string | null;
+      }>(
+        `SELECT l.operating_cost_category AS category, l.amount_cents::text AS amount,
+                l.section35a_household_cents::text AS hh, l.section35a_craftsman_cents::text AS cr,
+                lower(l.service_period)::text AS "spFrom", (upper(l.service_period) - 1)::text AS "spTo"
          FROM expense_line l JOIN expense e ON e.id = l.expense_id
          WHERE l.property_id = $1 AND l.operating_cost_category IS NOT NULL
-           AND e.reversal_entry_id IS NULL AND ${datePredicate}
-         GROUP BY l.operating_cost_category ORDER BY array_position($4::text[], l.operating_cost_category)`,
-        [propertyId, from, to, OPERATING_COST_CATEGORY_KEYS],
+           AND e.reversal_entry_id IS NULL AND ${datePredicate}`,
+        [propertyId, from, to],
       )
     ).rows;
+
+    const prorate = (value: bigint, spFrom: string | null, spTo: string | null): bigint => {
+      if (costBasis !== "service_period" || !spFrom || !spTo || value === 0n) return value;
+      const sp = { from: spFrom, to: spTo };
+      const totalDays = BigInt(daysInclusive(sp));
+      const ovDays = BigInt(overlapDays(period, sp));
+      if (ovDays >= totalDays) return value;
+      return (value * ovDays * 2n + totalDays) / (totalDays * 2n);
+    };
+
+    const byCat = new Map<OperatingCostCategoryKey, { amountCents: bigint; lineCount: number; hh: bigint; cr: bigint }>();
+    for (const r of rawLines) {
+      const amount = prorate(BigInt(r.amount), r.spFrom, r.spTo);
+      const hh = prorate(BigInt(r.hh), r.spFrom, r.spTo);
+      const cr = prorate(BigInt(r.cr), r.spFrom, r.spTo);
+      const entry = byCat.get(r.category) ?? { amountCents: 0n, lineCount: 0, hh: 0n, cr: 0n };
+      entry.amountCents += amount;
+      entry.lineCount += 1;
+      entry.hh += hh;
+      entry.cr += cr;
+      byCat.set(r.category, entry);
+    }
+    const sums = OPERATING_COST_CATEGORY_KEYS.filter((cat) => byCat.has(cat)).map((category) => {
+      const e = byCat.get(category)!;
+      return { category, amountCents: e.amountCents, lineCount: e.lineCount, section35aHouseholdCents: e.hh, section35aCraftsmanCents: e.cr };
+    });
     const heating = (category: OperatingCostCategoryKey) => HEATING_CATEGORY_KEYS.includes(category);
     const consumptionByMeterKind = await loadUnitConsumption(c, unitIds, from, to);
 
@@ -575,16 +701,8 @@ export class SettlementService {
       to,
       units,
       tenancies,
-      costs: sums
-        .filter((s) => !heating(s.category))
-        .map((s) => ({
-          category: s.category,
-          amountCents: BigInt(s.amount),
-          lineCount: s.lines,
-          section35aHouseholdCents: BigInt(s.hh),
-          section35aCraftsmanCents: BigInt(s.cr),
-        })),
-      excluded: sums.filter((s) => heating(s.category)).map((s) => ({ category: s.category, amountCents: BigInt(s.amount) })),
+      costs: sums.filter((s) => !heating(s.category)),
+      excluded: sums.filter((s) => heating(s.category)).map((s) => ({ category: s.category, amountCents: s.amountCents })),
       consumptionByMeterKind,
     };
   }
