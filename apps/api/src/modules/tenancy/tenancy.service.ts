@@ -161,7 +161,7 @@ export class TenancyService {
   setDeposit(tenantId: string, id: string, input: { depositCents: number | null; depositHeld?: string | null }): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
       found((await c.query("UPDATE tenancy SET deposit_cents = $2, deposit_held = $3 WHERE id = $1 RETURNING id", [id, input.depositCents, input.depositHeld ?? null])).rows[0]);
-      return found((await this.read(c, "t.id = $2", [new Date().toISOString().slice(0, 10), id]))[0]);
+      return found((await this.read(c, "t.id = $2", [todayInGermany(), id]))[0]);
     });
   }
 
@@ -186,10 +186,31 @@ export class TenancyService {
     change: { kind: RentComponentKind; amountCents: number; validFrom: string; mode?: RentChangeMode; legalBasis?: RentIncreaseBasis },
   ): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
-      const row = found((await c.query<{ inside: boolean }>("SELECT term @> $2::date AS inside FROM tenancy WHERE id = $1 FOR UPDATE", [id, change.validFrom])).rows[0]);
+      const row = found(
+        (
+          await c.query<{ inside: boolean; rentType: string }>(
+            `SELECT term @> $2::date AS inside, rent_type AS "rentType" FROM tenancy WHERE id = $1 FOR UPDATE`,
+            [id, change.validFrom],
+          )
+        ).rows[0],
+      );
       if (!row.inside) throw new ApiError("validation_failed", ["validFrom"]);
-      if (change.mode === "increase" && change.validFrom < todayInGermany()) {
-        throw new ApiError("validation_failed", ["validFrom"]);
+      if (change.mode === "increase") {
+        if (change.validFrom < todayInGermany()) {
+          throw new ApiError("validation_failed", ["validFrom"]);
+        }
+        if (change.legalBasis === "comparison_rent" && (row.rentType === "graduated" || row.rentType === "indexed")) {
+          throw new ApiError("validation_failed", ["legalBasis"]);
+        }
+        const current = (
+          await c.query<{ amount: string }>(
+            `SELECT amount_cents::text AS amount FROM rent_component WHERE tenancy_id = $1 AND kind = $2 AND valid @> $3::date LIMIT 1`,
+            [id, change.kind, change.validFrom],
+          )
+        ).rows[0];
+        if (current && BigInt(change.amountCents) <= BigInt(current.amount)) {
+          throw new ApiError("validation_failed", ["amountCents"]);
+        }
       }
       await this.writeRent(c, tenantId, id, change.kind, change.amountCents, change.validFrom);
       // Charges already created for months from validFrom on follow the new amount.
@@ -200,7 +221,8 @@ export class TenancyService {
 
   /**
    * Schedules graduated base rent steps (§ 557a BGB). Each step must lie at least
-   * 12 months after the start of the tenancy and after the previous step.
+   * 12 months after the start of the tenancy and after every neighbouring step,
+   * and must strictly increase base rent.
    */
   scheduleGraduatedSteps(tenantId: string, id: string, steps: readonly { validFrom: string; amountCents: number }[]): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
@@ -215,12 +237,36 @@ export class TenancyService {
       );
       if (t.rentType !== "graduated") throw new ApiError("validation_failed", ["rentType"]);
 
+      const existing = (
+        await c.query<{ validFrom: string; amountCents: string }>(
+          `SELECT lower(valid)::text AS "validFrom", amount_cents::text AS "amountCents"
+           FROM rent_component WHERE tenancy_id = $1 AND kind = 'base_rent' ORDER BY lower(valid)`,
+          [id],
+        )
+      ).rows;
+      const effectiveExisting: [string, bigint][] = [];
+      for (const e of existing) {
+        const amt = BigInt(e.amountCents);
+        if (effectiveExisting.length === 0 || effectiveExisting[effectiveExisting.length - 1]![1] !== amt) {
+          effectiveExisting.push([e.validFrom, amt]);
+        }
+      }
+      const merged = new Map<string, bigint>(effectiveExisting);
+      const seenStepDates = new Set<string>();
       const sorted = [...steps].sort((a, b) => a.validFrom.localeCompare(b.validFrom));
-      let anchor = t.startDate;
       for (const step of sorted) {
-        if (step.validFrom < addMonths(anchor, 12)) throw new ApiError("validation_failed", ["steps"]);
+        if (seenStepDates.has(step.validFrom)) throw new ApiError("validation_failed", ["steps"]);
+        seenStepDates.add(step.validFrom);
+        if (step.validFrom <= t.startDate) throw new ApiError("validation_failed", ["steps"]);
         if (t.endDate && step.validFrom > t.endDate) throw new ApiError("validation_failed", ["steps"]);
-        anchor = step.validFrom;
+        merged.set(step.validFrom, BigInt(step.amountCents));
+      }
+      const timeline = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b));
+      for (let i = 1; i < timeline.length; i++) {
+        const [prevDate, prevAmount] = timeline[i - 1]!;
+        const [currDate, currAmount] = timeline[i]!;
+        if (currDate < addMonths(prevDate, 12)) throw new ApiError("validation_failed", ["steps"]);
+        if (currAmount <= prevAmount) throw new ApiError("validation_failed", ["steps"]);
       }
       for (const step of sorted) {
         await this.writeRent(c, tenantId, id, "base_rent", step.amountCents, step.validFrom);
@@ -233,8 +279,17 @@ export class TenancyService {
   /** Records the consumer price index (VPI) baseline for an indexed tenancy (§ 557b BGB). */
   setIndexBase(tenantId: string, id: string, input: { baseCpi: string; baseDate: string }): Promise<Tenancy> {
     return this.db.run(tenantId, async (c) => {
-      const t = found((await c.query<{ rentType: string }>("SELECT rent_type AS \"rentType\" FROM tenancy WHERE id = $1 FOR UPDATE", [id])).rows[0]);
+      const t = found(
+        (
+          await c.query<{ rentType: string; afterEnd: boolean }>(
+            `SELECT rent_type AS "rentType", (upper(term) IS NOT NULL AND $2::date >= upper(term)) AS "afterEnd"
+             FROM tenancy WHERE id = $1 FOR UPDATE`,
+            [id, input.baseDate],
+          )
+        ).rows[0],
+      );
       if (t.rentType !== "indexed") throw new ApiError("validation_failed", ["rentType"]);
+      if (t.afterEnd) throw new ApiError("validation_failed", ["baseDate"]);
       await c.query("UPDATE tenancy SET index_base_cpi = $2::numeric, index_base_date = $3::date WHERE id = $1", [id, input.baseCpi, input.baseDate]);
       return found((await this.read(c, "t.id = $2", [todayInGermany(), id]))[0]);
     });
@@ -242,7 +297,8 @@ export class TenancyService {
 
   /**
    * Calculates (and optionally applies) an indexed rent adjustment under § 557b BGB.
-   * Enforces the statutory 12-month waiting period since `index_base_date`.
+   * Enforces the statutory 12-month waiting period since `index_base_date` and any
+   * intervening base rent change, and refuses truncating future base rent rows.
    */
   adjustIndexedRent(
     tenantId: string,
@@ -262,21 +318,21 @@ export class TenancyService {
       );
       if (t.rentType !== "indexed") throw new ApiError("validation_failed", ["rentType"]);
       if (!t.baseCpi || !t.baseDate) throw new ApiError("validation_failed", ["baseCpi"]);
-      if (!t.inside || input.effectiveDate < addMonths(t.baseDate, 12)) {
-        throw new ApiError("validation_failed", ["effectiveDate"]);
-      }
 
       const prevRow = (
-        await c.query<{ amount: string }>(
-          `SELECT amount_cents::text AS amount FROM rent_component
-           WHERE tenancy_id = $1 AND kind = 'base_rent' AND lower(valid) <= $2::date
-           ORDER BY lower(valid) DESC LIMIT 1`,
+        await c.query<{ amount: string; validFrom: string }>(
+          `SELECT amount_cents::text AS amount, lower(valid)::text AS "validFrom" FROM rent_component
+           WHERE tenancy_id = $1 AND kind = 'base_rent' AND valid @> $2::date LIMIT 1`,
           [id, input.effectiveDate],
         )
       ).rows[0];
       if (!prevRow) throw new ApiError("validation_failed", ["effectiveDate"]);
-      const previousRentCents = Number(BigInt(prevRow.amount));
+      const waitAnchor = prevRow.validFrom > t.baseDate ? prevRow.validFrom : t.baseDate;
+      if (!t.inside || input.effectiveDate < addMonths(waitAnchor, 12)) {
+        throw new ApiError("validation_failed", ["effectiveDate"]);
+      }
 
+      const previousRentCents = Number(BigInt(prevRow.amount));
       const baseMilli = toMilli(t.baseCpi);
       const currMilli = toMilli(input.currentCpi);
       const newRentCents = Number((BigInt(previousRentCents) * currMilli * 2n + baseMilli) / (baseMilli * 2n));
@@ -288,6 +344,10 @@ export class TenancyService {
       const changePercent = Number(scaledPct) / 100;
 
       if (input.apply) {
+        const hasLater =
+          ((await c.query("SELECT 1 FROM rent_component WHERE tenancy_id = $1 AND kind = 'base_rent' AND lower(valid) > $2::date LIMIT 1", [id, input.effectiveDate])).rowCount ?? 0) > 0;
+        if (hasLater) throw new ApiError("validation_failed", ["effectiveDate"]);
+        if (newRentCents === previousRentCents) throw new ApiError("validation_failed", ["currentCpi"]);
         await this.writeRent(c, tenantId, id, "base_rent", newRentCents, input.effectiveDate);
         await c.query("UPDATE tenancy SET index_base_cpi = $2::numeric, index_base_date = $3::date WHERE id = $1", [
           id,
@@ -403,10 +463,12 @@ export class TenancyService {
 
   /** `$1` is always the day whose rent is reported. */
   private async read(c: pg.PoolClient, where: string, params: unknown[]): Promise<Tenancy[]> {
-    type TenancyRow = Omit<Tenancy, "rent" | "depositInterestCents" | "depositExceedsLimit" | "indexBaseCpi" | "indexBaseDate"> & {
+    type TenancyRow = Omit<Tenancy, "rent" | "depositCents" | "depositInterestCents" | "depositExceedsLimit" | "indexBaseCpi" | "indexBaseDate"> & {
       rent: Record<string, string> | null;
+      depositCents: string | null;
       depositInterestCents: string;
       initialBaseRentCents: string | null;
+      unitUsage: string;
       indexBaseCpi: string | null;
       indexBaseDate: string | null;
     };
@@ -416,20 +478,23 @@ export class TenancyService {
                 t.rent_type AS "rentType", t.proration,
                 (SELECT coalesce(array_agg(p.person_id ORDER BY p.person_id), '{}') FROM tenancy_party p WHERE p.tenancy_id = t.id) AS "personIds",
                 (SELECT jsonb_object_agg(r.kind, r.amount_cents::text) FROM rent_component r WHERE r.tenancy_id = t.id AND r.valid @> $1::date) AS rent,
-                t.deposit_cents::int AS "depositCents", t.deposit_held AS "depositHeld",
+                t.deposit_cents::text AS "depositCents", t.deposit_held AS "depositHeld",
                 (SELECT o.persons FROM tenancy_occupants o WHERE o.tenancy_id = t.id AND o.valid @> $1::date) AS occupants,
                 (SELECT coalesce(sum(di.amount_cents), 0)::text FROM deposit_interest di WHERE di.tenancy_id = t.id AND di.reversal_entry_id IS NULL) AS "depositInterestCents",
                 (SELECT r.amount_cents::text FROM rent_component r WHERE r.tenancy_id = t.id AND r.kind = 'base_rent' ORDER BY lower(r.valid) LIMIT 1) AS "initialBaseRentCents",
+                u.usage AS "unitUsage",
                 trim_scale(t.index_base_cpi)::text AS "indexBaseCpi",
                 t.index_base_date::text AS "indexBaseDate"
-         FROM tenancy t WHERE ${where} ORDER BY lower(t.term), t.id`,
+         FROM tenancy t JOIN unit u ON u.id = t.unit_id WHERE ${where} ORDER BY lower(t.term), t.id`,
         params,
       )
     ).rows;
     return rows.map((row) => {
+      const depositCents = row.depositCents === null ? null : Number(BigInt(row.depositCents));
       const interest = Number(BigInt(row.depositInterestCents));
       const initialBase = row.initialBaseRentCents ? BigInt(row.initialBaseRentCents) : null;
-      const exceedsLimit = row.depositCents !== null && initialBase !== null && BigInt(row.depositCents) > initialBase * 3n;
+      const exceedsLimit =
+        row.unitUsage === "apartment" && depositCents !== null && initialBase !== null && initialBase > 0n && BigInt(depositCents) > initialBase * 3n;
       return {
         id: row.id,
         unitId: row.unitId,
@@ -439,7 +504,7 @@ export class TenancyService {
         proration: row.proration,
         personIds: row.personIds,
         rent: Object.fromEntries(Object.entries(row.rent ?? {}).map(([kind, cents]) => [kind, Number(cents)])),
-        depositCents: row.depositCents,
+        depositCents,
         depositHeld: row.depositHeld,
         occupants: row.occupants,
         ...(interest > 0 ? { depositInterestCents: interest } : {}),

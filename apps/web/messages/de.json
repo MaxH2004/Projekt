@@ -391,7 +391,7 @@
   "category.laundry_facilities": "Wascheinrichtungen",
   "category.other": "Sonstige Betriebskosten",
   "reports.title": "Einnahmen und Ausgaben {year}",
-  "reports.hint": "Nach Buchungsdatum aus der Buchhaltung, je Objekt. Noch keine Anlage V: steuerliche Regeln wie Abschreibung sind nicht berücksichtigt.",
+  "reports.hint": "Einnahmen-Überschuss je Objekt nach Buchungsdatum sowie steuerliche Auswertung nach § 21 und § 35a EStG.",
   "reports.empty": "Keine Buchungen in diesem Jahr.",
   "reports.noProperty": "Ohne Objekt",
   "reports.income": "Einnahmen",
@@ -423,7 +423,7 @@
   "error.not_found": "Nicht gefunden. Vielleicht wurde es inzwischen geändert.",
   "error.conflict": "Das passt nicht zu bereits vorhandenen Daten, z. B. ein doppelter Name oder ein überschneidender Zeitraum.",
   "error.allocation_exceeds_open_amount": "Der Betrag ist höher als die offene Forderung.",
-  "error.bank_statement_unreadable": "Die Datei ist kein lesbarer Kontoauszug im Format CAMT.053.",
+  "error.bank_statement_unreadable": "Die Datei ist kein lesbarer Kontoauszug (CAMT.053 oder CSV).",
   "error.bank_transaction_not_bookable": "Dieser Umsatz kann so nicht gebucht werden. Vielleicht ist er schon gebucht.",
   "account.120000": "Forderungen an Mieter",
   "account.135000": "Geleistete Kautionen",
@@ -612,5 +612,12 @@
   "settlementKey.consumption": "Verbrauch (Zähler)",
   "settlements.supersededHint": "Diese Abrechnung wurde durch eine Korrekturabrechnung ersetzt.",
   "settlements.correctsHint": "Dies ist eine Korrekturabrechnung.",
-  "settlements.previousLink": "Ursprüngliche Abrechnung ansehen"
+  "settlements.previousLink": "Ursprüngliche Abrechnung ansehen",
+  "settlements.supersededBadge": "Ersetzt",
+  "settlements.correctionBadge": "Korrektur",
+  "settlements.correctionDelta": "Differenzbetrag",
+  "audit.table.document": "Dokument",
+  "audit.table.credit_refund": "Guthaben-Erstattung",
+  "audit.table.bank_booking": "Direkte Bankbuchung",
+  "audit.table.tenancy_occupants": "Bewohnerzahl"
 }

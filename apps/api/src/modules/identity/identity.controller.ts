@@ -89,8 +89,9 @@ export class IdentityController {
   @Post("totp/enable")
   @HttpCode(200)
   @UseGuards(SessionGuard)
-  enableTotp(@Auth() auth: AuthContext, @Body() body: unknown): Promise<RecoveryCodesResponse> {
-    return this.identity.enableTotp(auth, parseBody(totpEnableRequestSchema, body).code);
+  async enableTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<RecoveryCodesResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
+    return this.identity.enableTotp(req.auth!, parseBody(totpEnableRequestSchema, body).code);
   }
 
   @Post("totp/disable")

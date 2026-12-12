@@ -247,6 +247,29 @@ describe("CSV import, batch split and reconciliation", () => {
     const all = await transactions(anna);
     expect(all.filter((t) => t.amountCents === 18000 || t.amountCents === 12000)).toHaveLength(2);
   });
+
+  it("enforces cross-table exclusivity for booked bank transactions at service and database levels", async () => {
+    const outgoing = (await transactions(anna, "?status=open")).find((t) => t.amountCents === -10000)!;
+    const booked = await ok(anna, "POST", `/bank-transactions/${outgoing.id}/book-other`, { accountCode: "210000" });
+    expect(booked.status).toBe("booked");
+
+    expect(await call(anna, "POST", `/bank-transactions/${outgoing.id}/book-other`, { accountCode: "210000" })).toEqual({
+      status: 409,
+      body: { code: "bank_transaction_not_bookable" },
+    });
+    expect(await call(anna, "POST", `/bank-transactions/${outgoing.id}/book`, { tenancyId: tenancy })).toEqual({
+      status: 409,
+      body: { code: "bank_transaction_not_bookable" },
+    });
+
+    await expect(
+      api.sql(
+        `INSERT INTO bank_booking (tenant_id, bank_transaction_id, account_id, journal_entry_id)
+         SELECT tenant_id, bank_transaction_id, account_id, journal_entry_id FROM bank_booking WHERE bank_transaction_id = $1 LIMIT 1`,
+        [outgoing.id],
+      ),
+    ).rejects.toMatchObject({ code: "23001" });
+  });
 });
 
 describe("database guards", () => {

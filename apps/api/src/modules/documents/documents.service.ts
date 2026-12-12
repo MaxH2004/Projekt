@@ -48,8 +48,12 @@ export class DocumentsService {
     const key = `${tenantId}/${id}`;
     await storage.put(key, bytes);
     try {
-      return await this.db.run(tenantId, async (c) =>
-        found(
+      return await this.db.run(tenantId, async (c) => {
+        if (input.expenseId) {
+          const exp = found((await c.query<{ reversed: boolean }>("SELECT reversal_entry_id IS NOT NULL AS reversed FROM expense WHERE id = $1 FOR SHARE", [input.expenseId])).rows[0]);
+          if (exp.reversed) throw new ApiError("conflict");
+        }
+        return found(
           (
             await c.query<DocumentInfo>(
               `INSERT INTO document (id, tenant_id, property_id, tenancy_id, expense_id, kind, file_name, content_type, size_bytes, sha256, storage_key)
@@ -69,11 +73,15 @@ export class DocumentsService {
               ],
             )
           ).rows[0],
-        ),
-      );
+        );
+      });
     } catch (err) {
       // Nothing recorded (e.g. a property of another organization): remove the file again.
-      await storage.delete(key);
+      try {
+        await storage.delete(key);
+      } catch {
+        // Preserve original domain error if cleanup delete fails.
+      }
       throw err;
     }
   }
@@ -96,7 +104,8 @@ export class DocumentsService {
   /** Attaches an inbox receipt to an expense once. Once attached, it cannot be changed or deleted. */
   attach(tenantId: string, id: string, expenseId: string): Promise<DocumentInfo> {
     return this.db.run(tenantId, async (c) => {
-      found((await c.query("SELECT 1 FROM expense WHERE id = $1", [expenseId])).rows[0]);
+      const exp = found((await c.query<{ reversed: boolean }>("SELECT reversal_entry_id IS NOT NULL AS reversed FROM expense WHERE id = $1 FOR SHARE", [expenseId])).rows[0]);
+      if (exp.reversed) throw new ApiError("conflict");
       return found(
         (await c.query<DocumentInfo>(`UPDATE document SET expense_id = $2 WHERE id = $1 RETURNING ${COLUMNS}`, [id, expenseId])).rows[0],
       );

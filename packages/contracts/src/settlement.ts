@@ -20,10 +20,20 @@ const lastOfMonth = isoDateSchema.refine((d) => {
   return next.getUTCDate() === 1;
 });
 
-/** A settlement covers whole months of one property. */
+/** § 556 (3) BGB: a settlement period covers whole months and at most 12 months. */
+function atMostTwelveMonths(from: string, to: string): boolean {
+  const fromYear = Number(from.slice(0, 4));
+  const fromMonth = Number(from.slice(5, 7));
+  const toYear = Number(to.slice(0, 4));
+  const toMonth = Number(to.slice(5, 7));
+  const months = (toYear - fromYear) * 12 + (toMonth - fromMonth) + 1;
+  return months >= 1 && months <= 12;
+}
+
+/** A settlement covers whole months of one property (at most 12 months). */
 export const settlementPeriodSchema = z
   .object({ propertyId: idSchema, from: firstOfMonth, to: lastOfMonth, costBasis: z.enum(COST_BASES).default("payment_date") })
-  .refine((p) => p.from <= p.to, { path: ["to"] });
+  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
 
 export const settlementConfigSchema = z
   .object({
@@ -34,25 +44,29 @@ export const settlementConfigSchema = z
     /** Key for every category that has costs in the period. */
     keys: z.partialRecord(
       z.enum(OPERATING_COST_CATEGORY_KEYS),
-      z.object({
-        key: z.enum(SETTLEMENT_KEYS),
-        directUnitId: idSchema.nullish(),
-        /** Optional meter kind to pull consumption readings from when key === "consumption". */
-        meterKind: z.enum(METER_KINDS).nullish(),
-      }),
+      z
+        .object({
+          key: z.enum(SETTLEMENT_KEYS),
+          directUnitId: idSchema.nullish(),
+          /** Optional meter kind to pull consumption readings from when key === "consumption". */
+          meterKind: z.enum(METER_KINDS).nullish(),
+        })
+        .refine((v) => v.key !== "direct" || Boolean(v.directUnitId), { path: ["directUnitId"] }),
     ),
     /** Persons per tenancy, needed for the `persons` key. */
     personsByTenancy: z.record(idSchema, z.number().int().min(0).max(99)).default({}),
     /** Persons a vacant unit counts as under the `persons` key. No default: the user decides. */
     vacancyPersons: z.number().int().min(0).max(99).nullish(),
   })
-  .refine((p) => p.from <= p.to, { path: ["to"] });
+  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
 
 export const settlementFinalizeSchema = settlementConfigSchema.and(z.object({ dueDate: isoDateSchema }));
 
 export type SettlementConfig = z.infer<typeof settlementConfigSchema>;
 
 export const CO2_RESTRICTIONS = ["none", "half", "exempt"] as const;
+
+const MAX_QUANTITY = 100_000_000_000;
 
 export const heatingPreviewSchema = z
   .object({
@@ -65,28 +79,35 @@ export const heatingPreviewSchema = z
     pre1994UninsulatedOilGas: z.boolean().default(false),
     combinedSeparation: z
       .discriminatedUnion("method", [
-        z.object({ method: z.literal("heat_meter"), totalHeatKwh: z.number().int().min(1), hotWaterHeatKwh: z.number().int().min(0) }),
+        z
+          .object({
+            method: z.literal("heat_meter"),
+            totalHeatKwh: z.number().int().min(1).max(MAX_QUANTITY),
+            hotWaterHeatKwh: z.number().int().min(0).max(MAX_QUANTITY),
+          })
+          .refine((v) => v.hotWaterHeatKwh <= v.totalHeatKwh, { path: ["hotWaterHeatKwh"] }),
         z.object({
           method: z.literal("volume_formula"),
-          totalHeatKwh: z.number().int().min(1),
-          hotWaterVolumeM3Milli: z.number().int().min(0),
+          totalHeatKwh: z.number().int().min(1).max(MAX_QUANTITY),
+          hotWaterVolumeM3Milli: z.number().int().min(0).max(MAX_QUANTITY),
           hotWaterTempC: z.number().min(11).max(100).default(60),
         }),
-        z.object({ method: z.literal("area_formula"), totalHeatKwh: z.number().int().min(1) }),
+        z.object({ method: z.literal("area_formula"), totalHeatKwh: z.number().int().min(1).max(MAX_QUANTITY) }),
       ])
       .optional(),
-    heatingConsumptionByUnit: z.record(idSchema, z.number().int().min(0)).optional(),
-    hotWaterConsumptionByUnit: z.record(idSchema, z.number().int().min(0)).optional(),
+    heatingConsumptionByUnit: z.record(idSchema, z.number().int().min(0).max(MAX_QUANTITY)).optional(),
+    hotWaterConsumptionByUnit: z.record(idSchema, z.number().int().min(0).max(MAX_QUANTITY)).optional(),
     co2: z
       .object({
         co2CostCents: centsSchema,
-        totalCo2Grams: z.number().int().min(0),
+        totalCo2Grams: z.number().int().min(0).max(MAX_QUANTITY),
         restriction: z.enum(CO2_RESTRICTIONS).default("none"),
       })
       .optional(),
     reductionByTenancy: z.record(idSchema, z.union([z.literal(0), z.literal(3), z.literal(6), z.literal(15)])).optional(),
   })
-  .refine((p) => p.from <= p.to, { path: ["to"] });
+  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] })
+  .refine((p) => !p.pre1994UninsulatedOilGas || p.heatingConsumptionSharePercent === 70, { path: ["heatingConsumptionSharePercent"] });
 
 export type HeatingPreviewInput = z.infer<typeof heatingPreviewSchema>;
 

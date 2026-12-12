@@ -14,10 +14,20 @@ WORKDIR /app
 FROM base AS build
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 RUN corepack enable
-COPY . .
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY apps/worker/package.json apps/worker/
+COPY packages/contracts/package.json packages/contracts/
+COPY packages/db/package.json packages/db/
+COPY packages/integrations/package.json packages/integrations/
+COPY packages/pdf-templates/package.json packages/pdf-templates/
+COPY packages/settlement-engine/package.json packages/settlement-engine/
+COPY packages/ui/package.json packages/ui/
 RUN --mount=type=secret,id=ca,required=false \
     if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; \
     corepack install && pnpm install --frozen-lockfile
+COPY . .
 RUN pnpm build
 # Isolate each runtime package with only its production dependencies and
 # compiled files (declared in "files" of each package.json).
@@ -71,4 +81,5 @@ COPY --from=build --chown=node:node /app/apps/web/.next/static /app/apps/web/.ne
 WORKDIR /app/apps/web
 EXPOSE 3000
 ENV HOSTNAME=0.0.0.0 PORT=3000
+HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT??3000)+'/login').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "server.js"]

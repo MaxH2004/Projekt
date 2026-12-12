@@ -105,5 +105,30 @@ describe("CSV bank statement parser", () => {
     expect(() => parseBankCsv("Andere;Spalte\n01.03.2026;10,00", OWN_IBAN, base)).toThrow(/not found/);
     expect(() => parseBankCsv('Datum;Betrag\n01.03.2026;"unclosed', OWN_IBAN, base)).toThrow(/unterminated/);
     expect(() => parseBankCsv("Datum;Betrag\n", OWN_IBAN, base)).toThrow(/no data rows/);
+    expect(() => parseBankCsv('Datum;Betrag\n01.03.2026;"850,00"99', OWN_IBAN, base)).toThrow(CsvFormatError);
+  });
+
+  it("skips Sparkasse 'Umsatz vorgemerkt' and zero amounts, and parses VR-Bank trailing '+' and leading currency", () => {
+    const csv = [
+      'Unbalanced "banner line',
+      "Buchungstag;Betrag;Info",
+      "01.03.2026;850,00+;Umsatz gebucht",
+      "02.03.2026;EUR -42,50;Umsatz gebucht",
+      "03.03.2026;0,00;Umsatz gebucht",
+      "04.03.2026;100,00;Umsatz vorgemerkt",
+    ].join("\n");
+    const parsed = parseBankCsv(csv, OWN_IBAN, {
+      delimiter: ";",
+      decimalSeparator: ",",
+      dateFormat: "de",
+      hasHeader: true,
+      skipRows: 1,
+      columns: { bookingDate: "Buchungstag", amount: "Betrag", status: "Info" },
+    });
+    expect(parsed.transactions.map((t) => t.amountCents)).toEqual([85000n, -4250n]);
+    expect(parsed.skipped).toEqual([
+      { reason: "zero_amount", bookingDate: "2026-03-03" },
+      { reason: "not_booked", bookingDate: "2026-03-04" },
+    ]);
   });
 });

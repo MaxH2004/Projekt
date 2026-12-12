@@ -18,7 +18,7 @@ export function html(strings: TemplateStringsArray, ...values: readonly (string 
   let out = strings[0]!;
   values.forEach((value, i) => {
     if (value instanceof SafeHtml) out += value.value;
-    else if (Array.isArray(value)) out += value.map((v: SafeHtml) => v.value).join("");
+    else if (Array.isArray(value)) out += value.map((v) => (v instanceof SafeHtml ? v.value : escapeHtml(String(v)))).join("");
     else out += escapeHtml(String(value));
     out += strings[i + 1]!;
   });

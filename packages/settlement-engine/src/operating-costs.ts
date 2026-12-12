@@ -145,16 +145,27 @@ export interface OperatingCostResult {
 export function settleOperatingCosts(input: OperatingCostInput): OperatingCostResult {
   const { period, units, costs } = input;
   const periodDays = daysInclusive(period);
+  const annualDays = toDayNumber(addMonths(period.from, 12)) - toDayNumber(period.from);
   if (toDayNumber(period.to) >= toDayNumber(addMonths(period.from, 12))) {
     throw new RangeError("A settlement period must not be longer than twelve months");
   }
   if (units.length === 0) throw new RangeError("A settlement needs at least one unit");
-  const unitIds = new Set(units.map((u) => u.id));
-  if (unitIds.size !== units.length) throw new RangeError("Unit ids must be unique");
+  const unitById = new Map<string, SettlementUnit>();
+  for (const u of units) {
+    if (unitById.has(u.id)) throw new RangeError("Unit ids must be unique");
+    unitById.set(u.id, u);
+  }
+  const unitIds = new Set(unitById.keys());
   if (!Number.isInteger(input.vacancyPersons) || input.vacancyPersons < 0) {
     throw new RangeError("vacancyPersons must be a whole number of 0 or more");
   }
+  const seenOccupancyIds = new Set<string>();
   for (const o of input.occupancies) {
+    if (seenOccupancyIds.has(o.id)) throw new RangeError("Occupancy ids must be unique");
+    seenOccupancyIds.add(o.id);
+    if (o.to !== null && toDayNumber(o.to) < toDayNumber(o.from)) {
+      throw new RangeError(`Tenancy ${o.id} end date must not be before its start date`);
+    }
     if (!unitIds.has(o.unitId)) throw new RangeError(`Tenancy ${o.id} refers to unknown unit ${o.unitId}`);
     if (!Number.isInteger(o.persons) || o.persons < 0) throw new RangeError(`Tenancy ${o.id} needs a whole number of persons`);
   }
@@ -187,6 +198,9 @@ export function settleOperatingCosts(input: OperatingCostInput): OperatingCostRe
       occupancies.forEach((o, i) => add(o.id, shares[i]!));
       landlordShare = shares.slice(occupancies.length).reduce((a, b) => a + b, 0n);
     } else if (cost.key === "consumption" && cost.consumptionByOccupancy) {
+      for (const id of Object.keys(cost.consumptionByOccupancy)) {
+        if (!daysOf.has(id)) throw new RangeError(`Cost ${cost.id} has consumption for unknown or inactive occupancy ${id}`);
+      }
       const occWeights = occupancies.map((o) => {
         const value = cost.consumptionByOccupancy![o.id];
         if (value === undefined) throw new RangeError(`Cost ${cost.id} has no consumption for occupancy ${o.id}`);
@@ -197,13 +211,16 @@ export function settleOperatingCosts(input: OperatingCostInput): OperatingCostRe
       occupancies.forEach((o, i) => add(o.id, shares[i]!));
       landlordShare = shares[occupancies.length]!;
     } else if (cost.key === "area" && units.some((u) => u.areaPeriods && u.areaPeriods.length > 0)) {
+      const occAreaById = new Map<string, bigint>();
       const occWeights = occupancies.map((o) => {
-        const u = units.find((unit) => unit.id === o.unitId)!;
-        return areaDaysForRange(period, o, u, cost.id);
+        const u = unitById.get(o.unitId)!;
+        const w = areaDaysForRange(period, o, u, cost.id);
+        occAreaById.set(o.id, w);
+        return w;
       });
       const unitVacantWeights = units.map((u) => {
         const unitTotal = areaDaysForRange(period, period, u, cost.id);
-        const unitOccSum = byUnit.get(u.id)!.reduce((sum, o) => sum + areaDaysForRange(period, o, u, cost.id), 0n);
+        const unitOccSum = byUnit.get(u.id)!.reduce((sum, o) => sum + occAreaById.get(o.id)!, 0n);
         return unitTotal - unitOccSum;
       });
       const shares = allocateOrExplain(cost, [...occWeights, ...unitVacantWeights]);
@@ -232,7 +249,7 @@ export function settleOperatingCosts(input: OperatingCostInput): OperatingCostRe
       totalCents,
       advancesPaidCents: o.advancesPaidCents,
       balanceCents: totalCents - o.advancesPaidCents,
-      suggestedMonthlyAdvanceCents: suggestAdvance(totalCents, days, periodDays),
+      suggestedMonthlyAdvanceCents: suggestAdvance(totalCents, days, annualDays),
     };
   });
 
@@ -290,25 +307,60 @@ function intersectRange(a: Period, b: { from: IsoDate; to: IsoDate | null }): Pe
   return { from, to };
 }
 
+/**
+ * Clips time-versioned segments to `active`, validates that every segment has
+ * `from <= to`, and verifies that clipped segments partition `active` with
+ * zero gaps and zero overlaps. Returns the weighted sum of `value * days`.
+ */
+function sumExactPartition<T extends { readonly from: IsoDate; readonly to: IsoDate | null }>(
+  active: Period,
+  segments: readonly T[],
+  valueOf: (seg: T) => bigint,
+  label: string,
+): bigint {
+  const activeStart = toDayNumber(active.from);
+  const activeEnd = toDayNumber(active.to);
+  const clipped: { start: number; end: number; value: bigint }[] = [];
+  for (const seg of segments) {
+    const segStart = toDayNumber(seg.from);
+    const segEnd = seg.to === null ? Infinity : toDayNumber(seg.to);
+    if (segEnd < segStart) throw new RangeError(`${label} has an inverted date range`);
+    const value = valueOf(seg);
+    const start = Math.max(activeStart, segStart);
+    const end = Math.min(activeEnd, segEnd);
+    if (end >= start) clipped.push({ start, end, value });
+  }
+  clipped.sort((a, b) => a.start - b.start || a.end - b.end);
+  let cursor = activeStart;
+  let sum = 0n;
+  for (const seg of clipped) {
+    if (seg.start < cursor) throw new RangeError(`${label} has overlapping segments`);
+    if (seg.start > cursor) throw new RangeError(`${label} has a gap covering ${cursor}..${seg.start - 1}`);
+    const days = seg.end - seg.start + 1;
+    sum += seg.value * BigInt(days);
+    cursor = seg.end + 1;
+  }
+  if (cursor !== activeEnd + 1) {
+    throw new RangeError(`${label} does not cover the full active period`);
+  }
+  return sum;
+}
+
 function occupancyPersonDays(period: Period, o: SettlementOccupancy): bigint {
   const active = intersectRange(period, o);
   if (!active) return 0n;
   if (!o.personPeriods || o.personPeriods.length === 0) {
     return BigInt(o.persons) * BigInt(daysInclusive(active));
   }
-  let covered = 0;
-  let sum = 0n;
-  for (const seg of o.personPeriods) {
-    if (!Number.isInteger(seg.persons) || seg.persons < 0) throw new RangeError(`Tenancy ${o.id} has invalid person period count`);
-    const days = overlapDays(active, seg);
-    covered += days;
-    sum += BigInt(seg.persons) * BigInt(days);
-  }
-  const activeDays = daysInclusive(active);
-  if (covered !== activeDays) {
-    throw new RangeError(`Tenancy ${o.id} personPeriods cover ${covered} of ${activeDays} active days`);
-  }
-  return sum;
+  return sumExactPartition(
+    active,
+    o.personPeriods,
+    (seg) => {
+      if (!Number.isInteger(seg.persons) || seg.persons < 0) throw new RangeError(`Tenancy ${o.id} has invalid person period count`);
+      return BigInt(seg.persons);
+    },
+    `Tenancy ${o.id} personPeriods`,
+  );
 }
 
 function areaDaysForRange(period: Period, target: { from: IsoDate; to: IsoDate | null }, unit: SettlementUnit, costId: string): bigint {
@@ -319,24 +371,21 @@ function areaDaysForRange(period: Period, target: { from: IsoDate; to: IsoDate |
     if (unit.areaCentiSqm <= 0n) throw new RangeError(`Unit ${unit.id} has no area, needed for cost ${costId}`);
     return unit.areaCentiSqm * BigInt(activeDays);
   }
-  let covered = 0;
-  let sum = 0n;
-  for (const seg of unit.areaPeriods) {
-    if (seg.areaCentiSqm <= 0n) throw new RangeError(`Unit ${unit.id} has non-positive area segment, needed for cost ${costId}`);
-    const days = overlapDays(active, seg);
-    covered += days;
-    sum += seg.areaCentiSqm * BigInt(days);
-  }
-  if (covered !== activeDays) {
-    throw new RangeError(`Unit ${unit.id} areaPeriods cover ${covered} of ${activeDays} days, needed for cost ${costId}`);
-  }
-  return sum;
+  return sumExactPartition(
+    active,
+    unit.areaPeriods,
+    (seg) => {
+      if (seg.areaCentiSqm <= 0n) throw new RangeError(`Unit ${unit.id} has non-positive area segment, needed for cost ${costId}`);
+      return seg.areaCentiSqm;
+    },
+    `Unit ${unit.id} areaPeriods (cost ${costId})`,
+  );
 }
 
-/** Share projected to a full period, divided by twelve, rounded half up; never negative. */
-function suggestAdvance(totalCents: bigint, days: number, periodDays: number): bigint {
+/** Share projected to a full 12-month year, divided by twelve, rounded half up; never negative. */
+function suggestAdvance(totalCents: bigint, days: number, annualDays: number): bigint {
   if (totalCents <= 0n) return 0n;
-  const numerator = totalCents * BigInt(periodDays);
+  const numerator = totalCents * BigInt(annualDays);
   const denominator = BigInt(days) * 12n;
   return (numerator * 2n + denominator) / (denominator * 2n);
 }

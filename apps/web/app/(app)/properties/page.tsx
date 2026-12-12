@@ -25,13 +25,14 @@ export default async function PropertiesPage() {
             </thead>
             <tbody>
               {portfolio.properties.map((p) => {
+                const buildingCount = portfolio.buildings.filter((b) => b.propertyId === p.id).length;
                 const units = portfolio.units.filter((u) => u.propertyId === p.id);
                 return (
                   <tr key={p.id}>
                     <td>
                       <Link href={`/properties/${p.id}`}>{p.name}</Link>
                     </td>
-                    <td className="num">{new Set(units.map((u) => u.building.id)).size}</td>
+                    <td className="num">{buildingCount}</td>
                     <td className="num">{units.length}</td>
                   </tr>
                 );

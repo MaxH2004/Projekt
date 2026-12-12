@@ -18,19 +18,22 @@ import {
   startTotpSetup,
 } from "../../actions/account";
 
-function readCodes(value: string | undefined): string[] | null {
+function readCodes(value: string | undefined, userId: string): string[] | null {
   try {
-    const parsed = value ? (JSON.parse(value) as unknown) : null;
-    return Array.isArray(parsed) && parsed.every((c) => typeof c === "string") ? parsed : null;
+    const parsed = value ? (JSON.parse(value) as { userId?: unknown; codes?: unknown }) : null;
+    if (!parsed || parsed.userId !== userId || !Array.isArray(parsed.codes)) return null;
+    return parsed.codes.every((c) => typeof c === "string") ? (parsed.codes as string[]) : null;
   } catch {
     return null;
   }
 }
 
-function readSetup(value: string | undefined): TotpSetupResponse | null {
+function readSetup(value: string | undefined, userId: string): TotpSetupResponse | null {
   try {
-    const parsed = value ? (JSON.parse(value) as TotpSetupResponse) : null;
-    return parsed && typeof parsed.secret === "string" && parsed.uri.startsWith("otpauth://") ? parsed : null;
+    const parsed = value ? (JSON.parse(value) as Partial<TotpSetupResponse> & { userId?: unknown }) : null;
+    return parsed && parsed.userId === userId && typeof parsed.secret === "string" && typeof parsed.uri === "string" && parsed.uri.startsWith("otpauth://")
+      ? { secret: parsed.secret, uri: parsed.uri }
+      : null;
   } catch {
     return null;
   }
@@ -40,8 +43,8 @@ export default async function AccountPage() {
   const { t } = await getTranslate();
   const [me, details] = await Promise.all([apiGet<MeResponse>("/auth/me"), apiGet<OrganizationDetails>("/organization/details")]);
   const jar = await cookies();
-  const setup = me.totpEnabled ? null : readSetup(jar.get(TOTP_SETUP_COOKIE)?.value);
-  const codes = me.totpEnabled ? readCodes(jar.get(RECOVERY_CODES_COOKIE)?.value) : null;
+  const setup = me.totpEnabled ? null : readSetup(jar.get(TOTP_SETUP_COOKIE)?.value, me.userId);
+  const codes = me.totpEnabled ? readCodes(jar.get(RECOVERY_CODES_COOKIE)?.value, me.userId) : null;
   return (
     <>
       <h1>{t("account.title")}</h1>
@@ -125,7 +128,7 @@ export default async function AccountPage() {
                     <input name="password" type="password" autoComplete="current-password" required />
                   </Field>
                   <Field label={t("field.secondFactor")}>
-                    <input name="code" autoComplete="one-time-code" required maxLength={14} data-field="totpCode" />
+                    <input name="code" autoComplete="one-time-code" required maxLength={24} data-field="totpCode" />
                   </Field>
                 </Form>
               </details>
@@ -137,7 +140,7 @@ export default async function AccountPage() {
                     <input name="password" type="password" autoComplete="current-password" required />
                   </Field>
                   <Field label={t("field.secondFactor")}>
-                    <input name="code" autoComplete="one-time-code" required maxLength={14} data-field="totpCode" />
+                    <input name="code" autoComplete="one-time-code" required maxLength={24} data-field="totpCode" />
                   </Field>
                 </Form>
               </details>

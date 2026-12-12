@@ -27,22 +27,27 @@ import {
 
 export default async function BankPage() {
   const { locale, t } = await getTranslate();
-  const [portfolio, all, accounts, reconciliation] = await Promise.all([
+  const [portfolio, all, accounts, reconciliation, allSettlements] = await Promise.all([
     loadPortfolio(),
     apiGet<BankTransactionView[]>("/bank-transactions"),
     apiGet<Account[]>("/accounts"),
     apiGet<BankReconciliation>("/bank-reconciliation"),
+    apiGet<SettlementSummary[]>("/settlements"),
   ]);
   const open = all.filter((tx) => tx.status === "open");
   const ignored = all.filter((tx) => tx.status === "ignored");
   const expenseAccounts = accounts.filter((a) => a.forExpenses);
-  const otherAccounts = accounts.filter((a) => !["180000", "120000"].includes(a.code));
-  // Settlement credits not paid out yet, for outgoing transactions.
-  const settlements = (await apiGet<SettlementSummary[]>("/settlements")).filter((s) => !s.cancelled);
+  const otherAccounts = accounts.filter((a) => !["180000", "120000", "622100"].includes(a.code));
+  // Settlement credits not paid out yet, for outgoing transactions (excluding cancelled and superseded settlements).
+  const settlements = allSettlements.filter((s) => !s.cancelled && !s.superseded);
   const details = await Promise.all(settlements.map((s) => apiGet<Settlement>(`/settlements/${s.id}`)));
-  const settlementCredits = details.flatMap((d) =>
-    d.result.statements.filter((st) => st.balanceCents < 0 && !d.refundIds[st.tenancyId]).map((st) => ({ settlement: d, tenancyId: st.tenancyId, cents: -st.balanceCents })),
-  );
+  const settlementCredits = details.flatMap((d) => {
+    const corrByTenancy = new Map(d.result.correction?.lines.map((l) => [l.tenancyId, l.deltaBalanceCents]) ?? []);
+    return d.result.statements
+      .map((st) => ({ st, effective: corrByTenancy.get(st.tenancyId) ?? st.balanceCents }))
+      .filter(({ st, effective }) => effective < 0 && !d.refundIds[st.tenancyId])
+      .map(({ st, effective }) => ({ settlement: d, tenancyId: st.tenancyId, cents: -effective }));
+  });
 
   return (
     <>
@@ -123,24 +128,32 @@ export default async function BankPage() {
           <h2>{t("bank.reconciliation")}</h2>
           <p className="muted small">{t("bank.reconciliationHint")}</p>
           <div className="stats">
-            <StatTile label={t("bank.recLedger")} value={formatMoney(reconciliation.ledgerBankBalanceCents, locale)} />
-            <StatTile
-              label={t("bank.recImported")}
-              value={formatMoney(reconciliation.importedTotalCents, locale)}
-              hint={t("bank.recBookedCount", { count: reconciliation.bookedCount })}
-            />
-            <StatTile
-              label={t("bank.recOpen")}
-              value={formatMoney(reconciliation.openImportedCents, locale)}
-              hint={t("bank.recTxCount", { count: reconciliation.openCount })}
-              tone={reconciliation.openCount > 0 ? "warn" : "ok"}
-            />
-            <StatTile
-              label={t("bank.recDifference")}
-              value={formatMoney(reconciliation.differenceCents, locale)}
-              hint={t("bank.recManual", { amount: formatMoney(reconciliation.manualLedgerBankCents, locale) })}
-              tone={reconciliation.differenceCents === 0 ? "ok" : "warn"}
-            />
+            <div className="stat">
+              <StatTile label={t("bank.recLedger")} value={formatMoney(reconciliation.ledgerBankBalanceCents, locale)} />
+            </div>
+            <div className="stat">
+              <StatTile
+                label={t("bank.recImported")}
+                value={formatMoney(reconciliation.importedTotalCents, locale)}
+                hint={t("bank.recBookedCount", { count: reconciliation.bookedCount })}
+              />
+            </div>
+            <div className={reconciliation.openCount > 0 ? "stat warn" : "stat ok"}>
+              <StatTile
+                label={t("bank.recOpen")}
+                value={formatMoney(reconciliation.openImportedCents, locale)}
+                hint={t("bank.recTxCount", { count: reconciliation.openCount })}
+                tone={reconciliation.openCount > 0 ? "warn" : "ok"}
+              />
+            </div>
+            <div className={reconciliation.differenceCents === 0 ? "stat ok" : "stat warn"}>
+              <StatTile
+                label={t("bank.recDifference")}
+                value={formatMoney(reconciliation.differenceCents, locale)}
+                hint={t("bank.recManual", { amount: formatMoney(reconciliation.manualLedgerBankCents, locale) })}
+                tone={reconciliation.differenceCents === 0 ? "ok" : "warn"}
+              />
+            </div>
           </div>
           {reconciliation.accounts.length > 0 ? (
             <table>

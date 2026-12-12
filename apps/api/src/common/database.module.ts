@@ -11,7 +11,17 @@ import { PG_POOL } from "./tokens.js";
     {
       provide: PG_POOL,
       inject: [APP_CONFIG],
-      useFactory: (config: AppConfig) => new pg.Pool({ connectionString: config.databaseUrl }),
+      useFactory: (config: AppConfig) => {
+        const pool = new pg.Pool({
+          connectionString: config.databaseUrl,
+          connectionTimeoutMillis: 10_000,
+          idleTimeoutMillis: 30_000,
+        });
+        pool.on("error", (err) => {
+          console.error(JSON.stringify({ at: new Date().toISOString(), event: "pg_pool_error", error: err.message }));
+        });
+        return pool;
+      },
     },
     TenantDb,
   ],

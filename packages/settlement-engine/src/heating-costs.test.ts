@@ -149,6 +149,43 @@ describe("HeizkostenV settlement and § 9 combined separation", () => {
     // 100 m² -> 3200 kWh hot water out of 16000 kWh total = 20%.
     const areaBased = separateCombinedHeat(100000n, { method: "area_formula", totalHeatKwh: 16000n, totalAreaCentiSqm: 10000n });
     expect([areaBased.heatingCostCents, areaBased.hotWaterCostCents]).toEqual([80000n, 20000n]);
+
+    // heat_meter rejects hotWaterHeatKwh > totalHeatKwh instead of silently clamping.
+    expect(() => separateCombinedHeat(100000n, { method: "heat_meter", totalHeatKwh: 10000n, hotWaterHeatKwh: 20000n })).toThrow(/must not exceed/);
+  });
+
+  it("rejects duplicate ids, annualizes sub-year CO2 & area_formula, and adds separate costs alongside combined", () => {
+    const subYear = settleHeatingCosts({
+      period: { from: "2026-01-01", to: "2026-06-30" },
+      units: [{ id: "A", areaCentiSqm: 10000n }],
+      occupancies: [{ id: "T1", unitId: "A", from: "2026-01-01", to: null, advancesPaidCents: 0n }],
+      combinedCostCents: 100000n,
+      heatingCostCents: 10000n,
+      combinedSeparation: { method: "area_formula", totalHeatKwh: 8000n, totalAreaCentiSqm: 10000n },
+      heatingConsumptionSharePercent: 70,
+      heatingConsumptionByUnit: { A: 100n },
+      hotWaterConsumptionByUnit: { A: 100n },
+      // 3000 kg over 181 days -> ~60.5 kg/m²/a -> Tier 10 (95% landlord), not Tier 5 (40%).
+      co2: { co2CostCents: 10000n, totalCo2Grams: 3_000_000n },
+    });
+    expect(subYear.co2?.tier).toBe(10);
+    expect(subYear.co2?.landlordShareCents).toBe(9500n);
+    // All 1100.00 EUR (combined + separate heating) conserved across tenant + landlord.
+    expect(subYear.statements[0]!.totalCents + subYear.landlord.totalCents).toBe(110000n);
+    // Duplicate unit id rejected.
+    expect(() =>
+      settleHeatingCosts({
+        period: { from: "2026-01-01", to: "2026-12-31" },
+        units: [
+          { id: "A", areaCentiSqm: 5000n },
+          { id: "A", areaCentiSqm: 5000n },
+        ],
+        occupancies: [{ id: "T1", unitId: "A", from: "2026-01-01", to: null, advancesPaidCents: 0n }],
+        heatingCostCents: 10000n,
+        heatingConsumptionSharePercent: 70,
+        heatingConsumptionByUnit: { A: 100n },
+      }),
+    ).toThrow(/Unit ids must be unique/);
   });
 });
 

@@ -66,12 +66,22 @@ export const apiGet = <T>(path: string) => api<T>("GET", path);
 /** Sends a file as the raw body. Errors throw ApiFailure like `api`. */
 export async function apiUpload<T>(path: string, bytes: ArrayBuffer): Promise<T> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const forwardedFor = (await headers()).get("x-forwarded-for");
   const res = await fetch(`${config.apiUrl}${path}`, {
     method: "POST",
     cache: "no-store",
-    headers: { "content-type": "application/octet-stream", ...(token ? { cookie: `session=${token}` } : {}) },
+    headers: {
+      "content-type": "application/octet-stream",
+      ...(token ? { cookie: `session=${token}` } : {}),
+      ...(forwardedFor ? { "x-forwarded-for": forwardedFor } : {}),
+    },
     body: bytes,
   });
+  if (res.status === 401) {
+    const error = await readError(res);
+    if (error.code === "unauthenticated") redirect("/login");
+    throw new ApiFailure(res.status, error.code, error.fields);
+  }
   if (!res.ok) {
     const error = await readError(res);
     throw new ApiFailure(res.status, error.code, error.fields);
@@ -79,7 +89,7 @@ export async function apiUpload<T>(path: string, bytes: ArrayBuffer): Promise<T>
   return (await res.json()) as T;
 }
 
-async function readError(res: Response): Promise<ErrorResponse> {
+export async function readError(res: Response): Promise<ErrorResponse> {
   try {
     const body = (await res.json()) as Partial<ErrorResponse>;
     if (typeof body.code === "string") return { code: body.code, fields: body.fields ?? [] };

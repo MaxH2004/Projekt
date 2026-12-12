@@ -2,9 +2,20 @@
 
 import type { Expense, RentCharge } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
-import { api } from "../../lib/api";
+import { api, ApiFailure } from "../../lib/api";
 import { fields, formAction, InvalidInput, type FormState } from "../../lib/form";
+import { today } from "../../lib/money";
 import { sendDocument } from "./documents";
+
+/** Decodes uploaded bank CSV text as UTF-8, falling back to Windows-1252 (common in German bank exports). */
+async function decodeCsvFile(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder("windows-1252").decode(buf);
+  }
+}
 
 export async function generateCharges(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
@@ -38,16 +49,21 @@ export async function recordPayment(tenancyId: string, previous: FormState, data
         allocations.push({ chargeId: charge.id, amountCents: take });
         left -= take;
       }
+      if (allocations.length === 0) throw new ApiFailure(409, "conflict", ["allocations"]);
     }
     await api("POST", "/payments", { tenancyId, receivedOn: f.text("receivedOn"), amountCents, reference: f.optionalText("reference"), allocations });
     revalidatePath(`/tenancies/${tenancyId}`);
+    revalidatePath("/rent");
+    revalidatePath("/");
   });
 }
 
 export async function applyCredit(tenancyId: string, previous: FormState): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("POST", `/tenancies/${tenancyId}/apply-credit`, { bookingDate: new Date().toISOString().slice(0, 10) });
+    await api("POST", `/tenancies/${tenancyId}/apply-credit`, { bookingDate: today() });
     revalidatePath(`/tenancies/${tenancyId}`);
+    revalidatePath("/rent");
+    revalidatePath("/");
   });
 }
 
@@ -110,9 +126,10 @@ export async function reversePayment(id: string, tenancyId: string, previous: Fo
 export async function importStatement(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const file = fields(data).file("file");
-    if (file.size > 1_500_000) throw new InvalidInput(["file"]);
+    if (file.size > 1_500_000) throw new ApiFailure(413, "file_too_large", ["file"]);
     await api("POST", "/bank-imports", { format: "camt053", content: await file.text() });
     revalidatePath("/bank");
+    revalidatePath("/");
   });
 }
 
@@ -125,7 +142,7 @@ export async function importCsvStatement(previous: FormState, data: FormData): P
   return formAction(previous, async () => {
     const f = fields(data);
     const file = f.file("file");
-    if (file.size > 1_500_000) throw new InvalidInput(["file"]);
+    if (file.size > 1_500_000) throw new ApiFailure(413, "file_too_large", ["file"]);
     const iban = f.text("iban");
     const delimiter = f.text("delimiter");
     const decimalSeparator = f.text("decimalSeparator");
@@ -151,7 +168,7 @@ export async function importCsvStatement(previous: FormState, data: FormData): P
     await api("POST", "/bank-imports", {
       format: "csv",
       iban,
-      content: await file.text(),
+      content: await decodeCsvFile(file),
       mapping: {
         delimiter,
         decimalSeparator,
@@ -205,7 +222,7 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
     const f = fields(data);
     const receipt = data.get("receipt");
     const file = receipt instanceof File && receipt.size > 0 ? receipt : null;
-    if (file && file.size > 10 * 1024 * 1024) throw new InvalidInput(["receipt"]);
+    if (file && file.size > 10 * 1024 * 1024) throw new ApiFailure(413, "file_too_large", ["receipt"]);
     // Lines are numbered from 0 without gaps (components/expense-lines.tsx).
     const lines = [];
     for (let i = 0; data.has(`accountCode_${i}`); i++) {
@@ -216,6 +233,8 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
         operatingCostCategory: f.optionalText(`category_${i}`),
         section35aHouseholdCents: f.optionalMoney(`section35aHousehold_${i}`),
         section35aCraftsmanCents: f.optionalMoney(`section35aCraftsman_${i}`),
+        servicePeriodFrom: f.optionalText(`servicePeriodFrom_${i}`),
+        servicePeriodTo: f.optionalText(`servicePeriodTo_${i}`),
       });
     }
     const expense = await api<Expense>("POST", "/expenses", {
@@ -226,10 +245,14 @@ export async function recordExpense(previous: FormState, data: FormData): Promis
       lines,
     });
     const inboxDocumentId = f.optionalText("inboxDocumentId");
-    // The expense is booked first; a refused receipt leaves it without one and says so.
-    if (file) await sendDocument(file, "receipt", { expenseId: expense.id });
-    if (inboxDocumentId) await api("POST", `/documents/${inboxDocumentId}/attach`, { expenseId: expense.id });
-    revalidatePath("/expenses");
+    // Always revalidate even if receipt upload/attach fails, so the booked expense is immediately visible and not duplicated.
+    try {
+      if (file) await sendDocument(file, "receipt", { expenseId: expense.id });
+      if (inboxDocumentId) await api("POST", `/documents/${inboxDocumentId}/attach`, { expenseId: expense.id });
+    } finally {
+      revalidatePath("/expenses");
+      revalidatePath("/reports");
+    }
   });
 }
 

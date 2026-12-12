@@ -50,5 +50,5 @@ export function formatArea(centiSqm: number, locale: Locale): string {
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date());
 }

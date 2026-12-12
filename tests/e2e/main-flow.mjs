@@ -291,6 +291,8 @@ try {
     await page.getByLabel("Ablesedatum").fill(date);
     await page.getByLabel("Zählerstand").fill(value);
     await submit(page, "Speichern");
+    await page.getByRole("cell", { name: value }).waitFor();
+    await page.waitForFunction(() => document.querySelector('input[name="value"]')?.value === "");
   }
   // 112.25 - 100.5 = 11.75 m³
   await page.getByRole("cell", { name: "11,75" }).waitFor();

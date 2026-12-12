@@ -16,9 +16,9 @@ function changedFields(entry: AuditEntry): string[] {
 export default async function AuditPage({ searchParams }: { searchParams: Promise<{ before?: string }> }) {
   const { locale, t } = await getTranslate();
   const before = (await searchParams).before;
-  const query = before && /^\d+$/.test(before) ? `&before=${before}` : "";
+  const query = before && /^[1-9]\d*$/.test(before) ? `&before=${before}` : "";
   const [me, entries] = await Promise.all([apiGet<MeResponse>("/auth/me"), apiGet<AuditEntry[]>(`/organization/audit-log?limit=${PAGE_SIZE}${query}`)]);
-  const time = new Intl.DateTimeFormat(FORMAT_LOCALE[locale], { dateStyle: "medium", timeStyle: "medium" });
+  const time = new Intl.DateTimeFormat(FORMAT_LOCALE[locale], { dateStyle: "medium", timeStyle: "medium", timeZone: "Europe/Berlin" });
   const tableName = (table: string) => {
     const key = `audit.table.${table}`;
     return isMessageKey(key) ? t(key) : table;

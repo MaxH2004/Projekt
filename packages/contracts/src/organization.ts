@@ -32,7 +32,7 @@ export const organizationDetailsSchema = z.object({
   postalCode: optional(20),
   city: optional(200),
   accountHolder: optional(200),
-  iban: z.union([z.literal(""), ibanSchema]).transform((v) => v || null).nullish(),
+  iban: z.union([z.string().trim().pipe(z.literal("")), ibanSchema]).transform((v) => v || null).nullish(),
 });
 
 export interface OrganizationDetails {
@@ -47,7 +47,7 @@ export interface OrganizationDetails {
 
 /** IBAN in groups of four for printing. */
 export function formatIban(iban: string): string {
-  return iban.replace(/(.{4})/g, "$1 ").trim();
+  return normalizeIban(iban).replace(/(.{4})/g, "$1 ").trim();
 }
 
 export const auditQuerySchema = z.object({

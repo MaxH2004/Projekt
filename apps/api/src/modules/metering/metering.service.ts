@@ -79,11 +79,14 @@ export class MeteringService {
       const old = found((await c.query<MeterRow>(`SELECT ${METER} FROM meter WHERE id = $1 FOR UPDATE`, [meterId])).rows[0]);
       const alreadyReplaced = (await c.query("SELECT 1 FROM meter WHERE replaced_meter_id = $1", [meterId])).rowCount ?? 0;
       if (alreadyReplaced > 0) throw new ApiError("conflict");
+      if (old.replacedOn && input.replacedOn <= old.replacedOn) {
+        throw new ApiError("validation_failed", ["replacedOn"]);
+      }
 
-      // Final reading on old meter must be plausible and cannot precede existing readings after replacedOn.
+      // Final reading on old meter must be plausible (never lower than any reading <= replacedOn) and have no later readings.
       const { implausible } = (
         await c.query<{ implausible: boolean }>(
-          `SELECT EXISTS (SELECT FROM meter_reading WHERE meter_id = $1 AND reading_date < $2 AND value > $3::numeric)
+          `SELECT EXISTS (SELECT FROM meter_reading WHERE meter_id = $1 AND reading_date <= $2 AND value > $3::numeric)
                OR EXISTS (SELECT FROM meter_reading WHERE meter_id = $1 AND reading_date > $2) AS implausible`,
           [meterId, input.replacedOn, input.finalReading],
         )
@@ -134,7 +137,19 @@ export class MeteringService {
     return this.db.run(tenantId, async (c) => {
       // Checked first: the one-per-day constraint looks across tenants. The lock
       // keeps two readings of the same meter from passing the check together.
-      found((await c.query("SELECT 1 FROM meter WHERE id = $1 FOR UPDATE", [meterId])).rows[0]);
+      const meter = found(
+        (
+          await c.query<{ replacedOn: string | null; replacedByOn: string | null }>(
+            `SELECT m.replaced_on::text AS "replacedOn",
+                    (SELECT r.replaced_on::text FROM meter r WHERE r.replaced_meter_id = m.id) AS "replacedByOn"
+             FROM meter m WHERE m.id = $1 FOR UPDATE`,
+            [meterId],
+          )
+        ).rows[0],
+      );
+      if ((meter.replacedOn && input.readingDate < meter.replacedOn) || (meter.replacedByOn && input.readingDate > meter.replacedByOn)) {
+        throw new ApiError("validation_failed", ["readingDate"]);
+      }
       // A meter only counts up: a reading lies between the one before and the one after.
       const { implausible } = (
         await c.query<{ implausible: boolean }>(
@@ -155,7 +170,18 @@ export class MeteringService {
 
   deleteReading(tenantId: string, id: string): Promise<void> {
     return this.db.run(tenantId, async (c) => {
-      found((await c.query("DELETE FROM meter_reading WHERE id = $1 RETURNING id", [id])).rows[0]);
+      const row = found(
+        (
+          await c.query<{ isSwapBoundary: boolean }>(
+            `SELECT (m.replaced_on = r.reading_date
+                     OR EXISTS (SELECT FROM meter rep WHERE rep.replaced_meter_id = m.id AND rep.replaced_on = r.reading_date)) AS "isSwapBoundary"
+             FROM meter_reading r JOIN meter m ON m.id = r.meter_id WHERE r.id = $1 FOR UPDATE OF r`,
+            [id],
+          )
+        ).rows[0],
+      );
+      if (row.isSwapBoundary) throw new ApiError("conflict");
+      await c.query("DELETE FROM meter_reading WHERE id = $1", [id]);
     });
   }
 }

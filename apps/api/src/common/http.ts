@@ -15,12 +15,20 @@ import { requestContextMiddleware } from "./request-context.js";
  *   "loopback" when the web app runs on the same machine); without it the
  *   socket address counts, which is what rate limits are keyed by.
  */
+function parseTrustProxy(value: string): boolean | number | string {
+  const trimmed = value.trim();
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
 export function configureHttp(app: NestExpressApplication, env: NodeJS.ProcessEnv = process.env): void {
   app.useBodyParser("json", { limit: BANK_STATEMENT_MAX_LENGTH * 2 });
   // Uploaded files arrive as the raw body; only the upload route reads it.
   app.useBodyParser("raw", { type: "application/octet-stream", limit: DOCUMENT_MAX_BYTES });
   app.disable("x-powered-by");
-  if (env.TRUST_PROXY) app.set("trust proxy", env.TRUST_PROXY);
+  if (env.TRUST_PROXY) app.set("trust proxy", parseTrustProxy(env.TRUST_PROXY));
   app.use(requestContextMiddleware);
   app.use((_req: Request, res: Response, next: NextFunction) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -29,5 +37,19 @@ export function configureHttp(app: NestExpressApplication, env: NodeJS.ProcessEn
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Cache-Control", "no-store");
     next();
+  });
+  // Convert Express body-parser 413 / malformed JSON errors into our structured { code } contract.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    const type = (err as { type?: string } | null)?.type;
+    const status = (err as { status?: number } | null)?.status;
+    if (type === "entity.too.large" || status === 413) {
+      res.status(413).json({ code: "file_too_large" });
+      return;
+    }
+    if (type === "entity.parse.failed") {
+      res.status(400).json({ code: "validation_failed" });
+      return;
+    }
+    next(err);
   });
 }

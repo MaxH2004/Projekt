@@ -94,7 +94,7 @@ export class FinanceService {
           [input.tenancyId, CHARGE_KINDS],
         )
       ).rows;
-      const allocations = input.allocations ? checkAllocations(input.allocations, open) : oldestFirst(input.amountCents, open);
+      const allocations = input.allocations ? checkAllocations(input.allocations, open, input.amountCents) : oldestFirst(input.amountCents, open);
 
       const accounts = await accountIds(c);
       const income = new Map<string, bigint>();
@@ -155,10 +155,16 @@ export class FinanceService {
       await c.query("SELECT 1 FROM rent_charge WHERE id IN (SELECT charge_id FROM payment_allocation WHERE payment_id = $1) FOR UPDATE", [id]);
       // Credit of this payment applied later was booked separately; those entries are reversed too.
       const applications = (
-        await c.query<{ entryId: string }>("SELECT DISTINCT journal_entry_id AS \"entryId\" FROM payment_allocation WHERE payment_id = $1 AND journal_entry_id IS NOT NULL", [id])
+        await c.query<{ entryId: string; bookingDate: string }>(
+          `SELECT DISTINCT a.journal_entry_id AS "entryId", je.booking_date::text AS "bookingDate"
+           FROM payment_allocation a JOIN journal_entry je ON je.id = a.journal_entry_id
+           WHERE a.payment_id = $1`,
+          [id],
+        )
       ).rows;
       for (const a of applications) {
-        await reverseJournalEntry(c, tenantId, a.entryId, { bookingDate, description: ENTRY_DESCRIPTION.creditApplicationReversal });
+        const appRevDate = bookingDate >= a.bookingDate ? bookingDate : a.bookingDate;
+        await reverseJournalEntry(c, tenantId, a.entryId, { bookingDate: appRevDate, description: ENTRY_DESCRIPTION.creditApplicationReversal });
       }
       const reversalId = await reverseJournalEntry(c, tenantId, payment.entryId, { bookingDate, description: ENTRY_DESCRIPTION.paymentReversal });
       await c.query("UPDATE payment SET reversal_entry_id = $2 WHERE id = $1", [id, reversalId]);
@@ -213,9 +219,11 @@ export class FinanceService {
       await c.query<Row<Omit<Payment, "allocations">> & { allocations: { chargeId: string; amountCents: string }[] }>(
         `SELECT p.id, p.tenancy_id AS "tenancyId", p.received_on::text AS "receivedOn", p.amount_cents::text AS "amountCents",
                 p.reference, p.reversal_entry_id IS NOT NULL AS reversed, p.bank_transaction_id AS "bankTransactionId",
-                (p.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a WHERE a.payment_id = p.id), 0))::text AS "unallocatedCents",
-                coalesce((SELECT jsonb_agg(jsonb_build_object('chargeId', a.charge_id, 'amountCents', a.amount_cents::text) ORDER BY a.charge_id)
-                          FROM payment_allocation a WHERE a.payment_id = p.id), '[]') AS allocations
+                CASE WHEN p.reversal_entry_id IS NOT NULL THEN '0'
+                     ELSE (p.amount_cents - coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a WHERE a.payment_id = p.id), 0))::text
+                END AS "unallocatedCents",
+                coalesce((SELECT jsonb_agg(jsonb_build_object('chargeId', s.charge_id, 'amountCents', s.net::text) ORDER BY s.charge_id)
+                          FROM (SELECT a.charge_id, sum(a.amount_cents) AS net FROM payment_allocation a WHERE a.payment_id = p.id GROUP BY a.charge_id HAVING sum(a.amount_cents) > 0) s), '[]') AS allocations
          FROM payment p WHERE ${where} ORDER BY p.received_on, p.created_at, p.id`,
         params,
       )
@@ -231,15 +239,21 @@ export class FinanceService {
 
 type OpenCharge = { id: string; cancelled: boolean; openCents: string };
 
-/** Explicit allocations: every charge must belong to the tenancy, be in force and have enough open. */
-function checkAllocations(requested: { chargeId: string; amountCents: number }[], charges: OpenCharge[]) {
+/** Explicit allocations: every charge must be unique, belong to the tenancy, be in force, have enough open, and not exceed the payment. */
+function checkAllocations(requested: { chargeId: string; amountCents: number }[], charges: OpenCharge[], paymentAmountCents: number) {
+  const seen = new Set<string>();
+  let total = 0;
   requested.forEach((a, i) => {
+    if (seen.has(a.chargeId)) throw new ApiError("validation_failed", ["allocations"]);
+    seen.add(a.chargeId);
+    total += a.amountCents;
     const charge = charges.find((ch) => ch.id === a.chargeId);
     if (!charge) throw new ApiError("not_found", [`allocations.${i}.chargeId`]);
     if (charge.cancelled || a.amountCents > Number(charge.openCents)) {
       throw new ApiError("allocation_exceeds_open_amount", [`allocations.${i}.amountCents`]);
     }
   });
+  if (total > paymentAmountCents) throw new ApiError("validation_failed", ["allocations"]);
   return requested;
 }
 

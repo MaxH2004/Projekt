@@ -14,6 +14,16 @@ export const EXPORT_TABLES = [
   "settlement_statement", "credit_refund", "bank_booking", "deposit_interest", "document",
 ] as const;
 
+/** Explicit ORDER BY ensuring parents precede self-referencing children and composite PKs stay deterministic. */
+const EXPORT_ORDER: Partial<Record<(typeof EXPORT_TABLES)[number], string>> = {
+  meter: "replaced_on NULLS FIRST, created_at, id",
+  journal_entry: "created_at, id",
+  settlement: "created_at, id",
+  tenancy_party: "tenancy_id, person_id",
+  payment_allocation: "payment_id, charge_id, coalesce(journal_entry_id, '00000000-0000-0000-0000-000000000000')",
+  settlement_statement: "settlement_id, tenancy_id",
+};
+
 export type OrganizationDetailsInput = Omit<{ [K in keyof OrganizationDetails]?: OrganizationDetails[K] | null }, "name">;
 
 const SELECT = `SELECT o.name, d.street, d.postal_code AS "postalCode", d.city, d.account_holder AS "accountHolder", d.iban
@@ -44,13 +54,13 @@ export class OrganizationService {
   auditLog(tenantId: string, limit: number, before?: number): Promise<AuditEntry[]> {
     return this.db.run(tenantId, async (c) =>
       (
-        await c.query<AuditEntry>(
-          `SELECT id::int, at::text, user_id AS "userId", table_name AS "table", row_id AS "rowId", action,
+        await c.query<Omit<AuditEntry, "id"> & { id: string }>(
+          `SELECT audit_log.id::text AS id, at::text, user_id AS "userId", table_name AS "table", row_id AS "rowId", action,
                   old_row AS "oldRow", new_row AS "newRow"
-           FROM audit_log WHERE ($1::bigint IS NULL OR id < $1) ORDER BY id DESC LIMIT $2`,
+           FROM audit_log WHERE ($1::bigint IS NULL OR audit_log.id < $1) ORDER BY audit_log.id DESC LIMIT $2`,
           [before ?? null, limit],
         )
-      ).rows,
+      ).rows.map((r) => ({ ...r, id: Number(r.id) })),
     );
   }
 
@@ -72,7 +82,8 @@ export class OrganizationService {
       const tables: Record<string, Record<string, unknown>[]> = {};
       for (const table of EXPORT_TABLES) {
         // Row-level security limits every table to this organization. bytea comes as hex.
-        tables[table] = (await c.query(`SELECT * FROM ${table} ORDER BY 1`)).rows.map((row: Record<string, unknown>) =>
+        const orderBy = EXPORT_ORDER[table] ?? "1";
+        tables[table] = (await c.query(`SELECT * FROM ${table} ORDER BY ${orderBy}`)).rows.map((row: Record<string, unknown>) =>
           Object.fromEntries(Object.entries(row).map(([k, v]) => [k, Buffer.isBuffer(v) ? v.toString("hex") : v instanceof Date ? v.toISOString() : v])),
         );
       }

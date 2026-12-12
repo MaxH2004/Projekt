@@ -38,6 +38,8 @@ describe("public holidays", () => {
     expect(publicHolidays(2018, "BE")).not.toContain("2018-03-08");
     expect(publicHolidays(2019, "BE")).toContain("2019-03-08");
     expect(publicHolidays(2017, "BW")).toContain("2017-10-31");
+    expect(publicHolidays(2017, "HH")).toContain("2017-10-31");
+    expect(publicHolidays(2017, "SH")).toContain("2017-10-31");
     expect(publicHolidays(2018, "BW")).not.toContain("2018-10-31");
   });
 

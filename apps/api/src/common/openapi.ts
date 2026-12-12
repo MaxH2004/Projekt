@@ -155,13 +155,13 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "post", path: "/auth/login", tag: "identity", summary: "Authenticate with password and optional second factor", public: true, bodySchema: "LoginRequest", responses: { "204": "Session cookie set", "400": "Validation error", "401": "Invalid credentials or TOTP required", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/logout", tag: "identity", summary: "End the current session", responses: { "204": "Logged out", "401": "Unauthenticated" } },
   { method: "get", path: "/auth/me", tag: "identity", summary: "Current authenticated user and organization", responses: { "200": "User details", "401": "Unauthenticated" } },
-  { method: "post", path: "/auth/password", tag: "identity", summary: "Change password and end other sessions", bodySchema: "PasswordChangeRequest", responses: { "204": "Password updated", "401": "Invalid credentials" } },
-  { method: "post", path: "/auth/email", tag: "identity", summary: "Change email address", bodySchema: "EmailChangeRequest", responses: { "204": "Email updated", "401": "Invalid credentials", "409": "Email taken" } },
+  { method: "post", path: "/auth/password", tag: "identity", summary: "Change password and end other sessions", bodySchema: "PasswordChangeRequest", responses: { "204": "Password updated", "401": "Invalid credentials", "429": "Account locked or rate limited" } },
+  { method: "post", path: "/auth/email", tag: "identity", summary: "Change email address", bodySchema: "EmailChangeRequest", responses: { "204": "Email updated", "401": "Invalid credentials", "409": "Email taken", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/locale", tag: "identity", summary: "Persist interface language", bodySchema: "LocaleChangeRequest", responses: { "204": "Locale updated" } },
   { method: "post", path: "/auth/totp/setup", tag: "identity", summary: "Generate a TOTP secret and otpauth URI", responses: { "200": "TOTP setup details", "409": "TOTP already enabled" } },
-  { method: "post", path: "/auth/totp/enable", tag: "identity", summary: "Verify TOTP code and receive recovery codes", bodySchema: "TotpEnableRequest", responses: { "200": "Recovery codes", "401": "Invalid code", "409": "TOTP not set up or already enabled" } },
-  { method: "post", path: "/auth/totp/disable", tag: "identity", summary: "Disable two-factor authentication", bodySchema: "SecondFactorConfirmRequest", responses: { "204": "TOTP disabled", "401": "Invalid credentials or code" } },
-  { method: "post", path: "/auth/totp/recovery-codes", tag: "identity", summary: "Replace all recovery codes", bodySchema: "SecondFactorConfirmRequest", responses: { "200": "New recovery codes", "401": "Invalid credentials or code" } },
+  { method: "post", path: "/auth/totp/enable", tag: "identity", summary: "Verify TOTP code and receive recovery codes", bodySchema: "TotpEnableRequest", responses: { "200": "Recovery codes", "401": "Invalid code", "409": "TOTP not set up or already enabled", "429": "Rate limited" } },
+  { method: "post", path: "/auth/totp/disable", tag: "identity", summary: "Disable two-factor authentication", bodySchema: "SecondFactorConfirmRequest", responses: { "204": "TOTP disabled", "401": "Invalid credentials or code", "429": "Account locked or rate limited" } },
+  { method: "post", path: "/auth/totp/recovery-codes", tag: "identity", summary: "Replace all recovery codes", bodySchema: "SecondFactorConfirmRequest", responses: { "200": "New recovery codes", "401": "Invalid credentials or code", "429": "Account locked or rate limited" } },
 
   // Organization
   { method: "get", path: "/organization/details", tag: "organization", summary: "Sender address and bank details", responses: { "200": "Organization details" } },
@@ -328,9 +328,9 @@ export function buildOpenApiDocument(): OpenApiDocument {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Property Management API",
+      title: "Flataro API",
       version: "1.0.0",
-      description: "Internal REST API for rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
+      description: "Internal REST API for Flataro rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
     },
     components: {
       securitySchemes: {

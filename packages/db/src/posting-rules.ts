@@ -41,11 +41,11 @@ export const INCOME_ACCOUNTS: readonly string[] = [...new Set([...Object.values(
  */
 export const SETTLEMENT_REFUND_ACCOUNT = "410850";
 
-/** Accounts a bank transaction cannot be booked to directly: the bank itself and tenant receivables. */
-export const NOT_FOR_OTHER_BOOKINGS: readonly string[] = ["180000", "120000"];
-
 /** Expense accounts that are not paid in cash and therefore cannot be used for an expense. */
 export const NON_CASH_EXPENSE_ACCOUNTS: readonly string[] = ["622100"];
+
+/** Accounts a bank transaction cannot be booked to directly: bank, tenant receivables, and non-cash depreciation. */
+export const NOT_FOR_OTHER_BOOKINGS: readonly string[] = ["180000", "120000", ...NON_CASH_EXPENSE_ACCOUNTS];
 
 /** Journal entry descriptions are keys the interface translates, never sentences. */
 export const ENTRY_DESCRIPTION = {

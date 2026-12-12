@@ -56,7 +56,7 @@ function formatCents(cents: number): string {
 
 /** Escapes a CSV text cell and neutralizes spreadsheet formula prefixes. */
 function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const safe = /^[\s=+\-@]/.test(value) ? `'${value}` : value;
   return /[;"\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
 }
 

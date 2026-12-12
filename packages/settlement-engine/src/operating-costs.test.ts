@@ -167,6 +167,46 @@ describe("settleOperatingCosts", () => {
     const result = settleOperatingCosts({ ...base, costs: [{ id: "r", category: "insurance", amountCents: -10_000n, key: "area" }] });
     expect(result.statements[0]).toMatchObject({ totalCents: -5_000n, balanceCents: -5_000n, suggestedMonthlyAdvanceCents: 0n });
   });
+
+  it("rejects duplicate occupancy ids, overlapping+gap area/person segments, and projects sub-year advances annually", () => {
+    // Duplicate occupancy ids must fail instead of breaking cent conservation.
+    expect(() =>
+      settleOperatingCosts({
+        ...base,
+        occupancies: [
+          { id: "T1", unitId: "A", from: "2025-01-01", to: null, persons: 1, advancesPaidCents: 0n },
+          { id: "T1", unitId: "B", from: "2025-01-01", to: null, persons: 1, advancesPaidCents: 0n },
+        ],
+      }),
+    ).toThrow(/Occupancy ids must be unique/);
+
+    // Overlapping segments whose day sum equals periodDays despite a gap must be rejected.
+    expect(() =>
+      settleOperatingCosts({
+        ...base,
+        units: [
+          base.units[0]!,
+          {
+            id: "B",
+            areaCentiSqm: 5000n,
+            areaPeriods: [
+              { from: "2025-01-01", to: "2025-06-30", areaCentiSqm: 4000n },
+              { from: "2025-01-01", to: "2025-07-03", areaCentiSqm: 8000n },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/overlapping/);
+
+    // 6-month Rumpfwirtschaftsjahr: 600 EUR over 181 days projects to 365/12 -> 100.83 EUR/mo (not 50.00 EUR/mo).
+    const halfYear = settleOperatingCosts({
+      ...base,
+      period: { from: "2025-01-01", to: "2025-06-30" },
+      costs: [{ id: "ins", category: "insurance", amountCents: 120_000n, key: "area" }],
+    });
+    // 60000 * 365 / (181 * 12) = 10082.87 -> 10083 cents.
+    expect(halfYear.statements[0]!.suggestedMonthlyAdvanceCents).toBe(10_083n);
+  });
 });
 
 describe("addMonths", () => {

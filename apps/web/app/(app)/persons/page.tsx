@@ -1,18 +1,21 @@
+import type { Person, Tenancy } from "@hv/contracts";
 import { ActionButton, Form } from "../../../components/form";
 import { Field } from "../../../components/field";
+import { apiGet } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
-import { loadPortfolio, personName } from "../../../lib/portfolio";
+import { today } from "../../../lib/money";
+import { personName } from "../../../lib/portfolio";
 import { createPerson, deletePerson, updatePerson } from "../../actions/master-data";
 
 export default async function PersonsPage() {
   const { t } = await getTranslate();
-  const portfolio = await loadPortfolio();
-  const inTenancy = new Set(portfolio.tenancies.flatMap((tn) => tn.personIds));
+  const [persons, tenancies] = await Promise.all([apiGet<Person[]>("/persons"), apiGet<Tenancy[]>(`/tenancies?on=${today()}`)]);
+  const inTenancy = new Set(tenancies.flatMap((tn) => tn.personIds));
   return (
     <>
       <h1>{t("persons.title")}</h1>
       <section className="card">
-        {portfolio.persons.length === 0 ? (
+        {persons.length === 0 ? (
           <p className="muted">{t("persons.empty")}</p>
         ) : (
           <table>
@@ -25,7 +28,7 @@ export default async function PersonsPage() {
               </tr>
             </thead>
             <tbody>
-              {portfolio.persons.map((p) => (
+              {persons.map((p) => (
                 <tr key={p.id}>
                   <td>{personName(p)}</td>
                   <td>{p.email ?? "–"}</td>

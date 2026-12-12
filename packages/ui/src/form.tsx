@@ -30,9 +30,9 @@ export function Form({
     if (!form) return;
     const invalid = new Set(state.error?.fields ?? []);
     for (const element of Array.from(form.elements)) {
-      const el = element as HTMLInputElement;
-      if (!el.name) continue;
+      const el = element as HTMLElement & { name?: string };
       const names = [el.name, el.dataset.field].filter(Boolean) as string[];
+      if (names.length === 0) continue;
       if (names.some((n) => invalid.has(n))) el.setAttribute("aria-invalid", "true");
       else el.removeAttribute("aria-invalid");
     }

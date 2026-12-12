@@ -78,6 +78,22 @@ export class IdentityService {
   }
 
   async login(input: LoginRequest): Promise<NewSession> {
+    // Run CPU-heavy scrypt outside any DB transaction/lock so concurrent logins cannot exhaust the pool.
+    const lookup = (
+      await withIdentity(this.pool, (c) =>
+        c.query<{ id: string; password_hash: string; locked: boolean }>(
+          `SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE email = $1`,
+          [input.email],
+        ),
+      )
+    ).rows[0];
+    if (!lookup) {
+      await verifyPassword(input.password, await DUMMY_HASH);
+      throw new ApiError("invalid_credentials");
+    }
+    if (lookup.locked) throw new ApiError("account_locked");
+    const passwordMatches = await verifyPassword(input.password, lookup.password_hash);
+
     // Failures are returned, not thrown, so the failed-login counter commits.
     const outcome = await withIdentity(this.pool, async (c): Promise<NewSession | ErrorCode> => {
       const user = (
@@ -91,17 +107,16 @@ export class IdentityService {
         }>(
           `SELECT id, password_hash, totp_secret, totp_enabled_at, totp_last_step,
                   coalesce(locked_until > now(), false) AS locked
-           FROM app_user WHERE email = $1 FOR UPDATE`,
-          [input.email],
+           FROM app_user WHERE id = $1 FOR UPDATE`,
+          [lookup.id],
         )
       ).rows[0];
 
-      if (!user) {
-        await verifyPassword(input.password, await DUMMY_HASH);
-        return "invalid_credentials";
-      }
+      if (!user) return "invalid_credentials";
       if (user.locked) return "account_locked";
-      if (!(await verifyPassword(input.password, user.password_hash))) {
+      const validPassword =
+        user.password_hash === lookup.password_hash ? passwordMatches : await verifyPassword(input.password, user.password_hash);
+      if (!validPassword) {
         await this.recordFailure(c, user.id);
         return "invalid_credentials";
       }
@@ -239,6 +254,17 @@ export class IdentityService {
    * logins, so these checks cannot be used to guess the password.
    */
   private async confirmed<T>(auth: AuthContext, password: string, factor: SecondFactor, needsSecondFactor: boolean, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+    const pre = (
+      await withIdentity(this.pool, (c) =>
+        c.query<{ password_hash: string; locked: boolean }>(
+          "SELECT password_hash, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1",
+          [auth.userId],
+        ),
+      )
+    ).rows[0]!;
+    if (pre.locked) throw new ApiError("account_locked");
+    const passwordMatches = await verifyPassword(password, pre.password_hash);
+
     const outcome = await withIdentity(this.pool, async (c): Promise<{ ok: T } | ErrorCode> => {
       const user = (
         await c.query<{ id: string; password_hash: string; totp_secret: string | null; totp_enabled_at: Date | null; totp_last_step: string | null; locked: boolean }>(
@@ -248,7 +274,9 @@ export class IdentityService {
         )
       ).rows[0]!;
       if (user.locked) return "account_locked";
-      if (!(await verifyPassword(password, user.password_hash))) {
+      const validPassword =
+        user.password_hash === pre.password_hash ? passwordMatches : await verifyPassword(password, user.password_hash);
+      if (!validPassword) {
         await this.recordFailure(c, user.id);
         return "invalid_credentials";
       }
@@ -259,6 +287,7 @@ export class IdentityService {
           return "invalid_totp";
         }
       }
+      await c.query("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
       return { ok: await fn(c) };
     });
     if (typeof outcome === "string") throw new ApiError(outcome);

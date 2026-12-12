@@ -16,7 +16,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
   try {
     property = (await apiGet<Property[]>("/properties")).find((p) => p.id === id);
   } catch (err) {
-    if (!(err instanceof ApiFailure)) throw err;
+    if (!(err instanceof ApiFailure && err.code === "not_found")) throw err;
   }
   if (!property) notFound();
   const buildings = await apiGet<Building[]>(`/properties/${id}/buildings`);
@@ -33,9 +33,9 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
       <ul className="document-list">
         {list.map((m) => (
           <li key={m.id}>
-            <a href={`/meters/${m.id}`}>
+            <Link href={`/meters/${m.id}`}>
               {t(`meter.kind.${m.kind}`)} · {m.serialNumber}
-            </a>
+            </Link>
             <span className="muted small">{t(`meter.measure.${m.measure}`)}</span>
             <ActionButton action={deleteMeter.bind(null, m.id, id)} label={t("action.delete")} className="link-button" confirm={t("meters.deleteConfirm")} />
           </li>

@@ -19,8 +19,8 @@ export default async function MeterPage({ params }: { params: Promise<{ id: stri
   const replacedBy = meters.find((m) => m.replacedMeterId === meter.id);
   const readings = await apiGet<MeterReading[]>(`/meters/${id}/readings`);
   const unit = meter.unitId ? portfolio.unit(meter.unitId) : undefined;
-  const building = unit?.building ?? portfolio.units.find((u) => u.building.id === meter.buildingId)?.building;
-  const propertyId = unit?.propertyId ?? portfolio.units.find((u) => u.building.id === meter.buildingId)?.propertyId;
+  const building = unit?.building ?? portfolio.buildings.find((b) => b.id === meter.buildingId);
+  const propertyId = unit?.propertyId ?? building?.propertyId;
   const number = new Intl.NumberFormat(FORMAT_LOCALE[locale], { maximumFractionDigits: 3 });
 
   return (

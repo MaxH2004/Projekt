@@ -26,8 +26,11 @@ export interface RefundInput {
   bankTransactionId?: string;
 }
 
-const REFUND = `r.id, r.tenancy_id AS "tenancyId", r.reason, r.settlement_id AS "settlementId", r.amount_cents::int AS "amountCents",
+const REFUND = `r.id, r.tenancy_id AS "tenancyId", r.reason, r.settlement_id AS "settlementId", r.amount_cents::text AS "amountCents",
   r.paid_on::text AS "paidOn", r.bank_transaction_id AS "bankTransactionId", r.reversal_entry_id IS NOT NULL AS reversed`;
+
+type RefundRow = Omit<CreditRefund, "amountCents"> & { amountCents: string };
+const formatRefund = (row: RefundRow): CreditRefund => ({ ...row, amountCents: Number(row.amountCents) });
 
 @Injectable()
 export class CreditService {
@@ -62,8 +65,10 @@ export class CreditService {
         const statement = found(
           (
             await c.query<{ balance: string }>(
-              `SELECT st.balance_cents::text AS balance FROM settlement_statement st JOIN settlement s ON s.id = st.settlement_id
-               WHERE st.settlement_id = $1 AND st.tenancy_id = $2 AND s.cancelled_at IS NULL FOR SHARE OF s`,
+              `SELECT coalesce(st.delta_balance_cents, st.balance_cents)::text AS balance
+               FROM settlement_statement st JOIN settlement s ON s.id = st.settlement_id
+               WHERE st.settlement_id = $1 AND st.tenancy_id = $2
+                 AND s.cancelled_at IS NULL AND s.superseded_at IS NULL FOR SHARE OF s`,
               [input.settlementId, input.tenancyId],
             )
           ).rows[0],
@@ -89,7 +94,7 @@ export class CreditService {
           [tenantId, input.tenancyId, input.reason, input.settlementId ?? null, amount, input.paidOn, input.bankTransactionId ?? null, entryId],
         )
       ).rows[0]!.id;
-      return found((await c.query<CreditRefund>(`SELECT ${REFUND} FROM credit_refund r WHERE r.id = $1`, [id])).rows[0]);
+      return formatRefund(found((await c.query<RefundRow>(`SELECT ${REFUND} FROM credit_refund r WHERE r.id = $1`, [id])).rows[0]));
     });
   }
 
@@ -107,12 +112,14 @@ export class CreditService {
       if (bookingDate < refund.paidOn) throw new ApiError("validation_failed", ["bookingDate"]);
       const reversal = await reverseJournalEntry(c, tenantId, refund.entryId, { bookingDate, description: ENTRY_DESCRIPTION.creditRefundReversal });
       await c.query("UPDATE credit_refund SET reversal_entry_id = $2 WHERE id = $1", [id, reversal]);
-      return found((await c.query<CreditRefund>(`SELECT ${REFUND} FROM credit_refund r WHERE r.id = $1`, [id])).rows[0]);
+      return formatRefund(found((await c.query<RefundRow>(`SELECT ${REFUND} FROM credit_refund r WHERE r.id = $1`, [id])).rows[0]));
     });
   }
 
   listRefunds(tenantId: string, tenancyId: string): Promise<CreditRefund[]> {
-    return this.db.run(tenantId, async (c) => (await c.query<CreditRefund>(`SELECT ${REFUND} FROM credit_refund r WHERE r.tenancy_id = $1 ORDER BY r.paid_on, r.created_at`, [tenancyId])).rows);
+    return this.db.run(tenantId, async (c) =>
+      (await c.query<RefundRow>(`SELECT ${REFUND} FROM credit_refund r WHERE r.tenancy_id = $1 ORDER BY r.paid_on, r.created_at`, [tenancyId])).rows.map(formatRefund),
+    );
   }
 }
 

@@ -2,11 +2,13 @@ import { z } from "zod";
 
 export const idSchema = z.uuid();
 
-/** Calendar date YYYY-MM-DD that exists (no 30 February). */
+/** Calendar date YYYY-MM-DD (years 1900–2199) that exists (no 30 February). */
 export const isoDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/)
   .refine((value) => {
+    const year = Number(value.slice(0, 4));
+    if (year < 1900 || year > 2199) return false;
     const date = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
   });

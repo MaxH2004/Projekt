@@ -104,18 +104,20 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               <li key={d.id}>
                 <a href={`/documents/${d.id}`}>{d.fileName}</a>
                 <span className="muted small">{formatDate(d.uploadedAt.slice(0, 10), locale)}</span>
-                {expenses.length > 0 ? (
+                {expenses.some((e) => !e.reversed) ? (
                   <Form action={attachReceipt.bind(null, d.id, "/expenses")} submit={t("expenses.inboxAttach")} className="form inline">
                     <Field label={t("expenses.inboxTarget")}>
                       <select name="expenseId" required defaultValue="">
                         <option value="" disabled>
                           {t("expenses.inboxChooseExpense")}
                         </option>
-                        {expenses.map((e) => (
-                          <option key={e.id} value={e.id}>
-                            {formatDate(e.paidOn, locale)} · {e.vendor ?? "–"} · {formatMoney(e.amountCents, locale)}
-                          </option>
-                        ))}
+                        {expenses
+                          .filter((e) => !e.reversed)
+                          .map((e) => (
+                            <option key={e.id} value={e.id}>
+                              {formatDate(e.paidOn, locale)} · {e.vendor ?? "–"} · {formatMoney(e.amountCents, locale)}
+                            </option>
+                          ))}
                       </select>
                     </Field>
                   </Form>

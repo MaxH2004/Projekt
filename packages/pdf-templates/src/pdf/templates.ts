@@ -1,11 +1,11 @@
-import { formatIban } from "@hv/contracts";
+import { formatIban, HEATING_CATEGORY_KEYS } from "@hv/contracts";
 import type { Translator } from "../i18n.js";
 import type { OperatingCostStatementData } from "../templates/operating-cost-statement.js";
 import type { PaymentReminderData } from "../templates/payment-reminder.js";
 import { PdfDocument } from "./writer.js";
 
 function senderSummary(name: string, address: readonly string[]): string {
-  return [name, ...address.filter(Boolean)].join(" · ");
+  return [name, ...address].map((part) => part.trim()).filter(Boolean).join(" · ");
 }
 
 /** Renders a payment reminder directly as an A4 PDF 1.4 document. */
@@ -43,7 +43,7 @@ export function paymentReminderPdf(tr: Translator, data: PaymentReminderData): U
 /** Renders an operating cost statement directly as an A4 PDF 1.4 document. */
 export function operatingCostStatementPdf(tr: Translator, data: OperatingCostStatementData): Uint8Array {
   if (data.lines.length === 0) throw new RangeError("A statement needs at least one cost");
-  const title = tr.t("statement.title");
+  const title = tr.t(data.correction ? "statement.correction.title" : "statement.title");
   const area = (centiSqm: number) => tr.decimal(centiSqm / 100, 2);
   const keyText = (line: OperatingCostStatementData["lines"][number]) => {
     switch (line.key) {
@@ -86,19 +86,30 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
       {
         label: tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit"),
         value: tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents),
-        bold: true,
+        bold: !data.correction,
       },
+      ...(data.correction
+        ? [
+            { label: tr.t("statement.correction.previous"), value: tr.money(data.correction.previousBalanceCents), bold: false },
+            {
+              label: tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit"),
+              value: tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents),
+              bold: true,
+            },
+          ]
+        : []),
     ],
   );
 
+  const effectiveBalance = data.correction ? data.correction.deltaBalanceCents : data.balanceCents;
   const balanceText =
-    data.balanceCents > 0n
+    effectiveBalance > 0n
       ? data.iban
-        ? tr.t("statement.payIban", { amount: tr.money(data.balanceCents), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
-        : tr.t("statement.pay", { amount: tr.money(data.balanceCents), date: tr.date(data.dueDate) })
-      : data.balanceCents < 0n
-        ? tr.t("statement.refund", { amount: tr.money(-data.balanceCents) })
-        : tr.t("statement.even");
+        ? tr.t("statement.payIban", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
+        : tr.t("statement.pay", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate) })
+      : effectiveBalance < 0n
+        ? tr.t("statement.refund", { amount: tr.money(-effectiveBalance) })
+        : tr.t(data.correction ? "statement.correction.even" : "statement.even");
   doc.paragraph(balanceText, { bold: true });
 
   const s35Rows: string[][] = [];
@@ -120,7 +131,9 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
     );
   }
 
-  doc.paragraph(tr.t("statement.heating"));
+  if (!data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category))) {
+    doc.paragraph(tr.t("statement.heating"));
+  }
   doc.paragraph(tr.t("statement.inspection"));
   doc.paragraph(`${tr.t("statement.closing")}\n${data.senderName}`, { spaceAfter: 0 });
   return doc.toBytes((page, pages) => tr.t("common.page", { page, pages }));

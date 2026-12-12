@@ -32,7 +32,8 @@ export class CsvFormatError extends Error {
   }
 }
 
-const PENDING_STATUS = /^(vorgemerkt|pending|pdng|ungebucht|nicht gebucht|open)$/i;
+const IBAN_FORMAT = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
+const PENDING_STATUS = /\b(vorgemerkt\w*|pending|pdng|ungebucht|nicht gebucht|storniert|abgelehnt|open)\b/i;
 const DEBIT_INDICATOR = /^(s|soll|d|dbit|debit|-)$/i;
 const CREDIT_INDICATOR = /^(h|haben|c|crdt|credit|\+)$/i;
 
@@ -42,13 +43,15 @@ const CREDIT_INDICATOR = /^(h|haben|c|crdt|credit|\+)$/i;
  */
 export function parseBankCsv(content: string, iban: string, mapping: CsvBankMapping): CamtStatement {
   const normalizedIban = iban.replace(/\s+/g, "").toUpperCase();
-  if (!normalizedIban) throw new CsvFormatError("missing IBAN");
+  if (!normalizedIban || !IBAN_FORMAT.test(normalizedIban)) throw new CsvFormatError("missing or invalid IBAN");
 
   const stripped = content.startsWith("\uFEFF") ? content.slice(1) : content;
-  const rows = parseCsvRows(stripped, mapping.delimiter);
   const skip = mapping.skipRows ?? 0;
   if (skip < 0 || !Number.isInteger(skip)) throw new CsvFormatError("invalid skipRows");
-  const afterSkip = rows.slice(skip).filter((row) => row.some((cell) => cell.trim() !== ""));
+  // Drop raw preamble lines before RFC-4180 quote parsing so bank metadata banners with stray quotes do not abort import.
+  const withoutPreamble = skip > 0 ? dropLeadingLines(stripped, skip) : stripped;
+  const rows = parseCsvRows(withoutPreamble, mapping.delimiter);
+  const afterSkip = rows.filter((row) => row.some((cell) => cell.trim() !== ""));
   if (afterSkip.length === 0) throw new CsvFormatError("empty CSV");
 
   let headerIndex: Map<string, number> | null = null;
@@ -123,6 +126,10 @@ export function parseBankCsv(content: string, iban: string, mapping: CsvBankMapp
 
     const rawAmount = cell(row, amountCol);
     let amountCents = parseAmountCents(rawAmount, mapping.decimalSeparator, i + 1);
+    if (amountCents === 0n) {
+      skipped.push({ reason: "zero_amount", bookingDate });
+      continue;
+    }
     const rawDir = cell(row, creditDebitCol);
     if (rawDir) {
       if (DEBIT_INDICATOR.test(rawDir)) amountCents = amountCents > 0n ? -amountCents : amountCents;
@@ -164,12 +171,29 @@ function normalizeHeader(value: string): string {
   return value.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
+function dropLeadingLines(input: string, count: number): string {
+  let idx = 0;
+  let dropped = 0;
+  while (idx < input.length && dropped < count) {
+    const ch = input[idx]!;
+    if (ch === "\r") {
+      if (input[idx + 1] === "\n") idx++;
+      dropped++;
+    } else if (ch === "\n") {
+      dropped++;
+    }
+    idx++;
+  }
+  return input.slice(idx);
+}
+
 /** RFC-4180 CSV parser supporting quoted fields, escaped quotes and newlines in quotes. */
 function parseCsvRows(input: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
+  let afterClosingQuote = false;
 
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]!;
@@ -180,6 +204,7 @@ function parseCsvRows(input: string, delimiter: string): string[][] {
           i++;
         } else {
           inQuotes = false;
+          afterClosingQuote = true;
         }
       } else {
         field += ch;
@@ -187,7 +212,28 @@ function parseCsvRows(input: string, delimiter: string): string[][] {
       continue;
     }
 
-    if (ch === '"' && field === "") {
+    if (afterClosingQuote) {
+      if (ch === delimiter) {
+        row.push(field);
+        field = "";
+        afterClosingQuote = false;
+      } else if (ch === "\r" || ch === "\n") {
+        if (ch === "\r" && input[i + 1] === "\n") i++;
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+        afterClosingQuote = false;
+      } else if (ch === " " || ch === "\t") {
+        continue;
+      } else {
+        throw new CsvFormatError("unexpected character after closing quote");
+      }
+      continue;
+    }
+
+    if (ch === '"' && field.trim() === "") {
+      field = "";
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(field);
@@ -203,7 +249,7 @@ function parseCsvRows(input: string, delimiter: string): string[][] {
     }
   }
   if (inQuotes) throw new CsvFormatError("unterminated quoted field");
-  if (field !== "" || row.length > 0) {
+  if (field !== "" || row.length > 0 || afterClosingQuote) {
     row.push(field);
     rows.push(row);
   }
@@ -243,8 +289,8 @@ function parseDate(value: string, format: "de" | "iso", rowNum: number): string 
 }
 
 function parseAmountCents(raw: string, decimalSeparator: "," | ".", rowNum: number): bigint {
-  // Remove spaces and optional currency markers often appended by German banks.
-  let cleaned = raw.replace(/\s+/g, "").replace(/(EUR|€)$/i, "");
+  // Remove spaces and optional leading/trailing currency markers often included by German banks.
+  let cleaned = raw.replace(/\s+/g, "").replace(/^(EUR|€)/i, "").replace(/(EUR|€)$/i, "");
   if (!cleaned) throw new CsvFormatError(`missing amount on row ${rowNum}`);
   let sign = 1n;
   if (cleaned.startsWith("-")) {
@@ -255,6 +301,8 @@ function parseAmountCents(raw: string, decimalSeparator: "," | ".", rowNum: numb
   } else if (cleaned.endsWith("-")) {
     sign = -1n;
     cleaned = cleaned.slice(0, -1);
+  } else if (cleaned.endsWith("+")) {
+    cleaned = cleaned.slice(0, -1);
   }
 
   const thousandsSep = decimalSeparator === "," ? "." : ",";
@@ -262,7 +310,10 @@ function parseAmountCents(raw: string, decimalSeparator: "," | ".", rowNum: numb
   const parts = cleaned.split(decimalSeparator);
   if (parts.length > 2) throw new CsvFormatError(`invalid amount "${raw}" on row ${rowNum}`);
   const intRaw = parts[0]!;
-  const fracRaw = parts[1] ?? "";
+  const fracRaw = parts[1];
+  if (fracRaw !== undefined && fracRaw === "") {
+    throw new CsvFormatError(`invalid amount "${raw}" on row ${rowNum}`);
+  }
   if (intRaw.includes(thousandsSep)) {
     const groups = intRaw.split(thousandsSep);
     if (!/^\d{1,3}$/.test(groups[0]!) || groups.slice(1).some((g) => !/^\d{3}$/.test(g))) {
@@ -270,8 +321,8 @@ function parseAmountCents(raw: string, decimalSeparator: "," | ".", rowNum: numb
     }
   }
   const intDigits = intRaw.replaceAll(thousandsSep, "");
-  if (!/^\d{1,15}$/.test(intDigits) || (fracRaw !== "" && !/^\d{1,2}$/.test(fracRaw))) {
+  if (!/^\d{1,15}$/.test(intDigits) || (fracRaw !== undefined && !/^\d{1,2}$/.test(fracRaw))) {
     throw new CsvFormatError(`invalid amount "${raw}" on row ${rowNum}`);
   }
-  return sign * (BigInt(intDigits) * 100n + BigInt(fracRaw.padEnd(2, "0")));
+  return sign * (BigInt(intDigits) * 100n + BigInt((fracRaw ?? "").padEnd(2, "0")));
 }

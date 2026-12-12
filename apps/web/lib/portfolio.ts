@@ -10,6 +10,7 @@ export interface UnitInfo extends Unit {
 
 export interface Portfolio {
   readonly properties: readonly Property[];
+  readonly buildings: readonly Building[];
   readonly units: readonly UnitInfo[];
   readonly persons: readonly Person[];
   /** All tenancies, with the rent valid today. */
@@ -50,6 +51,7 @@ export async function loadPortfolio(): Promise<Portfolio> {
   const tenancyMap = new Map(tenancies.map((t) => [t.id, t]));
   return {
     properties,
+    buildings,
     units,
     persons,
     tenancies,

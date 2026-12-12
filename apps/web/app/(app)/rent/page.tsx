@@ -44,7 +44,7 @@ export default async function RentPage() {
             </thead>
             <tbody>
               {open.map((c) => (
-                <tr key={c.id} className={c.dueDate <= day ? "overdue" : undefined}>
+                <tr key={c.id} className={c.dueDate < day ? "overdue" : undefined}>
                   <td>
                     <Link href={`/tenancies/${c.tenancyId}`}>{portfolio.tenancyLabel(c.tenancyId)}</Link>
                   </td>

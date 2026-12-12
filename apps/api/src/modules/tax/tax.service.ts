@@ -12,6 +12,7 @@ import type {
   SettlementResult,
 } from "@hv/contracts";
 import { ENTRY_DESCRIPTION, incomeAccount, POSTING_ACCOUNTS, type ChargeKind, type UnitUsage } from "@hv/db";
+import type pg from "pg";
 import { found, TenantDb } from "../../common/tenant-db.js";
 import { ANLAGE_V_ACCOUNT_MAP, formatAnlageVCsv, lineOrder } from "./anlage-v-mapping.js";
 
@@ -41,8 +42,11 @@ export class TaxService {
    * - T8: every sum is backed by its itemized entries.
    */
   anlageV(tenantId: string, year: number, propertyId?: string): Promise<AnlageVReport> {
-    return this.db.run(tenantId, async (c) => {
-      if (propertyId) found((await c.query("SELECT 1 FROM property WHERE id = $1", [propertyId])).rows[0]);
+    return this.db.run(tenantId, (c) => this.computeAnlageV(c, year, propertyId));
+  }
+
+  private async computeAnlageV(c: pg.PoolClient, year: number, propertyId?: string): Promise<AnlageVReport> {
+    if (propertyId) found((await c.query("SELECT 1 FROM property WHERE id = $1", [propertyId])).rows[0]);
       const from = `${year}-01-01`;
       const to = `${year}-12-31`;
       const byProperty = new Map<string | null, AnlageVEntry[]>();
@@ -135,6 +139,9 @@ export class TaxService {
       }
 
       // 3. T2: § 11 (1) sentence 2 EStG turn-of-year ±10 day window for recurring monthly rent.
+      // Includes cross-year reversed payments so Year 1 shifts out and Year 2 nets against the reversal,
+      // and splits allocations booked in the receipt year vs later years so mixed-year releases/applications
+      // shift against the exact account they occupied in the receipt year.
       const prevYear = year - 1;
       const nextYear = year + 1;
       const toyRows = (
@@ -146,20 +153,23 @@ export class TaxService {
           usage: UnitUsage;
           propertyId: string;
           amount: string;
-          inReceiptYear: boolean;
+          incomeYearAmount: string;
         }>(
           `SELECT p.journal_entry_id AS "entryId", p.received_on::text AS "receivedOn",
                   ch.period_month::text AS "periodMonth", ch.kind, u.usage,
                   b.property_id AS "propertyId", sum(a.amount_cents)::text AS amount,
-                  bool_and(a.journal_entry_id IS NULL OR extract(year FROM je.booking_date) = extract(year FROM p.received_on)) AS "inReceiptYear"
+                  coalesce(sum(a.amount_cents) FILTER (
+                    WHERE a.journal_entry_id IS NULL OR extract(year FROM je.booking_date) = extract(year FROM p.received_on)
+                  ), 0)::text AS "incomeYearAmount"
            FROM payment p
+           LEFT JOIN journal_entry rev ON rev.id = p.reversal_entry_id
            JOIN payment_allocation a ON a.payment_id = p.id
            LEFT JOIN journal_entry je ON je.id = a.journal_entry_id
            JOIN rent_charge ch ON ch.id = a.charge_id
            JOIN tenancy t ON t.id = p.tenancy_id
            JOIN unit u ON u.id = t.unit_id
            JOIN building b ON b.id = u.building_id
-           WHERE p.reversal_entry_id IS NULL
+           WHERE (p.reversal_entry_id IS NULL OR extract(year FROM rev.booking_date) <> extract(year FROM p.received_on))
              AND ch.kind = ANY($1::text[])
              AND ($2::uuid IS NULL OR b.property_id = $2)
              AND (
@@ -187,23 +197,34 @@ export class TaxService {
       ).rows;
 
       for (const row of toyRows) {
-        const code = row.inReceiptYear ? incomeAccount(row.kind, row.usage) : POSTING_ACCOUNTS.tenantCredit;
-        const mapped = ANLAGE_V_ACCOUNT_MAP[code];
-        const lineKey: AnlageVLineKey = row.inReceiptYear ? (mapped ? mapped.lineKey : "rent_other_rooms") : "unallocated_tenant_credit";
-        const amount = Number(BigInt(row.amount));
+        const netAmount = Number(BigInt(row.amount));
+        const incomeYearAmount = Number(BigInt(row.incomeYearAmount));
+        const inReceiptIncome = Math.min(netAmount, Math.max(0, incomeYearAmount));
+        const inReceiptCredit = netAmount - inReceiptIncome;
         const shiftIn = row.periodMonth.startsWith(`${year}-`);
         const effectiveDate = row.periodMonth.endsWith("-01-01") ? row.periodMonth : `${row.periodMonth.slice(0, 4)}-12-31`;
-        push(row.propertyId, {
-          bookingDate: row.receivedOn,
-          effectiveDate,
-          accountCode: code,
-          lineKey,
-          type: "income",
-          amountCents: shiftIn ? amount : -amount,
-          description: ENTRY_DESCRIPTION.payment,
-          adjustment: shiftIn ? "turn_of_year_in" : "turn_of_year_out",
-          entryId: row.entryId,
-        });
+        const pushShift = (code: string, lineKey: AnlageVLineKey, amount: number) => {
+          if (amount === 0) return;
+          push(row.propertyId, {
+            bookingDate: row.receivedOn,
+            effectiveDate,
+            accountCode: code,
+            lineKey,
+            type: "income",
+            amountCents: shiftIn ? amount : -amount,
+            description: ENTRY_DESCRIPTION.payment,
+            adjustment: shiftIn ? "turn_of_year_in" : "turn_of_year_out",
+            entryId: row.entryId,
+          });
+        };
+        if (inReceiptIncome > 0) {
+          const code = incomeAccount(row.kind, row.usage);
+          const mapped = ANLAGE_V_ACCOUNT_MAP[code];
+          pushShift(code, mapped ? mapped.lineKey : "rent_other_rooms", inReceiptIncome);
+        }
+        if (inReceiptCredit > 0) {
+          pushShift(POSTING_ACCOUNTS.tenantCredit, "unallocated_tenant_credit", inReceiptCredit);
+        }
       }
 
       const properties: AnlageVPropertyReport[] = [...byProperty.entries()]
@@ -250,19 +271,20 @@ export class TaxService {
         totalExpenseCents,
         totalResultCents: totalIncomeCents - totalExpenseCents,
       };
-    });
   }
 
-  /** Renders the Anlage V report as CSV with property names resolved. */
-  async anlageVCsv(tenantId: string, year: number, propertyId?: string): Promise<string> {
-    const [report, names] = await Promise.all([
-      this.anlageV(tenantId, year, propertyId),
-      this.db.run(tenantId, async (c) => {
-        const rows = (await c.query<{ id: string; name: string }>("SELECT id, name FROM property")).rows;
-        return new Map(rows.map((r) => [r.id, r.name]));
-      }),
-    ]);
-    return formatAnlageVCsv(report, names);
+  /** Renders the Anlage V report as CSV with property names resolved atomically in one transaction. */
+  anlageVCsv(tenantId: string, year: number, propertyId?: string): Promise<string> {
+    return this.db.run(tenantId, async (c) => {
+      const report = await this.computeAnlageV(c, year, propertyId);
+      const rows = (
+        await c.query<{ id: string; name: string }>(
+          "SELECT id, name FROM property WHERE ($1::uuid IS NULL OR id = $1)",
+          [propertyId ?? null],
+        )
+      ).rows;
+      return formatAnlageVCsv(report, new Map(rows.map((r) => [r.id, r.name])));
+    });
   }
 
   /**
@@ -315,7 +337,7 @@ export class TaxService {
         }>(
           `SELECT s.id, s.property_id AS "propertyId", lower(s.period)::text AS from, (upper(s.period) - 1)::text AS to, s.result
            FROM settlement s
-           WHERE s.cancelled_at IS NULL
+           WHERE s.cancelled_at IS NULL AND s.superseded_at IS NULL
              AND extract(year FROM (upper(s.period) - 1)) = $1
              AND ($2::uuid IS NULL OR s.property_id = $2)
            ORDER BY s.property_id, lower(s.period), s.id`,
