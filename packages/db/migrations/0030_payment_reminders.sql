@@ -24,6 +24,6 @@ GRANT SELECT ON payment_reminder TO hv_dump;
 ALTER TABLE payment_reminder ENABLE ROW LEVEL SECURITY;
 ALTER TABLE payment_reminder FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON payment_reminder FOR ALL TO hv_app
-  USING (tenant_id = current_setting('app.tenant_id', true)::uuid)
-  WITH CHECK (tenant_id = current_setting('app.tenant_id', true)::uuid);
+  USING (tenant_id = current_tenant_id())
+  WITH CHECK (tenant_id = current_tenant_id());
 CREATE POLICY backup_read ON payment_reminder FOR SELECT TO hv_dump USING (true);

@@ -141,19 +141,20 @@ try {
   await page.getByText("Alle Umsätze sind gebucht.").waitFor();
 
   await page.goto(`${base}/expenses`);
-  await page.getByLabel("Bezahlt am").fill(`${month}-10`);
+  const newExpense = page.locator("section.card", { has: page.getByRole("heading", { name: "Ausgabe erfassen" }) });
+  await newExpense.getByLabel("Bezahlt am").fill(`${month}-10`);
   // One invoice in two lines: 200.00 + 112.50 = 312.50, both insurance.
-  await page.getByLabel("Bezahlt von").selectOption("private");
-  await page.getByLabel("Konto", { exact: true }).selectOption("640000");
-  await page.getByLabel("Betrag").fill("200,00");
-  await page.getByLabel("Betriebskostenart").selectOption("insurance");
-  await page.getByRole("button", { name: "Weitere Position" }).click();
-  await page.getByLabel("Konto", { exact: true }).nth(1).selectOption("640000");
-  await page.getByLabel("Betrag").nth(1).fill("112,50");
-  await page.getByLabel("Betriebskostenart").nth(1).selectOption("insurance");
-  await page.getByLabel("Empfänger").fill("Versicherung Beispiel AG");
-  await page.getByLabel("Beleg", { exact: true }).setInputFiles(receiptFile);
-  await submit(page, "Speichern");
+  await newExpense.getByLabel("Bezahlt von").selectOption("private");
+  await newExpense.getByLabel("Konto", { exact: true }).selectOption("640000");
+  await newExpense.getByLabel("Betrag").fill("200,00");
+  await newExpense.getByLabel("Betriebskostenart").selectOption("insurance");
+  await newExpense.getByRole("button", { name: "Weitere Position" }).click();
+  await newExpense.getByLabel("Konto", { exact: true }).nth(1).selectOption("640000");
+  await newExpense.getByLabel("Betrag").nth(1).fill("112,50");
+  await newExpense.getByLabel("Betriebskostenart").nth(1).selectOption("insurance");
+  await newExpense.getByLabel("Empfänger").fill("Versicherung Beispiel AG");
+  await newExpense.getByLabel("Beleg", { exact: true }).setInputFiles(receiptFile);
+  await submit(newExpense, "Speichern");
   await page.getByText("Versicherung Beispiel AG").waitFor();
   // The receipt is attached and comes back unchanged as a download.
   const row = page.locator("tr", { hasText: "Versicherung Beispiel AG" });
