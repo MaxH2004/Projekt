@@ -289,3 +289,69 @@ export async function reverseExpense(id: string, previous: FormState, data: Form
     revalidatePath("/");
   });
 }
+
+export async function recordDepreciation(previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    await api("POST", "/depreciation", {
+      propertyId: assertId(f.text("propertyId"), "propertyId"),
+      bookingDate: f.text("bookingDate"),
+      amountCents: f.money("amount"),
+    });
+    revalidatePath("/expenses");
+    revalidatePath("/reports");
+    revalidatePath("/reports/anlage-v");
+  });
+}
+
+export async function reverseDepreciation(id: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("POST", `/depreciation/${assertId(id)}/reverse`, { bookingDate: fields(data).text("bookingDate") });
+    revalidatePath("/expenses");
+    revalidatePath("/reports");
+    revalidatePath("/reports/anlage-v");
+  });
+}
+
+export async function recordLoanRepayment(previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    await api("POST", "/loan-repayments", {
+      propertyId: assertId(f.text("propertyId"), "propertyId"),
+      paidOn: f.text("paidOn"),
+      paidFrom: f.text("paidFrom"),
+      interestCents: f.optionalMoney("interest"),
+      principalCents: f.optionalMoney("principal"),
+    });
+    revalidatePath("/expenses");
+    revalidatePath("/bank");
+    revalidatePath("/reports");
+    revalidatePath("/reports/anlage-v");
+  });
+}
+
+export async function reverseLoanRepayment(id: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("POST", `/loan-repayments/${assertId(id)}/reverse`, { bookingDate: fields(data).text("bookingDate") });
+    revalidatePath("/expenses");
+    revalidatePath("/bank");
+    revalidatePath("/reports");
+    revalidatePath("/reports/anlage-v");
+  });
+}
+
+export async function bookTransactionAsLoan(id: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    await api("POST", `/bank-transactions/${assertId(id)}/book-loan`, {
+      propertyId: assertId(f.text("propertyId"), "propertyId"),
+      interestCents: f.optionalMoney("interest"),
+      principalCents: f.optionalMoney("principal"),
+      description: f.optionalText("description"),
+    });
+    revalidatePath("/bank");
+    revalidatePath("/expenses");
+    revalidatePath("/reports");
+    revalidatePath("/reports/anlage-v");
+  });
+}

@@ -1,12 +1,16 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
 import {
+  depreciationInputSchema,
   expenseInputSchema,
   expenseReverseSchema,
   incomeStatementQuerySchema,
   isoDateSchema,
+  loanRepaymentInputSchema,
   type Account,
+  type DepreciationEntry,
   type Expense,
   type IncomeStatement,
+  type LoanRepaymentEntry,
 } from "@hv/contracts";
 import { ApiError, parseBody } from "../../common/api-error.js";
 import { parseId } from "../../common/tenant-db.js";
@@ -40,6 +44,38 @@ export class ExpenseController {
   @HttpCode(200)
   reverse(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<Expense> {
     return this.expenses.reverseExpense(auth.tenantId, parseId(id), parseBody(expenseReverseSchema, body).bookingDate);
+  }
+
+  @Get("depreciation")
+  listDepreciation(@Auth() auth: AuthContext): Promise<DepreciationEntry[]> {
+    return this.expenses.listDepreciation(auth.tenantId);
+  }
+
+  @Post("depreciation")
+  createDepreciation(@Auth() auth: AuthContext, @Body() body: unknown): Promise<DepreciationEntry> {
+    return this.expenses.recordDepreciation(auth.tenantId, parseBody(depreciationInputSchema, body));
+  }
+
+  @Post("depreciation/:id/reverse")
+  @HttpCode(204)
+  reverseDepreciation(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<void> {
+    return this.expenses.reverseDepreciation(auth.tenantId, parseId(id), parseBody(expenseReverseSchema, body).bookingDate);
+  }
+
+  @Get("loan-repayments")
+  listLoanRepayments(@Auth() auth: AuthContext): Promise<LoanRepaymentEntry[]> {
+    return this.expenses.listLoanRepayments(auth.tenantId);
+  }
+
+  @Post("loan-repayments")
+  createLoanRepayment(@Auth() auth: AuthContext, @Body() body: unknown): Promise<LoanRepaymentEntry> {
+    return this.expenses.recordLoanRepayment(auth.tenantId, parseBody(loanRepaymentInputSchema, body));
+  }
+
+  @Post("loan-repayments/:id/reverse")
+  @HttpCode(204)
+  reverseLoanRepayment(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<void> {
+    return this.expenses.reverseLoanRepayment(auth.tenantId, parseId(id), parseBody(expenseReverseSchema, body).bookingDate);
   }
 
   /** Income and expenses per property for a period, e.g. a calendar year. */

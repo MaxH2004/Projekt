@@ -18,6 +18,7 @@ import { loadPortfolio } from "../../../lib/portfolio";
 import {
   bookTransaction,
   bookTransactionAsExpense,
+  bookTransactionAsLoan,
   bookTransactionAsRefund,
   bookTransactionOther,
   importCsvStatement,
@@ -294,6 +295,32 @@ export default async function BankPage() {
                           ))}
                         </optgroup>
                       </select>
+                    </Field>
+                  </Form>
+                </details>
+              ) : null}
+              {tx.amountCents < 0 && portfolio.properties.length > 0 ? (
+                <details>
+                  <summary>{t("bank.bookLoan")}</summary>
+                  <p className="muted small">{t("bank.bookLoanHint")}</p>
+                  <Form action={bookTransactionAsLoan.bind(null, tx.id)} submit={t("bank.bookLoan")} className="form inline">
+                    <Field label={t("field.property")}>
+                      <select name="propertyId" required>
+                        {portfolio.properties.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label={t("field.interest")}>
+                      <input name="interest" inputMode="decimal" placeholder="0,00" data-field="interestCents" />
+                    </Field>
+                    <Field label={t("field.principal")}>
+                      <input name="principal" inputMode="decimal" placeholder="0,00" data-field="principalCents" />
+                    </Field>
+                    <Field label={t("field.description")}>
+                      <input name="description" maxLength={500} />
                     </Field>
                   </Form>
                 </details>

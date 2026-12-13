@@ -245,6 +245,42 @@ export class BankingService {
     });
   }
 
+  /** Books an outgoing bank transaction as a split loan repayment (interest 730000 + principal 350000). */
+  bookLoan(
+    tenantId: string,
+    id: string,
+    input: { propertyId: string; interestCents: number; principalCents: number; description?: string | null },
+  ): Promise<BankTransactionView> {
+    return this.db.run(tenantId, async (c) => {
+      const tx = found((await this.read(c, "t.id = $1 FOR UPDATE OF t", [id]))[0]);
+      const amount = BigInt(tx.amountCents);
+      if (tx.status !== "open" || amount >= 0n) throw new ApiError("bank_transaction_not_bookable");
+      const interest = BigInt(input.interestCents);
+      const principal = BigInt(input.principalCents);
+      if (interest + principal !== -amount) throw new ApiError("validation_failed", ["interestCents", "principalCents"]);
+      found((await c.query("SELECT 1 FROM property WHERE id = $1", [input.propertyId])).rows[0]);
+      const bank = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.bank])).rows[0]).id;
+      const interestAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.loanInterest])).rows[0]).id;
+      const principalAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.loanPrincipal])).rows[0]).id;
+      const entryId = await postJournalEntry(c, tenantId, {
+        bookingDate: tx.bookingDate,
+        description: ENTRY_DESCRIPTION.loanRepayment,
+        lines: [
+          ...(interest > 0n ? [{ accountId: interestAccount, amountCents: interest, propertyId: input.propertyId }] : []),
+          ...(principal > 0n ? [{ accountId: principalAccount, amountCents: principal, propertyId: input.propertyId }] : []),
+          { accountId: bank, amountCents: amount },
+        ],
+      });
+      await c.query(
+        `INSERT INTO bank_booking (tenant_id, bank_transaction_id, account_id, property_id, description, journal_entry_id)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [tenantId, id, interest > 0n ? interestAccount : principalAccount, input.propertyId, input.description ?? null, entryId],
+      );
+      const row = found((await this.read(c, "t.id = $1", [id]))[0]);
+      return { ...row, amountCents: Number(row.amountCents), suggestions: [] };
+    });
+  }
+
   /** Reverses a direct booking; the transaction is open again. */
   reverseOther(tenantId: string, bookingId: string, bookingDate: string): Promise<void> {
     return this.db.run(tenantId, async (c) => {

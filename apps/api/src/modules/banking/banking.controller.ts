@@ -3,6 +3,7 @@ import {
   bankImportSchema,
   bankTransactionBookSchema,
   bankTransactionExpenseSchema,
+  bankTransactionLoanSchema,
   bankTransactionOtherSchema,
   bankTransactionRefundSchema,
   paymentReverseSchema,
@@ -62,6 +63,11 @@ export class BankingController {
   @Post("bank-transactions/:id/book-other")
   bookOther(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<BankTransactionView> {
     return this.banking.bookOther(auth.tenantId, parseId(id), parseBody(bankTransactionOtherSchema, body));
+  }
+
+  @Post("bank-transactions/:id/book-loan")
+  bookLoan(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<BankTransactionView> {
+    return this.banking.bookLoan(auth.tenantId, parseId(id), parseBody(bankTransactionLoanSchema, body));
   }
 
   @Post("bank-bookings/:id/reverse")
