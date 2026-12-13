@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, UseGuards } from "@nestjs/common";
 import {
   applyCreditSchema,
   creditRefundSchema,
@@ -6,8 +6,10 @@ import {
   chargeGenerateSchema,
   monthSchema,
   paymentInputSchema,
+  paymentReminderInputSchema,
   paymentReverseSchema,
   type Payment,
+  type PaymentReminderRecord,
   type RentCharge,
   type TenancyBalance,
 } from "@hv/contracts";
@@ -98,5 +100,26 @@ export class FinanceController {
   @Get("tenancies/:id/balance")
   balance(@Auth() auth: AuthContext, @Param("id") id: string): Promise<TenancyBalance> {
     return this.finance.balance(auth.tenantId, parseId(id));
+  }
+
+  @Get("tenancies/:id/reminders")
+  listReminders(@Auth() auth: AuthContext, @Param("id") id: string): Promise<PaymentReminderRecord[]> {
+    return this.finance.listReminders(auth.tenantId, parseId(id));
+  }
+
+  @Post("tenancies/:id/reminders")
+  recordReminder(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<PaymentReminderRecord> {
+    return this.finance.recordReminder(auth.tenantId, parseId(id), parseBody(paymentReminderInputSchema, body));
+  }
+
+  @Get("reminders/:id")
+  getReminder(@Auth() auth: AuthContext, @Param("id") id: string): Promise<PaymentReminderRecord> {
+    return this.finance.getReminder(auth.tenantId, parseId(id));
+  }
+
+  @Delete("reminders/:id")
+  @HttpCode(204)
+  deleteReminder(@Auth() auth: AuthContext, @Param("id") id: string): Promise<void> {
+    return this.finance.deleteReminder(auth.tenantId, parseId(id));
   }
 }

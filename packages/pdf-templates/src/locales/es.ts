@@ -3,6 +3,9 @@ import type { Catalog } from "./de.js";
 export const es: Catalog = {
   "common.page": "Página {page} de {pages}",
   "paymentReminder.title": "Recordatorio de pago",
+  "paymentReminder.title.2": "1.er requerimiento de pago",
+  "paymentReminder.title.3": "2.º requerimiento de pago (último aviso)",
+  "paymentReminder.fee": "Gastos de reclamación",
   "paymentReminder.salutation": "Estimado/a {name}:",
   "paymentReminder.intro": "según nuestros registros, queda pendiente el siguiente importe del alquiler {unit}:",
   "paymentReminder.column.dueDate": "Vencimiento",

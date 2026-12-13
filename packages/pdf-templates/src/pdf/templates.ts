@@ -11,8 +11,10 @@ function senderSummary(name: string, address: readonly string[]): string {
 /** Renders a payment reminder directly as an A4 PDF 1.4 document. */
 export function paymentReminderPdf(tr: Translator, data: PaymentReminderData): Uint8Array {
   if (data.items.length === 0) throw new RangeError("A payment reminder needs at least one open item");
-  const total = data.items.reduce((sum, item) => sum + item.amountCents, 0n);
-  const title = tr.t("paymentReminder.title");
+  const fee = data.feeCents ?? 0n;
+  const total = data.items.reduce((sum, item) => sum + item.amountCents, 0n) + fee;
+  const titleKey = data.level === 2 ? "paymentReminder.title.2" : data.level === 3 ? "paymentReminder.title.3" : "paymentReminder.title";
+  const title = tr.t(titleKey);
 
   const doc = new PdfDocument();
   doc.senderLine(senderSummary(data.senderName, data.senderAddress));
@@ -27,7 +29,10 @@ export function paymentReminderPdf(tr: Translator, data: PaymentReminderData): U
       { header: tr.t("paymentReminder.column.description"), widthRatio: 0.54, align: "left" },
       { header: tr.t("paymentReminder.column.amount"), widthRatio: 0.22, align: "right" },
     ],
-    data.items.map((item) => [tr.date(item.dueDate), item.description, tr.money(item.amountCents)]),
+    [
+      ...data.items.map((item) => [tr.date(item.dueDate), item.description, tr.money(item.amountCents)]),
+      ...(fee > 0n ? [[tr.date(data.letterDate), tr.t("paymentReminder.fee"), tr.money(fee)]] : []),
+    ],
     [{ label: tr.t("paymentReminder.total"), value: tr.money(total), bold: true }],
   );
   doc.paragraph(

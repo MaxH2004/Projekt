@@ -355,3 +355,26 @@ export async function bookTransactionAsLoan(id: string, previous: FormState, dat
     revalidatePath("/reports/anlage-v");
   });
 }
+
+export async function recordPaymentReminder(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
+  return formAction(previous, async () => {
+    const f = fields(data);
+    const level = Number(f.text("level"));
+    if (level !== 1 && level !== 2 && level !== 3) throw new InvalidInput(["level"]);
+    await api("POST", `/tenancies/${assertId(tenancyId)}/reminders`, {
+      level,
+      issuedOn: f.text("issuedOn"),
+      payUntil: f.text("payUntil"),
+      feeCents: f.optionalMoney("fee"),
+      note: f.optionalText("note"),
+    });
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}
+
+export async function deletePaymentReminder(id: string, tenancyId: string, previous: FormState): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("DELETE", `/reminders/${assertId(id)}`);
+    revalidatePath(`/tenancies/${tenancyId}`);
+  });
+}

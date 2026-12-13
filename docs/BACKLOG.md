@@ -87,8 +87,9 @@ Deadlines:
 
 Payment reminders:
 
-- Reminders are not recorded: there is no history of which items were
-  reminded when, and no dunning levels or fees.
+- Reminders are recorded per tenancy with dunning levels (1: friendly reminder,
+  2: 1st formal notice, 3: 2nd / final notice), optional dunning fees, and
+  historical HTML/PDF re-rendering of the reminded items.
 - "Overdue" means due before today. The due date is the third working day
   (§ 556b BGB, see rent-due-date.md); whether a transfer started on that day
   counts as on time is not modelled.

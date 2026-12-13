@@ -5,6 +5,9 @@
 export const de = {
   "common.page": "Seite {page} von {pages}",
   "paymentReminder.title": "Zahlungserinnerung",
+  "paymentReminder.title.2": "1. Mahnung",
+  "paymentReminder.title.3": "2. Mahnung (letzte Zahlungsaufforderung)",
+  "paymentReminder.fee": "Mahngebühr",
   "paymentReminder.salutation": "Guten Tag {name},",
   "paymentReminder.intro": "für das Mietverhältnis {unit} ist nach unseren Unterlagen folgender Betrag offen:",
   "paymentReminder.column.dueDate": "Fällig am",

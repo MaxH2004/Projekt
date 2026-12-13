@@ -272,4 +272,16 @@ describe("binary PDF 1.4 rendering", () => {
     expect(pdfText).toContain("Heiz- und Warmwasserkosten");
     expect(pdfText).toContain("CO2KostAufG");
   });
+
+  it("renders dunning level 2/3 payment reminders with optional fee in HTML and PDF", () => {
+    const html2 = renderTemplate("payment-reminder", "de", { ...data, level: 2, feeCents: 500n });
+    expect(html2).toContain("1. Mahnung");
+    expect(html2).toContain("Mahngebühr");
+    expect(html2).toContain("5,00");
+
+    const pdf3 = ascii(renderTemplatePdf("payment-reminder", "de", { ...data, level: 3, feeCents: 1_000n }));
+    expect(pdf3).toContain("%PDF-1.4");
+    expect(pdf3).toContain("2. Mahnung");
+    expect(pdf3).toContain("10,00");
+  });
 });

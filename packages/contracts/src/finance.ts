@@ -350,6 +350,43 @@ export interface LoanRepaymentEntry {
   readonly reversed: boolean;
 }
 
+// --- Payment reminders & dunning history ---
+
+export const DUNNING_LEVELS = [1, 2, 3] as const;
+export type DunningLevel = (typeof DUNNING_LEVELS)[number];
+
+export const paymentReminderInputSchema = z
+  .object({
+    level: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+    issuedOn: isoDateSchema,
+    payUntil: isoDateSchema,
+    feeCents: centsSchema.default(0),
+    note: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.payUntil >= v.issuedOn, { path: ["payUntil"] });
+export type PaymentReminderInput = z.infer<typeof paymentReminderInputSchema>;
+
+export interface PaymentReminderItem {
+  readonly chargeId: string;
+  readonly dueDate: string;
+  readonly kind: ChargeKind;
+  readonly month: string;
+  readonly amountCents: number;
+}
+
+export interface PaymentReminderRecord {
+  readonly id: string;
+  readonly tenancyId: string;
+  readonly level: DunningLevel;
+  readonly issuedOn: string;
+  readonly payUntil: string;
+  readonly feeCents: number;
+  readonly totalOpenCents: number;
+  readonly items: readonly PaymentReminderItem[];
+  readonly note: string | null;
+  readonly createdAt: string;
+}
+
 // --- Income and expenses per property ---
 
 export const incomeStatementQuerySchema = z
