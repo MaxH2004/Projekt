@@ -54,14 +54,16 @@ export class CreditService {
    */
   refund(tenantId: string, input: RefundInput): Promise<CreditRefund> {
     return this.db.run(tenantId, async (c) => {
-      const tenancy = await lockTenancy(c, input.tenancyId);
       let amount: number;
       let debitCode: string;
+      let tenancy: { propertyId: string; usage: UnitUsage; creditCents: number };
       if (input.reason === "overpayment") {
+        tenancy = await lockTenancy(c, input.tenancyId);
         amount = input.amountCents ?? 0;
         if (amount > tenancy.creditCents) throw new ApiError("credit_insufficient", ["amountCents"]);
         debitCode = POSTING_ACCOUNTS.tenantCredit;
       } else {
+        // Acquire settlement lock BEFORE tenancy lock to match SettlementService.correct (settlement -> tenancy).
         const statement = found(
           (
             await c.query<{ balance: string }>(
@@ -73,6 +75,7 @@ export class CreditService {
             )
           ).rows[0],
         );
+        tenancy = await lockTenancy(c, input.tenancyId);
         amount = -Number(statement.balance);
         if (amount <= 0) throw new ApiError("credit_insufficient", ["settlementId"]);
         if (input.amountCents && input.amountCents !== amount) throw new ApiError("validation_failed", ["amountCents"]);
@@ -100,6 +103,18 @@ export class CreditService {
 
   reverseRefund(tenantId: string, id: string, bookingDate: string): Promise<CreditRefund> {
     return this.db.run(tenantId, async (c) => {
+      const target = found(
+        (
+          await c.query<{ tenancyId: string; settlementId: string | null }>(
+            `SELECT tenancy_id AS "tenancyId", settlement_id AS "settlementId" FROM credit_refund WHERE id = $1`,
+            [id],
+          )
+        ).rows[0],
+      );
+      if (target.settlementId) {
+        await c.query("SELECT 1 FROM settlement WHERE id = $1 FOR SHARE", [target.settlementId]);
+      }
+      await lockTenancy(c, target.tenancyId);
       const refund = found(
         (
           await c.query<{ entryId: string; paidOn: string; reversed: boolean }>(

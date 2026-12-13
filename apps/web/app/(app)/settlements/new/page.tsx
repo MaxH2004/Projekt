@@ -1,6 +1,5 @@
-import { ERROR_CODES, SETTLEMENT_KEYS, type ErrorCode, type SettlementDraft, type SettlementResult } from "@hv/contracts";
+import { CO2_BUILDING_TYPES, CO2_RESTRICTIONS, ERROR_CODES, HEATING_BASE_PRORATIONS, METER_KINDS, SETTLEMENT_KEYS, type ErrorCode, type SettlementDraft, type SettlementResult } from "@hv/contracts";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Field } from "../../../../components/field";
 import { Form } from "../../../../components/form";
 import { api, ApiFailure, apiGet } from "../../../../lib/api";
@@ -12,9 +11,16 @@ import { finalizeSettlement } from "../../../actions/settlement";
 
 export default async function NewSettlementPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
-  const period = periodFromQuery(params);
-  if (!period) notFound();
   const { locale, t } = await getTranslate();
+  const period = periodFromQuery(params);
+  if (!period) {
+    return (
+      <section className="card">
+        <p className="form-error">{t("error.validation_failed")}</p>
+        <Link href="/settlements">{t("settlements.back")}</Link>
+      </section>
+    );
+  }
   const money = (cents: number) => formatMoney(cents, locale);
 
   let draft: SettlementDraft;
@@ -24,9 +30,10 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
     );
   } catch (err) {
     if (err instanceof ApiFailure && err.code !== "unauthenticated") {
+      const safeCode: ErrorCode = (ERROR_CODES as readonly string[]).includes(err.code) ? err.code : "conflict";
       return (
         <section className="card">
-          <p className="form-error">{t(`error.${err.code}`)}</p>
+          <p className="form-error">{t(`error.${safeCode}`)}</p>
           <Link href="/settlements">{t("settlements.back")}</Link>
         </section>
       );
@@ -60,7 +67,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
         {property?.name} · {formatDate(draft.from, locale)} – {formatDate(draft.to, locale)}
       </h1>
 
-      {draft.costs.length === 0 || draft.tenancies.length === 0 ? (
+      {(draft.costs.length === 0 && draft.excluded.length === 0) || draft.tenancies.length === 0 ? (
         <section className="card callout">
           <p>{t("settlements.nothing")}</p>
         </section>
@@ -86,6 +93,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                   <th className="num">{t("field.amount")}</th>
                   <th>{t("field.allocationKey")}</th>
                   <th>{t("settlements.directUnit")}</th>
+                  <th>{t("settlements.meterKind")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -117,15 +125,115 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                         ))}
                       </select>
                     </td>
+                    <td>
+                      <select
+                        name={`meter_${c.category}`}
+                        defaultValue={(params[`meter_${c.category}`] as string | undefined) ?? ""}
+                        aria-label={t("settlements.meterKind")}
+                        aria-invalid={invalid.has(`keys.${c.category}.meterKind`) || undefined}
+                      >
+                        <option value="">{t("settlements.meterKindAuto")}</option>
+                        {METER_KINDS.map((mk) => (
+                          <option key={mk} value={mk}>
+                            {t(`meter.kind.${mk}`)}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
           {draft.excluded.length > 0 ? (
-            <p className="muted">
-              {t("settlements.heatingExcluded", { amount: money(draft.excluded.reduce((s, c) => s + c.amountCents, 0)) })}
-            </p>
+            <div className="tax-block">
+              <h3>{t("settlements.heatingTitle")}</h3>
+              <p className="muted">
+                {t("settlements.heatingExcluded", { amount: money(draft.excluded.reduce((s, c) => s + c.amountCents, 0)) })}
+              </p>
+              <label className="field">
+                <span>
+                  <input type="checkbox" name="includeHeating" value="1" defaultChecked={params.includeHeating === "1"} />{" "}
+                  {t("settlements.heatingInclude")}
+                </span>
+              </label>
+              <div className="form inline">
+                <Field label={t("settlements.heatingShare")}>
+                  <input
+                    name="heatingShare"
+                    type="number"
+                    min={50}
+                    max={70}
+                    defaultValue={(params.heatingShare as string | undefined) ?? "70"}
+                    className="narrow-input"
+                  />
+                </Field>
+                <Field label={t("settlements.hotWaterShare")}>
+                  <input
+                    name="hotWaterShare"
+                    type="number"
+                    min={50}
+                    max={70}
+                    defaultValue={(params.hotWaterShare as string | undefined) ?? ""}
+                    placeholder="70"
+                    className="narrow-input"
+                  />
+                </Field>
+                <Field label={t("settlements.heatingBaseProration")}>
+                  <select name="heatingBaseProration" defaultValue={(params.heatingBaseProration as string | undefined) ?? "calendar_days"}>
+                    {HEATING_BASE_PRORATIONS.map((m) => (
+                      <option key={m} value={m}>
+                        {t(`settlements.heatingBaseProration.${m}`)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t("settlements.co2Cost")}>
+                  <input name="co2Cost" inputMode="decimal" defaultValue={(params.co2Cost as string | undefined) ?? ""} placeholder="0,00" />
+                </Field>
+                <Field label={t("settlements.co2Kg")}>
+                  <input name="co2Kg" inputMode="decimal" defaultValue={(params.co2Kg as string | undefined) ?? ""} placeholder="0" />
+                </Field>
+                <Field label={t("settlements.co2BuildingType")}>
+                  <select name="co2BuildingType" defaultValue={(params.co2BuildingType as string | undefined) ?? "residential"}>
+                    {CO2_BUILDING_TYPES.map((bt) => (
+                      <option key={bt} value={bt}>
+                        {t(`settlements.co2BuildingType.${bt}`)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t("settlements.co2Restriction")}>
+                  <select name="co2Restriction" defaultValue={(params.co2Restriction as string | undefined) ?? "none"}>
+                    {CO2_RESTRICTIONS.map((r) => (
+                      <option key={r} value={r}>
+                        {t(`settlements.co2Restriction.${r}`)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              </div>
+              {draft.excluded.some((e) => e.category === "combined_heating_hot_water") ? (
+                <div className="form inline">
+                  <Field label={t("settlements.combinedMethod")}>
+                    <select name="combinedMethod" defaultValue={(params.combinedMethod as string | undefined) ?? "heat_meter"}>
+                      <option value="heat_meter">{t("settlements.combinedMethod.heat_meter")}</option>
+                      <option value="volume_formula">{t("settlements.combinedMethod.volume_formula")}</option>
+                      <option value="area_formula">{t("settlements.combinedMethod.area_formula")}</option>
+                    </select>
+                  </Field>
+                  <Field label={t("settlements.totalHeatKwh")}>
+                    <input name="totalHeatKwh" type="number" min={1} defaultValue={(params.totalHeatKwh as string | undefined) ?? ""} />
+                  </Field>
+                  <Field label={t("settlements.hotWaterHeatKwh")}>
+                    <input name="hotWaterHeatKwh" type="number" min={0} defaultValue={(params.hotWaterHeatKwh as string | undefined) ?? ""} />
+                  </Field>
+                  <Field label={t("settlements.hotWaterVolumeM3")}>
+                    <input name="hotWaterVolumeM3" inputMode="decimal" defaultValue={(params.hotWaterVolumeM3 as string | undefined) ?? ""} />
+                  </Field>
+                </div>
+              ) : null}
+            </div>
           ) : null}
         </section>
 
@@ -154,6 +262,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                 <th>{t("field.tenancy")}</th>
                 <th className="num">{t("settlements.days", { periodDays: draft.periodDays })}</th>
                 <th className="num">{t("settlements.advancesPaid")}</th>
+                {draft.excluded.length > 0 ? <th className="num">{t("settlements.heatingAdvancesPaid")}</th> : null}
                 <th className="num">{t("settlements.persons")}</th>
               </tr>
             </thead>
@@ -163,6 +272,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                   <td>{portfolio.tenancyLabel(tn.id)}</td>
                   <td className="num">{tn.days}</td>
                   <td className="num">{money(tn.advancesPaidCents)}</td>
+                  {draft.excluded.length > 0 ? <td className="num">{money(tn.heatingAdvancesPaidCents)}</td> : null}
                   <td className="num">
                     <input
                       name={`persons_${tn.id}`}
@@ -225,7 +335,10 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                     <td>
                       {portfolio.tenancyLabel(s.tenancyId)}
                       <div className="muted small">
-                        {s.lines.map((l) => `${t(`category.${l.category}`)} ${money(l.shareCents)}`).join(" · ")}
+                        {[
+                          ...s.lines.map((l) => `${t(`category.${l.category}`)} ${money(l.shareCents)}`),
+                          ...(s.heating ? [`${t("settlements.heatingShort")} ${money(s.heating.totalCents)}`] : []),
+                        ].join(" · ")}
                       </div>
                     </td>
                     <td className="num">{money(s.totalCents)}</td>

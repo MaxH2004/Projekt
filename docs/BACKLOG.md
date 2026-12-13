@@ -14,12 +14,12 @@ Last full review: 2026-11-18 (second pass the same day).
 | Area | Done | Open |
 | --- | --- | --- |
 | Master data | API and interface for owners, properties (linked to owners), buildings, units with area history, rooms and co-ownership shares, persons, tenancies with rent changes (separating corrections from non-retroactive increases per L4), graduated steps (§ 557a BGB), indexed rent baseline and adjustment (§ 557b BGB), end and deletion, deposit (amount, where held, § 551 BGB 3× cap warning, deposit interest booked to 355000 per T5/L7), occupants over time, meters with plausible readings and meter replacement chains | — |
-| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053 with batch booking splits and CSV with configurable column mapping) with suggested tenancies and booking as payment · bank reconciliation view comparing ledger account 180000 against imported statements · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Loan repayments split into interest and principal (no loan accounts in the chart yet) · payment reminder by e-mail |
-| Receipts | Port for document extraction · file storage (local disk or S3-compatible object storage) · receipt inbox for unassigned receipts uploaded ahead of time and attached once to an expense · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable once attached | Upload by app or e-mail forwarding · extraction with user confirmation · invoice tables |
-| Settlements | Engine core for operating costs (including mid-period area/occupant changes and interim consumption), HeizkostenV (§§ 7, 8, 9, 12), CO2KostAufG 10-step residential split (§§ 5, 6, 9), and correction diffs with hand-calculated fixtures · settlement per property from expenses (by payment date or service period), tenancies, paid advances and metered consumption (across meter replacements), with preview, heating/CO2 preview, final storage with rule set, correction statements, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Sending · lawyer/manager review of fixtures · degree-day weighting (`Gradtagszahlen`) and commercial CO2 split (section 3) |
+| Finance | Ledger with immutable balanced entries and reversal · chart of accounts · API for monthly rent charges, payments with allocation to charges, reversal, open items and balance per tenancy, with posting rules for rent payments · bank statement import (camt.053 with batch booking splits and CSV with configurable column mapping) with suggested tenancies and booking as payment · bank reconciliation view comparing ledger account 180000 against imported statements · expenses split over accounts and properties with BetrKV category, from the bank or private money, booking outgoing transactions · loan repayments split into deductible interest (730000) and non-deductible principal (350000), manual or from outgoing bank transactions · income and expenses per property · tenant credit applied to later charges and paid back · settlement credits paid out · other bank bookings to any account (deposit, refund, private transfer) · interface for all of it, with expenses split over lines and payments assigned to chosen charges | Payment reminder by e-mail |
+| Receipts | Port for document extraction (`POST /documents/:id/extract`) with user confirmation UI · file storage (local disk or S3-compatible object storage) · receipt inbox for unassigned receipts uploaded ahead of time and attached once to an expense · receipts uploaded in the web interface, attached to an expense when recording it or later, downloadable, never deletable once attached | Upload by app or e-mail forwarding · external OCR provider connection (section 5) |
+| Settlements | Engine core for operating costs (including mid-period area/occupant changes and interim consumption), HeizkostenV (§§ 7, 8, 9, 9b VDI 2067 degree-days, 12), CO2KostAufG residential 10-step & non-residential 50/50 split (§§ 5, 6, 8, 9), and correction diffs with hand-calculated fixtures · settlement per property from expenses (by payment date or service period), tenancies, paid advances and metered consumption (across meter replacements), with preview, combined BetrKV + HeizkostenV + CO2KostAufG finalization, correction statements, balance charges, credits paid out, cancellation, interface and statement as a printable HTML page or binary PDF 1.4 download | Sending · lawyer/manager review of fixtures |
 | Documents and deadlines | Deadlines overview: settlements missing for the last two calendar years, tenancy ends and rent changes of the next six months · documents per property and tenancy (contract, correspondence, other) with upload, download and deletion · template system with payment reminder and operating cost statement in three languages as HTML and binary PDF 1.4 · payment reminder for the overdue items of a tenancy as a printable page or PDF download · sender and bank details of the organization on letters | Templates for rental contract, rent increase, index adjustment, handover record (need a lawyer) · reminders for index adjustment, maintenance, smoke detectors (need data that is not recorded) · reminders by e-mail |
-| Tax | Chart of accounts maps to the lines of the § 21 EStG statement · Anlage V export (JSON and CSV) with turn-of-year ±10 day rule (T2) and unrefunded tenant credit rule (T4 Proposal C) · § 35a EStG labour cost recording on expense lines, split in operating cost statements and separate annual report | Tax adviser review of the rules in `review-tax-adviser.md` (section 8) · depreciation entry (622100) |
-| Account and subscription | Registration, login, sessions, two-factor authentication with recovery codes, login lock, password and e-mail change, with interface · port for subscription billing | See section 2 · plans and prices · deleting an account and its data (retention duties for bookkeeping records need a decision) · importing an export |
+| Tax | Chart of accounts maps to the lines of the § 21 EStG statement · Anlage V export (JSON and CSV) with turn-of-year ±10 day rule (T2) and unrefunded tenant credit rule (T4 Proposal C) · non-cash building depreciation entry (AfA, 622100) with reversal · § 35a EStG labour cost recording on expense lines, split in operating cost statements and separate annual report | Tax adviser review of the rules in `review-tax-adviser.md` (section 8) |
+| Account and subscription | Registration, login, sessions, OAuth 2.0 / OIDC quick login (Google, Apple, Microsoft with PKCE and JWKS verification), two-factor authentication with recovery codes, login lock, password and e-mail change, with interface · port for subscription billing | See section 2 · OAuth provider credentials (`OAUTH_*`) in staging/production · plans and prices · deleting an account and its data (retention duties for bookkeeping records need a decision) · importing an export |
 
 ## 2. Account and security
 
@@ -46,9 +46,9 @@ sessions deleted at login and by `deleteExpiredSessions`.
   but cannot load code from or send data to other hosts.
 - CSRF protection: `SameSite=Lax` cookies plus the origin check of Next.js
   server actions; the API itself has no CSRF token.
-- The data export reads each table with its own snapshot; changes during an
-  export can make it slightly inconsistent. Uploaded files are listed, not
-  included.
+- The data export runs in a single `REPEATABLE READ READ ONLY` snapshot
+  transaction so all exported tables are mutually consistent. Uploaded files
+  are listed, not included.
 - The audit log covers the financial tables and the organization's bank
   details, not master data such as properties, units and persons. It keeps
   every entry forever; retention and export are not decided.
@@ -67,17 +67,14 @@ Settlement engine, details in `docs/domain-rules/operating-costs.md` and
 - Persons key: how a vacant unit counts must be passed in; no legal default.
 - Cable fees after 2024-06-30 are not blocked by the engine.
 - Raising advance payments (§ 560 BGB) is only a suggestion value.
-- Heating base cost on mid-period tenant change uses calendar days; degree-day
-  tables (`Gradtagszahlen`, VDI 2067 / § 9b HeizkostenV) and commercial
-  non-residential CO2 splits (§ 8 CO2KostAufG) are not yet implemented.
 
 Settlement in the application, details in `docs/domain-rules/operating-costs.md`:
 
 - Costs count by payment date by default, or by optional expense line service
   period when `costBasis = "service_period"` is chosen.
-- Heating and hot water costs can be previewed under HeizkostenV + CO2KostAufG
-  via `POST /settlements/heating-preview`; finalizing combined BetrKV +
-  HeizkostenV statements into one tenant letter is not wired yet.
+- Heating and hot water costs can be previewed via `POST /settlements/heating-preview`
+  or combined directly into finalized BetrKV + HeizkostenV + CO2KostAufG settlements
+  (including correction statements and combined HTML/PDF tenant letters).
 - A property is one settlement unit; costs cannot be split between buildings.
 - A final settlement can be cancelled while unpaid or superseded by a
   correction statement (`POST /settlements/:id/correct`) that calculates and
@@ -90,8 +87,9 @@ Deadlines:
 
 Payment reminders:
 
-- Reminders are not recorded: there is no history of which items were
-  reminded when, and no dunning levels or fees.
+- Reminders are recorded per tenancy with dunning levels (1: friendly reminder,
+  2: 1st formal notice, 3: 2nd / final notice), optional dunning fees, and
+  historical HTML/PDF re-rendering of the reminded items.
 - "Overdue" means due before today. The due date is the third working day
   (§ 556b BGB, see rent-due-date.md); whether a transfer started on that day
   counts as on time is not modelled.
@@ -211,11 +209,11 @@ local disk and on S3-compatible object storage.)
 - The interface reaches the API server side only (`API_URL`); in production
   both must run behind one HTTPS origin, which is not set up.
 - The worker runs periodic jobs (current month's rent charges, expired
-  sessions, due dates, chart sync) every hour and polls a PostgreSQL-backed
+  sessions and OAuth states, due dates, chart sync) every hour and polls a PostgreSQL-backed
   event job queue (`job_queue` via `FOR UPDATE SKIP LOCKED`, ADR 0006) for
-  asynchronous tenant tasks with retries and stale-lock reclamation. Charges
-  are created automatically for the current month for every organization; there
-  is no setting to switch that off.
+  asynchronous tenant tasks with retries and stale-lock reclamation. Automatic
+  monthly charge generation can be toggled per organization (`auto_generate_charges`)
+  on the account page.
 - File storage: local directory or S3-compatible object storage (tested
   against SeaweedFS and Scaleway). Objects are not encrypted by
   the application (only whatever the provider does at rest). No virus scan of uploads (only PDF, JPEG, PNG and WebP are accepted, by
@@ -225,8 +223,7 @@ local disk and on S3-compatible object storage.)
   Playwright is installed there globally, not as a dependency of the
   repository.
 - OpenAPI 3.1 description is served at `GET /openapi.json` with request
-  schemas from `@hv/contracts` and route parity checked in tests; response body
-  schemas are not yet generated.
+  schemas from `@hv/contracts`, core response schemas, and route parity checked in tests.
 - Staging runs on Scaleway (Paris): managed PostgreSQL 17, Object Storage,
   one instance with Ubuntu 26.04, under an sslip.io name behind the shared
   login; first started with `sha-751f177` (ADR 0005). `setup-server.sh` was

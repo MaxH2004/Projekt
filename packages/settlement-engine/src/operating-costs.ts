@@ -1,6 +1,6 @@
 import { allocate } from "./allocation.js";
 import { splitByOccupancy } from "./occupancy.js";
-import { addMonths, daysInclusive, overlapDays, toDayNumber, type IsoDate, type Period } from "./period.js";
+import { addMonths, daysInclusive, overlapDays, settlementDeadline, toDayNumber, type IsoDate, type Period } from "./period.js";
 import { resolveRuleSet } from "./rules/index.js";
 
 /**
@@ -256,7 +256,7 @@ export function settleOperatingCosts(input: OperatingCostInput): OperatingCostRe
   return {
     ruleSetId: resolveRuleSet("DE", period.from).id,
     periodDays,
-    deadline: addMonths(period.to, 12),
+    deadline: settlementDeadline(period.to),
     statements,
     landlord: { lines: landlordLines, totalCents: landlordLines.reduce((sum, line) => sum + line.shareCents, 0n) },
   };

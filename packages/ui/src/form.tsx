@@ -14,12 +14,14 @@ export function Form({
   children,
   className,
   success,
+  resetOnSuccess = true,
 }: {
   action: FormAction;
   submit: string;
   children: ReactNode;
   className?: string;
   success?: string;
+  resetOnSuccess?: boolean;
 }) {
   const [state, dispatch] = useActionState(action, {});
   const [pending, startTransition] = useTransition();
@@ -31,7 +33,8 @@ export function Form({
     const invalid = new Set(state.error?.fields ?? []);
     for (const element of Array.from(form.elements)) {
       const el = element as HTMLElement & { name?: string };
-      const names = [el.name, el.dataset.field].filter(Boolean) as string[];
+      const fieldTokens = el.dataset.field ? el.dataset.field.split(/\s+/) : [];
+      const names = [el.name, ...fieldTokens].filter(Boolean) as string[];
       if (names.length === 0) continue;
       if (names.some((n) => invalid.has(n))) el.setAttribute("aria-invalid", "true");
       else el.removeAttribute("aria-invalid");
@@ -39,8 +42,8 @@ export function Form({
   }, [state.error]);
 
   useEffect(() => {
-    if (state.done) ref.current?.reset();
-  }, [state.done]);
+    if (resetOnSuccess && state.done) ref.current?.reset();
+  }, [resetOnSuccess, state.done]);
 
   return (
     <form

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { addMonths, settleOperatingCosts, type CostItem, type OperatingCostInput } from "./index.js";
+import { addMonths, settleOperatingCosts, settlementDeadline, type CostItem, type OperatingCostInput } from "./index.js";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 
@@ -217,5 +217,14 @@ describe("addMonths", () => {
     expect(addMonths("2025-01-31", 1)).toBe("2025-02-28");
     expect(addMonths("2025-11-30", 3)).toBe("2026-02-28");
     expect(() => addMonths("2025-02-30", 1)).toThrow(RangeError);
+  });
+});
+
+describe("settlementDeadline", () => {
+  it("ends on the last day of the 12th month across leap years (§ 556 Abs. 3 Satz 2 BGB)", () => {
+    expect(settlementDeadline("2023-02-28")).toBe("2024-02-29");
+    expect(settlementDeadline("2024-02-29")).toBe("2025-02-28");
+    expect(settlementDeadline("2024-12-31")).toBe("2025-12-31");
+    expect(settlementDeadline("2025-06-15")).toBe("2026-06-15");
   });
 });

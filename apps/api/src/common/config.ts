@@ -1,5 +1,29 @@
 import type { FileStorageSettings } from "@hv/integrations";
 
+export interface OAuthGoogleConfig {
+  readonly clientId: string;
+  readonly clientSecret: string;
+}
+
+export interface OAuthAppleConfig {
+  readonly clientId: string;
+  readonly teamId: string;
+  readonly keyId: string;
+  readonly privateKey: string;
+}
+
+export interface OAuthMicrosoftConfig {
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly tenant: string;
+}
+
+export interface OAuthConfig {
+  readonly google?: OAuthGoogleConfig;
+  readonly apple?: OAuthAppleConfig;
+  readonly microsoft?: OAuthMicrosoftConfig;
+}
+
 export interface AppConfig {
   readonly databaseUrl: string;
   /** Base64 of 32 random bytes; encrypts TOTP secrets at rest. */
@@ -10,6 +34,10 @@ export interface AppConfig {
   readonly totpIssuer: string;
   /** Where uploaded files go: none, local (FILE_STORAGE_DIR), fake (tests), s3 (S3_* settings). */
   readonly fileStorage: FileStorageSettings;
+  /** Receipt/invoice OCR provider: none, fake (tests/dev), external. */
+  readonly documentExtractionProvider?: string;
+  /** Configured OAuth 2.0 / OIDC quick-login providers (Google, Apple, Microsoft). */
+  readonly oauth?: OAuthConfig;
 }
 
 export const APP_CONFIG = Symbol("APP_CONFIG");
@@ -20,6 +48,27 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (!value) throw new Error(`${name} is not set`);
     return value;
   };
+  const google =
+    env.OAUTH_GOOGLE_CLIENT_ID && env.OAUTH_GOOGLE_CLIENT_SECRET
+      ? { clientId: env.OAUTH_GOOGLE_CLIENT_ID, clientSecret: env.OAUTH_GOOGLE_CLIENT_SECRET }
+      : undefined;
+  const apple =
+    env.OAUTH_APPLE_CLIENT_ID && env.OAUTH_APPLE_TEAM_ID && env.OAUTH_APPLE_KEY_ID && env.OAUTH_APPLE_PRIVATE_KEY
+      ? {
+          clientId: env.OAUTH_APPLE_CLIENT_ID,
+          teamId: env.OAUTH_APPLE_TEAM_ID,
+          keyId: env.OAUTH_APPLE_KEY_ID,
+          privateKey: env.OAUTH_APPLE_PRIVATE_KEY.replace(/\\n/g, "\n"),
+        }
+      : undefined;
+  const microsoft =
+    env.OAUTH_MICROSOFT_CLIENT_ID && env.OAUTH_MICROSOFT_CLIENT_SECRET
+      ? {
+          clientId: env.OAUTH_MICROSOFT_CLIENT_ID,
+          clientSecret: env.OAUTH_MICROSOFT_CLIENT_SECRET,
+          tenant: env.OAUTH_MICROSOFT_TENANT ?? "common",
+        }
+      : undefined;
   return {
     databaseUrl: required("DATABASE_URL"),
     authSecretKey: required("AUTH_SECRET_KEY"),
@@ -37,5 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         forcePathStyle: env.S3_FORCE_PATH_STYLE === "true",
       },
     },
+    documentExtractionProvider: env.DOCUMENT_EXTRACTION_PROVIDER ?? "none",
+    oauth: { google, apple, microsoft },
   };
 }

@@ -1,5 +1,17 @@
 import { Injectable } from "@nestjs/common";
-import { CHARGE_KINDS, type ChargeKind, type Payment, type RentCharge, type RentComponentKind, type TenancyBalance, type UnitUsage } from "@hv/contracts";
+import {
+  CHARGE_KINDS,
+  type ChargeKind,
+  type DunningLevel,
+  type Payment,
+  type PaymentReminderInput,
+  type PaymentReminderItem,
+  type PaymentReminderRecord,
+  type RentCharge,
+  type RentComponentKind,
+  type TenancyBalance,
+  type UnitUsage,
+} from "@hv/contracts";
 import { generateRentCharges, postJournalEntry, reverseJournalEntry, type JournalLineInput } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
@@ -151,8 +163,8 @@ export class FinanceService {
       const locked = (await c.query<{ reversed: boolean }>("SELECT reversal_entry_id IS NOT NULL AS reversed FROM payment WHERE id = $1 FOR UPDATE", [id])).rows[0]!;
       if (locked.reversed) throw new ApiError("conflict");
       if (bookingDate < payment.receivedOn) throw new ApiError("validation_failed", ["bookingDate"]);
-      // Lock the covered charges as recordPayment does, so both see the same open amounts.
-      await c.query("SELECT 1 FROM rent_charge WHERE id IN (SELECT charge_id FROM payment_allocation WHERE payment_id = $1) FOR UPDATE", [id]);
+      // Lock the covered charges in canonical ID order as recordPayment does, so both see the same open amounts.
+      await c.query("SELECT 1 FROM rent_charge WHERE id IN (SELECT charge_id FROM payment_allocation WHERE payment_id = $1) ORDER BY id FOR UPDATE", [id]);
       // Credit of this payment applied later was booked separately; those entries are reversed too.
       const applications = (
         await c.query<{ entryId: string; bookingDate: string }>(
@@ -234,6 +246,110 @@ export class FinanceService {
       unallocatedCents: Number(row.unallocatedCents),
       allocations: row.allocations.map((a) => ({ chargeId: a.chargeId, amountCents: Number(a.amountCents) })),
     }));
+  }
+
+  /** Lists recorded payment reminders for a tenancy (newest first). */
+  listReminders(tenantId: string, tenancyId: string): Promise<PaymentReminderRecord[]> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM tenancy WHERE id = $1", [tenancyId])).rows[0]);
+      const rows = (
+        await c.query<{
+          id: string;
+          tenancyId: string;
+          level: DunningLevel;
+          issuedOn: string;
+          payUntil: string;
+          feeCents: string;
+          totalOpenCents: string;
+          items: PaymentReminderItem[];
+          note: string | null;
+          createdAt: string;
+        }>(
+          `SELECT id, tenancy_id AS "tenancyId", level, issued_on::text AS "issuedOn", pay_until::text AS "payUntil",
+                  fee_cents::text AS "feeCents", total_open_cents::text AS "totalOpenCents", items, note,
+                  created_at::text AS "createdAt"
+           FROM payment_reminder WHERE tenancy_id = $1 ORDER BY issued_on DESC, created_at DESC`,
+          [tenancyId],
+        )
+      ).rows;
+      return rows.map((r) => ({ ...r, feeCents: Number(r.feeCents), totalOpenCents: Number(r.totalOpenCents) }));
+    });
+  }
+
+  /** Gets a single recorded payment reminder snapshot. */
+  getReminder(tenantId: string, id: string): Promise<PaymentReminderRecord> {
+    return this.db.run(tenantId, async (c) => {
+      const r = found(
+        (
+          await c.query<{
+            id: string;
+            tenancyId: string;
+            level: DunningLevel;
+            issuedOn: string;
+            payUntil: string;
+            feeCents: string;
+            totalOpenCents: string;
+            items: PaymentReminderItem[];
+            note: string | null;
+            createdAt: string;
+          }>(
+            `SELECT id, tenancy_id AS "tenancyId", level, issued_on::text AS "issuedOn", pay_until::text AS "payUntil",
+                    fee_cents::text AS "feeCents", total_open_cents::text AS "totalOpenCents", items, note,
+                    created_at::text AS "createdAt"
+             FROM payment_reminder WHERE id = $1`,
+            [id],
+          )
+        ).rows[0],
+      );
+      return { ...r, feeCents: Number(r.feeCents), totalOpenCents: Number(r.totalOpenCents) };
+    });
+  }
+
+  /** Snapshots overdue open charges of a tenancy and records a payment reminder (level 1..3). */
+  recordReminder(tenantId: string, tenancyId: string, input: PaymentReminderInput): Promise<PaymentReminderRecord> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM tenancy WHERE id = $1", [tenancyId])).rows[0]);
+      const overdue = (await this.readCharges(c, "c.tenancy_id = $1 AND c.cancelled_at IS NULL AND c.due_date < $2::date", [tenancyId, input.issuedOn])).filter(
+        (ch) => ch.openCents > 0,
+      );
+      if (overdue.length === 0) throw new ApiError("conflict");
+      const items: PaymentReminderItem[] = overdue.map((ch) => ({
+        chargeId: ch.id,
+        dueDate: ch.dueDate,
+        kind: ch.kind,
+        month: ch.month,
+        amountCents: ch.openCents,
+      }));
+      const totalOpenCents = items.reduce((sum, item) => sum + item.amountCents, 0);
+      const inserted = (
+        await c.query<{ id: string; createdAt: string }>(
+          `INSERT INTO payment_reminder (tenant_id, tenancy_id, level, issued_on, pay_until, fee_cents, total_open_cents, items, note)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+           RETURNING id, created_at::text AS "createdAt"`,
+          [tenantId, tenancyId, input.level, input.issuedOn, input.payUntil, input.feeCents, totalOpenCents, JSON.stringify(items), input.note ?? null],
+        )
+      ).rows[0]!;
+      return {
+        id: inserted.id,
+        tenancyId,
+        level: input.level,
+        issuedOn: input.issuedOn,
+        payUntil: input.payUntil,
+        feeCents: input.feeCents,
+        totalOpenCents,
+        items,
+        note: input.note ?? null,
+        createdAt: inserted.createdAt,
+      };
+    });
+  }
+
+  /** Deletes a recorded payment reminder. */
+  deleteReminder(tenantId: string, id: string): Promise<void> {
+    return this.db.run(tenantId, async (c) => {
+      const res = await c.query("DELETE FROM payment_reminder WHERE id = $1", [id]);
+      if (res.rowCount === 0) throw new ApiError("not_found");
+    });
   }
 }
 

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { diffSettlements, separateCombinedHeat, settleHeatingCosts, splitCo2Costs, type Co2Restriction } from "./index.js";
+import { degreeDayWeight, diffSettlements, separateCombinedHeat, settleHeatingCosts, splitByDegreeDays, splitCo2Costs, VDI_2067_MONTHLY_THIRD_PROMILLE, type Co2Restriction } from "./index.js";
 
 const FIXTURES = new URL("../fixtures/", import.meta.url);
 const readFixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(name, FIXTURES), "utf8")) as T;
@@ -214,5 +214,106 @@ describe("correction statement diff", () => {
       ],
       landlordDeltaCents: 1000n,
     });
+  });
+
+  it("rejects small negative CO2 grams even under sub-year annualization", () => {
+    expect(() =>
+      settleHeatingCosts({
+        period: { from: "2026-01-01", to: "2026-11-30" },
+        units: [{ id: "U1", areaCentiSqm: 5000n }],
+        occupancies: [{ id: "T1", unitId: "U1", from: "2026-01-01", to: "2026-11-30", advancesPaidCents: 0n }],
+        heatingCostCents: 100000n,
+        heatingConsumptionSharePercent: 70,
+        heatingConsumptionByUnit: { U1: 1000n },
+        co2: { co2CostCents: 1000n, totalCo2Grams: -1n },
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it("matches hand-calculated VDI 2067 degree-days tenant change fixture (§ 9b HeizkostenV)", () => {
+    const fixture = readFixture<{
+      reviewed: boolean;
+      input: {
+        period: { from: string; to: string };
+        units: { id: string; areaCentiSqm: number }[];
+        occupancies: { id: string; unitId: string; from: string; to: string | null; advancesPaidCents: number }[];
+        heatingCostCents: number;
+        heatingConsumptionSharePercent: number;
+        heatingBaseProration: "degree_days";
+        heatingConsumptionByOccupancy: Record<string, number>;
+      };
+      expected: {
+        statements: Record<string, { heatingBaseCents: number; heatingConsumptionCents: number; totalCents: number; balanceCents: number }>;
+        landlordTotalCents: number;
+      };
+    }>("heating-002-degree-days-tenant-change.json");
+
+    expect(fixture.reviewed).toBe(false);
+    expect(VDI_2067_MONTHLY_THIRD_PROMILLE.reduce((a, b) => a + b, 0)).toBe(3000);
+
+    const res = settleHeatingCosts({
+      period: fixture.input.period,
+      units: fixture.input.units.map((u) => ({ id: u.id, areaCentiSqm: BigInt(u.areaCentiSqm) })),
+      occupancies: fixture.input.occupancies.map((o) => ({ ...o, advancesPaidCents: BigInt(o.advancesPaidCents) })),
+      heatingCostCents: BigInt(fixture.input.heatingCostCents),
+      heatingConsumptionSharePercent: fixture.input.heatingConsumptionSharePercent,
+      heatingBaseProration: fixture.input.heatingBaseProration,
+      heatingConsumptionByOccupancy: Object.fromEntries(
+        Object.entries(fixture.input.heatingConsumptionByOccupancy).map(([k, v]) => [k, BigInt(v)]),
+      ),
+    });
+
+    for (const [id, exp] of Object.entries(fixture.expected.statements)) {
+      const st = res.statements.find((s) => s.occupancyId === id)!;
+      expect(st.heatingBaseCents).toBe(BigInt(exp.heatingBaseCents));
+      expect(st.heatingConsumptionCents).toBe(BigInt(exp.heatingConsumptionCents));
+      expect(st.totalCents).toBe(BigInt(exp.totalCents));
+      expect(st.balanceCents).toBe(BigInt(exp.balanceCents));
+    }
+    expect(res.landlord.totalCents).toBe(BigInt(fixture.expected.landlordTotalCents));
+
+    // Partial-month proration: Jan 1–15 + Jan 16–31 sums exactly to full January weight.
+    const janFirstHalf = degreeDayWeight({ from: "2025-01-01", to: "2025-01-15" });
+    const janSecondHalf = degreeDayWeight({ from: "2025-01-16", to: "2025-01-31" });
+    expect(janFirstHalf + janSecondHalf).toBe(degreeDayWeight({ from: "2025-01-01", to: "2025-01-31" }));
+
+    const split = splitByDegreeDays(3100n, { from: "2025-01-01", to: "2025-01-31" }, [
+      { id: "a", from: "2025-01-01", to: "2025-01-15" },
+      { id: "b", from: "2025-01-16", to: "2025-01-31" },
+    ]);
+    expect(split.shares.map((s) => s.amountCents)).toEqual([1500n, 1600n]);
+    expect(split.vacancy.amountCents).toBe(0n);
+  });
+
+  it("matches hand-calculated non-residential 50/50 CO2 split fixture (§ 8 CO2KostAufG)", () => {
+    const fixture = readFixture<{
+      reviewed: boolean;
+      cases: {
+        name: string;
+        co2CostCents: number;
+        totalCo2Grams: number;
+        totalAreaCentiSqm: number;
+        buildingType: "non_residential";
+        restriction: "none" | "half" | "exempt";
+        expected: { tier: number; landlordPercent: number; tenantPercent: number; landlordShareCents: number; tenantShareCents: number };
+      }[];
+    }>("co2-002-non-residential-50-50.json");
+
+    expect(fixture.reviewed).toBe(false);
+    for (const c of fixture.cases) {
+      const res = splitCo2Costs({
+        co2CostCents: BigInt(c.co2CostCents),
+        totalCo2Grams: BigInt(c.totalCo2Grams),
+        totalAreaCentiSqm: BigInt(c.totalAreaCentiSqm),
+        buildingType: c.buildingType,
+        restriction: c.restriction,
+      });
+      expect(res.tier, c.name).toBe(c.expected.tier);
+      expect(res.buildingType, c.name).toBe("non_residential");
+      expect(res.landlordPercent, c.name).toBe(c.expected.landlordPercent);
+      expect(res.tenantPercent, c.name).toBe(c.expected.tenantPercent);
+      expect(res.landlordShareCents, c.name).toBe(BigInt(c.expected.landlordShareCents));
+      expect(res.tenantShareCents, c.name).toBe(BigInt(c.expected.tenantShareCents));
+    }
   });
 });

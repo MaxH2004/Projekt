@@ -16,14 +16,16 @@ lawyer has checked it.
 | For buildings that do not meet the 1994 thermal insulation ordinance (`WärmeschutzV 1994`), are heated with oil or gas, and have uninsulated exposed heating pipes, **70% consumption / 30% area is mandatory**. | § 7 (1) sentence 2 HeizkostenV | When `pre1994UninsulatedOilGas: true` is passed, `consumptionSharePercent` must be `70`; other ratios are rejected. |
 | Hot water costs are split **50–70% by recorded consumption** and **30–50% by living or usable area**. | § 8 (1) HeizkostenV | Caller passes `hotWaterConsumptionSharePercent` in `[50, 70]`. |
 | Combined heating and hot water systems (`verbundene Anlagen`) separate total fuel/electricity costs into hot water and space heating in proportion to heat energy `Q_WW` and `Q_Heiz = Q_total - Q_WW`. | § 9 (1) & (2) HeizkostenV | Primary: metered heat `Q_WW` and `Q_total` (`method: "heat_meter"`). Fallback when heat metering is unreasonably expensive (§ 9 (2) sentence 2): `Q_WW = 2.5 × V × (t_w - 10)` kWh (`method: "volume_formula"`, `t_w` defaults to 60 °C if not measured). Fallback when neither heat nor volume is metered (§ 9 (2) sentence 4): `Q_WW = 32 kWh/m² × A_wohn` (`method: "area_formula"`). |
+| Tenant change base cost split (`Nutzerwechsel`): space heating base costs are split across occupancies either by calendar days (`zeitanteilig`) or by **VDI 2067 / DIN 4713 degree-days (`Gradtagszahlen`)**, weighting winter months higher (Jan 170, Feb 150, Mar 130, Apr 80, May 40, Jun–Aug 40 total = 40/3 each, Sep 30, Oct 80, Nov 120, Dec 160; sum = 1000 ‰). Hot water base costs always use calendar days. | § 9b (2) HeizkostenV, VDI 2067 Blatt 1 | Caller passes `heatingBaseProration: "calendar_days" \| "degree_days"` (default `"calendar_days"`). Sub-month ranges are prorated by exact calendar days within each month using scaled integer arithmetic. |
 | Tenant reduction rights (`Kürzungsrecht`): 15% if costs were not billed consumption-dependently despite statutory duty; 3% per violation of remote-readability (§ 5 (2)/(3)) or monthly consumption info (§ 6a) duties. | § 12 (1) HeizkostenV | Supported via explicit optional `reductionPercent` (`0`, `3`, `6`, or `15`) per occupancy; any reduction shifts from the tenant's share to the landlord's share. |
 
-## 2. CO₂ cost split for residential buildings (CO2KostAufG)
+## 2. CO₂ cost split for residential and non-residential buildings (CO2KostAufG)
 
 | Rule | Statutory basis | In the engine |
 | --- | --- | --- |
 | Annual specific CO₂ emission of the building = `totalCo2Kg / totalLivingAreaSqm`, rounded commercially (half up) to **one decimal place** (`kg CO₂/m²/a`). | § 5 (1) & (2) CO2KostAufG | Computed in exact scaled integer arithmetic (no floating point). |
-| Residential 10-step tier table (`Stufenmodell`) assigns the landlord share from 0% to 95% and the tenant share from 100% to 5%. | § 6 (1) & Annex (zu §§ 5, 6, 7) CO2KostAufG | Exact lookup table below. |
+| Residential 10-step tier table (`Stufenmodell`) assigns the landlord share from 0% to 95% and the tenant share from 100% to 5%. | § 6 (1) & Annex (zu §§ 5, 6, 7) CO2KostAufG | Exact lookup table below (`buildingType: "residential"`, default). |
+| Non-residential / commercial buildings (`Nichtwohngebäude`, or mixed-use buildings with ≥ 50% non-residential area) use a **flat 50% landlord / 50% tenant** split. | § 8 (1) CO2KostAufG | Caller passes `buildingType: "non_residential"` (`tier: 0`, `landlordPercent: 50`, `tenantPercent: 50`; § 9 restrictions still apply). |
 | Statutory restrictions on energetic renovation (e.g. monument protection, milieu protection) halve the landlord's share (`"half"`) or reduce it to 0% (`"exempt"`). | § 9 CO2KostAufG | Optional `restriction: "none" \| "half" \| "exempt"`. |
 | Landlord's CO₂ cost share is deducted from the allocable heating/hot-water fuel costs before allocating the remaining tenant share. | § 6 (1), § 7 (3) CO2KostAufG | `settleHeatingCosts` deducts `co2.landlordShareCents` into `landlord` and allocates `totalCostCents - co2.landlordShareCents`. |
 
@@ -59,20 +61,14 @@ lawyer has checked it.
 
 ## Open questions for review
 
-1. **Non-residential / mixed-use CO₂ split (§ 8 CO2KostAufG):** Commercial
-   units use a 50/50 split; only the residential 10-step model (§§ 5–7) is
-   implemented for stage 1.
-2. **Degree-day table (`Gradtagszahlen`, VDI 2067 / § 9b HeizkostenV):** Base
-   heating costs across a mid-period tenant change are currently split by
-   calendar days (matching BetrKV); degree-day weighting (`Gradtagszahlen`) is
-   not yet implemented and stays noted in `docs/BACKLOG.md`.
-3. **Self-supplied tenants (§ 6 (2) CO2KostAufG):** Direct tenant reimbursement
+1. **Self-supplied tenants (§ 6 (2), § 8 (2) CO2KostAufG):** Direct tenant reimbursement
    claims for apartment-level gas boilers (Etagenheizung) are not modelled.
-4. **Fuel calorific value conversion (§ 9 (2) HeizkostenV):** The caller
+2. **Fuel calorific value conversion (§ 9 (2) HeizkostenV):** The caller
    supplies total heat energy `Q_total` in kWh; automatic conversion from
    litres of heating oil or m³ of gas via `H_i` is left to the user.
 
-## Sources (retrieved 2026-12-11)
+## Sources (retrieved 2026-12-11 / updated 2026-12-13)
 
-- HeizkostenV §§ 7, 8, 9, 12: https://www.gesetze-im-internet.de/heizkostenv/
-- CO2KostAufG §§ 5, 6, 7, 9 and Annex (Anlage): https://www.gesetze-im-internet.de/co2kostaufg/
+- HeizkostenV §§ 7, 8, 9, 9b, 12: https://www.gesetze-im-internet.de/heizkostenv/
+- CO2KostAufG §§ 5, 6, 7, 8, 9 and Annex (Anlage): https://www.gesetze-im-internet.de/co2kostaufg/
+- VDI 2067 Blatt 1 / DIN 4713 monthly degree-day table (`Gradtagszahlen`, 1000 ‰).

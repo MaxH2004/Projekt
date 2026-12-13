@@ -7,7 +7,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const { t } = await getTranslate();
   return {
     title: t("app.name"),
-    applicationName: "Flataro",
+    applicationName: "UnitWerk",
   };
 }
 

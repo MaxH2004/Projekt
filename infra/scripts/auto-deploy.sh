@@ -62,7 +62,7 @@ check_registry_token() {
   [ -n "$auth" ] || return 0
   token=$(printf '%s' "$auth" | base64 -d 2>/dev/null | cut -d: -f2-)
   [ -n "$token" ] || return 0
-  headers=$(curl -sS -m 15 -o /dev/null -D - -H "Authorization: token $token" https://api.github.com/ 2>/dev/null || true)
+  headers=$(printf 'header = "Authorization: token %s"\n' "$token" | curl -sS -m 15 -o /dev/null -D - --config - https://api.github.com/ 2>/dev/null || true)
   if printf '%s' "$headers" | head -n 1 | grep -q ' 401'; then
     notify_daily token "The registry token on the staging server is no longer valid. Create a new one (read:packages) and run docker login ghcr.io again."
     return 0

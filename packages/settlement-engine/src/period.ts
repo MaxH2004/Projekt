@@ -56,3 +56,18 @@ export function addMonths(date: IsoDate, months: number): IsoDate {
   const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
   return new Date(Date.UTC(year, month, Math.min(d, lastDay))).toISOString().slice(0, 10);
 }
+
+/**
+ * Statutory 12-month settlement deadline (§ 556 Abs. 3 Satz 2 BGB).
+ * Preserves month-end alignment across leap years (e.g. 2023-02-28 -> 2024-02-29).
+ */
+export function settlementDeadline(periodEnd: IsoDate): IsoDate {
+  toDayNumber(periodEnd);
+  const [y, mo, d] = parts(periodEnd);
+  const sourceLastDay = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const targetYear = y + 1;
+  const targetMonth = mo - 1;
+  const targetLastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const day = d === sourceLastDay ? targetLastDay : Math.min(d, targetLastDay);
+  return new Date(Date.UTC(targetYear, targetMonth, day)).toISOString().slice(0, 10);
+}

@@ -7,6 +7,7 @@
  */
 
 export type Co2Restriction = "none" | "half" | "exempt";
+export type Co2BuildingType = "residential" | "non_residential";
 
 export interface Co2Tier {
   readonly tier: number;
@@ -39,12 +40,16 @@ export interface Co2SplitInput {
   readonly totalAreaCentiSqm: bigint;
   /** § 9 CO2KostAufG energetic renovation restrictions (monument/milieu protection). */
   readonly restriction?: Co2Restriction;
+  /** Residential 10-step model (§§ 5–7) or non-residential flat 50/50 split (§ 8 CO2KostAufG). */
+  readonly buildingType?: Co2BuildingType;
 }
 
 export interface Co2SplitResult {
   /** Specific emission rounded half-up to 0.1 kg CO2/m²/a, as integer tenths (e.g. 300 = 30.0). */
   readonly emissionTenthKgPerSqm: number;
+  /** Tier 1–10 for residential buildings; 0 for flat 50/50 non-residential split (§ 8 CO2KostAufG). */
   readonly tier: number;
+  readonly buildingType: Co2BuildingType;
   /** Effective landlord percentage (may be halved to e.g. 47.5% under § 9 CO2KostAufG). */
   readonly landlordPercent: number;
   readonly tenantPercent: number;
@@ -57,11 +62,18 @@ export function splitCo2Costs(input: Co2SplitInput): Co2SplitResult {
   if (input.totalCo2Grams < 0n) throw new RangeError("totalCo2Grams must not be negative");
   if (input.totalAreaCentiSqm <= 0n) throw new RangeError("totalAreaCentiSqm must be positive");
 
+  const buildingType = input.buildingType ?? "residential";
+  if (buildingType !== "residential" && buildingType !== "non_residential") {
+    throw new RangeError(`Invalid CO2 buildingType: ${String(buildingType)}`);
+  }
+
   // (totalCo2Grams / 1000) / (totalAreaCentiSqm / 100) * 10 = totalCo2Grams / totalAreaCentiSqm.
   const emissionTenth = Number((input.totalCo2Grams * 2n + input.totalAreaCentiSqm) / (input.totalAreaCentiSqm * 2n));
   const tier =
-    CO2_RESIDENTIAL_TIERS.find((t) => t.maxExclusiveTenthKgPerSqm === null || emissionTenth < t.maxExclusiveTenthKgPerSqm) ??
-    CO2_RESIDENTIAL_TIERS[CO2_RESIDENTIAL_TIERS.length - 1]!;
+    buildingType === "non_residential"
+      ? { tier: 0, landlordPercent: 50, tenantPercent: 50 }
+      : (CO2_RESIDENTIAL_TIERS.find((t) => t.maxExclusiveTenthKgPerSqm === null || emissionTenth < t.maxExclusiveTenthKgPerSqm) ??
+          CO2_RESIDENTIAL_TIERS[CO2_RESIDENTIAL_TIERS.length - 1]!);
 
   const restriction = input.restriction ?? "none";
   if (restriction !== "none" && restriction !== "half" && restriction !== "exempt") {
@@ -78,6 +90,7 @@ export function splitCo2Costs(input: Co2SplitInput): Co2SplitResult {
   return {
     emissionTenthKgPerSqm: emissionTenth,
     tier: tier.tier,
+    buildingType,
     landlordPercent: landlordBps / 100,
     tenantPercent: (10000 - landlordBps) / 100,
     landlordShareCents,

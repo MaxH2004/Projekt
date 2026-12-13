@@ -204,6 +204,33 @@ describe("Anlage V (§ 21 EStG) report and CSV export", () => {
     // Tenant isolation
     expect((await ok<AnlageVReport>(ben, "GET", "/tax/anlage-v?year=2026")).properties).toEqual([]);
   });
+
+  it("handles T2 turn-of-year charge cancellation in the following year without stranding or double-counting income", async () => {
+    const p = (await ok<{ id: string }>(anna, "POST", "/properties", { name: "T2 Cancel St 9" })).id;
+    const b = (await ok<{ id: string }>(anna, "POST", `/properties/${p}/buildings`, { street: "T2 Cancel St 9", postalCode: "12345", city: "City" })).id;
+    const u = (await ok<{ id: string }>(anna, "POST", `/buildings/${b}/units`, { label: "1", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok<{ id: string }>(anna, "POST", "/persons", { kind: "natural", familyName: "Turn" })).id;
+    const ten = (await ok<{ id: string }>(anna, "POST", "/tenancies", {
+      unitId: u,
+      startDate: "2027-12-01",
+      personIds: [pers],
+      baseRentCents: 50000,
+      operatingCostAdvanceCents: 0,
+    })).id;
+
+    // Generate Jan 2028 charge (due 2028-01-05) and pay it on 2027-12-28 (within ±10d window).
+    await ok(anna, "POST", "/charges/generate", { month: "2028-01" });
+    await ok(anna, "POST", "/payments", { tenancyId: ten, receivedOn: "2027-12-28", amountCents: 50000 });
+
+    // End the tenancy on 2027-12-31, which cancels the 2028-01 charge and releases the 50000 back to unallocated credit.
+    await ok(anna, "POST", `/tenancies/${ten}/end`, { endDate: "2027-12-31" });
+
+    // Cash was received in 2027 and never refunded -> 50000 unallocated_tenant_credit in 2027, 0 in 2028.
+    const r2027 = await ok<AnlageVReport>(anna, "GET", `/tax/anlage-v?year=2027&propertyId=${p}`);
+    const r2028 = await ok<AnlageVReport>(anna, "GET", `/tax/anlage-v?year=2028&propertyId=${p}`);
+    expect(r2027.properties[0]?.incomeCents).toBe(50000);
+    expect(r2028.properties[0]?.incomeCents ?? 0).toBe(0);
+  });
 });
 
 describe("§ 35a EStG labour costs and settlement shares", () => {

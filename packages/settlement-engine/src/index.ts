@@ -1,5 +1,5 @@
 export { allocate } from "./allocation.js";
-export { addMonths, daysInclusive, fromDayNumber, overlapDays, toDayNumber, type IsoDate, type Period } from "./period.js";
+export { addMonths, daysInclusive, fromDayNumber, overlapDays, settlementDeadline, toDayNumber, type IsoDate, type Period } from "./period.js";
 export { splitByOccupancy, type Occupancy, type OccupancySplit } from "./occupancy.js";
 export { resolveRuleSet, type RuleSet } from "./rules/index.js";
 export {
@@ -32,11 +32,17 @@ export {
 export {
   CO2_RESIDENTIAL_TIERS,
   splitCo2Costs,
+  type Co2BuildingType,
   type Co2Restriction,
   type Co2SplitInput,
   type Co2SplitResult,
   type Co2Tier,
 } from "./rules/de/co2-cost-split.js";
+export {
+  VDI_2067_MONTHLY_THIRD_PROMILLE,
+  degreeDayWeight,
+  splitByDegreeDays,
+} from "./rules/de/degree-days.js";
 export {
   diffSettlements,
   type CorrectionLine,

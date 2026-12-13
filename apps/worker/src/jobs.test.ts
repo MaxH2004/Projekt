@@ -76,7 +76,7 @@ describe("session cleanup job", () => {
          ('\\x01', $1, $2, now() - interval '1 minute'), ('\\x02', $1, $2, now() + interval '1 day')`,
       [user, org],
     );
-    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions and 1 ended rate-limit windows deleted");
+    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions, 1 ended rate-limit windows, and 0 expired OAuth states deleted");
     expect((await admin.query("SELECT 1 FROM session")).rowCount).toBe(1);
     expect((await admin.query("SELECT client FROM rate_limit_window")).rows).toEqual([{ client: "192.0.2.2" }]);
   });
@@ -92,7 +92,7 @@ describe("runExclusive", () => {
       await other.query("SELECT pg_advisory_lock($1)", [key]);
       expect(await runExclusive(pool, sessionCleanupJob, new Date())).toBeNull();
       await other.query("SELECT pg_advisory_unlock($1)", [key]);
-      expect(await runExclusive(pool, sessionCleanupJob, new Date())).toMatch(/expired sessions and \d+ ended rate-limit windows deleted/);
+      expect(await runExclusive(pool, sessionCleanupJob, new Date())).toMatch(/expired sessions, \d+ ended rate-limit windows, and \d+ expired OAuth states deleted/);
     } finally {
       other.release();
     }

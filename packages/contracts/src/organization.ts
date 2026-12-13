@@ -33,6 +33,8 @@ export const organizationDetailsSchema = z.object({
   city: optional(200),
   accountHolder: optional(200),
   iban: z.union([z.string().trim().pipe(z.literal("")), ibanSchema]).transform((v) => v || null).nullish(),
+  /** Whether the background worker generates monthly rent charges automatically. */
+  autoGenerateCharges: z.boolean().optional(),
 });
 
 export interface OrganizationDetails {
@@ -43,6 +45,7 @@ export interface OrganizationDetails {
   readonly accountHolder: string | null;
   /** Without spaces. */
   readonly iban: string | null;
+  readonly autoGenerateCharges: boolean;
 }
 
 /** IBAN in groups of four for printing. */
@@ -52,7 +55,7 @@ export function formatIban(iban: string): string {
 
 export const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  before: z.coerce.number().int().min(1).optional(),
+  before: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 /** One change to financial data. */
@@ -79,7 +82,10 @@ export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const documentUploadQuerySchema = z
   .object({
     kind: z.enum(DOCUMENT_KINDS),
-    fileName: z.string().trim().min(1).max(255),
+    fileName: z
+      .string()
+      .transform((v) => v.replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "").trim())
+      .pipe(z.string().min(1).max(255)),
     propertyId: z.uuid().optional(),
     tenancyId: z.uuid().optional(),
     expenseId: z.uuid().optional(),
@@ -112,6 +118,23 @@ export interface DocumentInfo {
   readonly expenseId: string | null;
   /** False for receipts of expenses, which are part of the books. */
   readonly deletable: boolean;
+}
+
+export interface ExtractedField<T> {
+  readonly value: T | null;
+  readonly confidence: number;
+}
+
+export interface DocumentExtractionResult {
+  readonly documentId: string;
+  readonly provider: string;
+  readonly invoiceDate: ExtractedField<string>;
+  readonly invoiceNumber: ExtractedField<string>;
+  readonly supplierName: ExtractedField<string>;
+  readonly totalCents: ExtractedField<number>;
+  readonly servicePeriodFrom: ExtractedField<string>;
+  readonly servicePeriodTo: ExtractedField<string>;
+  readonly costTypeHint: ExtractedField<string>;
 }
 
 export const organizationNameSchema = z.object({ name: z.string().trim().min(1).max(200) });

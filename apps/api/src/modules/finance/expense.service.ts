@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Account, Expense, IncomeStatement, OperatingCostCategoryKey } from "@hv/contracts";
+import type { Account, DepreciationEntry, DepreciationInput, Expense, IncomeStatement, LoanRepaymentEntry, LoanRepaymentInput, OperatingCostCategoryKey } from "@hv/contracts";
 import { postJournalEntry, reverseJournalEntry, type JournalLineInput } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
@@ -207,5 +207,160 @@ export class ExpenseService {
         ...(l.servicePeriodFrom && l.servicePeriodTo ? { servicePeriodFrom: l.servicePeriodFrom, servicePeriodTo: l.servicePeriodTo } : {}),
       })),
     }));
+  }
+
+  /** Lists non-cash building depreciation entries (AfA, account 622100). */
+  listDepreciation(tenantId: string): Promise<DepreciationEntry[]> {
+    return this.db.run(tenantId, async (c) => {
+      const rows = (
+        await c.query<{ id: string; propertyId: string; bookingDate: string; amountCents: string; reversed: boolean }>(
+          `SELECT e.id, l.property_id AS "propertyId", e.booking_date::text AS "bookingDate", l.amount_cents::text AS "amountCents",
+                  EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
+           FROM journal_entry e
+           JOIN journal_line l ON l.entry_id = e.id
+           JOIN account a ON a.id = l.account_id
+           WHERE e.description = $1 AND a.code = $2 AND l.property_id IS NOT NULL
+           ORDER BY e.booking_date DESC, e.created_at DESC`,
+          [ENTRY_DESCRIPTION.depreciation, POSTING_ACCOUNTS.depreciation],
+        )
+      ).rows;
+      return rows.map((r) => ({ ...r, amountCents: Number(r.amountCents) }));
+    });
+  }
+
+  /** Books non-cash building depreciation (AfA): Debit 622100 (property), Credit 218000 (equity offset). */
+  recordDepreciation(tenantId: string, input: DepreciationInput): Promise<DepreciationEntry> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM property WHERE id = $1", [input.propertyId])).rows[0]);
+      const depAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.depreciation])).rows[0]).id;
+      const offsetAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.privateContribution])).rows[0]).id;
+      const amount = BigInt(input.amountCents);
+      const id = await postJournalEntry(c, tenantId, {
+        bookingDate: input.bookingDate,
+        description: ENTRY_DESCRIPTION.depreciation,
+        lines: [
+          { accountId: depAccount, amountCents: amount, propertyId: input.propertyId },
+          { accountId: offsetAccount, amountCents: -amount },
+        ],
+      });
+      return { id, propertyId: input.propertyId, bookingDate: input.bookingDate, amountCents: input.amountCents, reversed: false };
+    });
+  }
+
+  /** Reverses a depreciation journal entry. */
+  reverseDepreciation(tenantId: string, id: string, bookingDate: string): Promise<void> {
+    return this.db.run(tenantId, async (c) => {
+      const entry = found(
+        (
+          await c.query<{ bookingDate: string; reversed: boolean }>(
+            `SELECT booking_date::text AS "bookingDate",
+                    EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
+             FROM journal_entry e WHERE e.id = $1 AND e.description = $2 FOR UPDATE`,
+            [id, ENTRY_DESCRIPTION.depreciation],
+          )
+        ).rows[0],
+      );
+      if (entry.reversed) throw new ApiError("conflict");
+      if (bookingDate < entry.bookingDate) throw new ApiError("validation_failed", ["bookingDate"]);
+      await reverseJournalEntry(c, tenantId, id, { bookingDate, description: ENTRY_DESCRIPTION.depreciationReversal });
+    });
+  }
+
+  /** Lists loan repayment entries split into deductible interest (730000) and non-deductible principal (350000). */
+  listLoanRepayments(tenantId: string): Promise<LoanRepaymentEntry[]> {
+    return this.db.run(tenantId, async (c) => {
+      const rows = (
+        await c.query<{
+          id: string;
+          propertyId: string;
+          paidOn: string;
+          paidFrom: "bank" | "private";
+          interestCents: string;
+          principalCents: string;
+          reversed: boolean;
+        }>(
+          `SELECT e.id,
+                  min(l.property_id::text) FILTER (WHERE l.property_id IS NOT NULL) AS "propertyId",
+                  e.booking_date::text AS "paidOn",
+                  CASE WHEN bool_or(a.code = $2) THEN 'bank' ELSE 'private' END AS "paidFrom",
+                  coalesce(sum(l.amount_cents) FILTER (WHERE a.code = $3), 0)::text AS "interestCents",
+                  coalesce(sum(l.amount_cents) FILTER (WHERE a.code = $4), 0)::text AS "principalCents",
+                  EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
+           FROM journal_entry e
+           JOIN journal_line l ON l.entry_id = e.id
+           JOIN account a ON a.id = l.account_id
+           WHERE e.description = $1
+           GROUP BY e.id, e.booking_date, e.created_at
+           ORDER BY e.booking_date DESC, e.created_at DESC`,
+          [ENTRY_DESCRIPTION.loanRepayment, POSTING_ACCOUNTS.bank, POSTING_ACCOUNTS.loanInterest, POSTING_ACCOUNTS.loanPrincipal],
+        )
+      ).rows;
+      return rows
+        .filter((r) => r.propertyId !== null)
+        .map((r) => {
+          const interestCents = Number(r.interestCents);
+          const principalCents = Number(r.principalCents);
+          return {
+            id: r.id,
+            propertyId: r.propertyId,
+            paidOn: r.paidOn,
+            paidFrom: r.paidFrom,
+            interestCents,
+            principalCents,
+            totalCents: interestCents + principalCents,
+            reversed: r.reversed,
+          };
+        });
+    });
+  }
+
+  /** Books a loan repayment split into deductible interest (730000) and non-deductible principal (350000). */
+  recordLoanRepayment(tenantId: string, input: LoanRepaymentInput): Promise<LoanRepaymentEntry> {
+    return this.db.run(tenantId, async (c) => {
+      found((await c.query("SELECT 1 FROM property WHERE id = $1", [input.propertyId])).rows[0]);
+      const interestAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.loanInterest])).rows[0]).id;
+      const principalAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [POSTING_ACCOUNTS.loanPrincipal])).rows[0]).id;
+      const counterCode = input.paidFrom === "bank" ? POSTING_ACCOUNTS.bank : POSTING_ACCOUNTS.privateContribution;
+      const counterAccount = found((await c.query<{ id: string }>("SELECT id FROM account WHERE code = $1", [counterCode])).rows[0]).id;
+
+      const interest = BigInt(input.interestCents);
+      const principal = BigInt(input.principalCents);
+      const total = interest + principal;
+      const lines: JournalLineInput[] = [
+        ...(interest > 0n ? [{ accountId: interestAccount, amountCents: interest, propertyId: input.propertyId }] : []),
+        ...(principal > 0n ? [{ accountId: principalAccount, amountCents: principal, propertyId: input.propertyId }] : []),
+        { accountId: counterAccount, amountCents: -total },
+      ];
+      const id = await postJournalEntry(c, tenantId, { bookingDate: input.paidOn, description: ENTRY_DESCRIPTION.loanRepayment, lines });
+      return {
+        id,
+        propertyId: input.propertyId,
+        paidOn: input.paidOn,
+        paidFrom: input.paidFrom,
+        interestCents: input.interestCents,
+        principalCents: input.principalCents,
+        totalCents: input.interestCents + input.principalCents,
+        reversed: false,
+      };
+    });
+  }
+
+  /** Reverses a loan repayment journal entry. */
+  reverseLoanRepayment(tenantId: string, id: string, bookingDate: string): Promise<void> {
+    return this.db.run(tenantId, async (c) => {
+      const entry = found(
+        (
+          await c.query<{ bookingDate: string; reversed: boolean }>(
+            `SELECT booking_date::text AS "bookingDate",
+                    EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
+             FROM journal_entry e WHERE e.id = $1 AND e.description = $2 FOR UPDATE`,
+            [id, ENTRY_DESCRIPTION.loanRepayment],
+          )
+        ).rows[0],
+      );
+      if (entry.reversed) throw new ApiError("conflict");
+      if (bookingDate < entry.bookingDate) throw new ApiError("validation_failed", ["bookingDate"]);
+      await reverseJournalEntry(c, tenantId, id, { bookingDate, description: ENTRY_DESCRIPTION.loanRepaymentReversal });
+    });
   }
 }

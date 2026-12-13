@@ -18,6 +18,7 @@ import { loadPortfolio } from "../../../lib/portfolio";
 import {
   bookTransaction,
   bookTransactionAsExpense,
+  bookTransactionAsLoan,
   bookTransactionAsRefund,
   bookTransactionOther,
   importCsvStatement,
@@ -42,11 +43,13 @@ export default async function BankPage() {
   const settlements = allSettlements.filter((s) => !s.cancelled && !s.superseded);
   const details = await Promise.all(settlements.map((s) => apiGet<Settlement>(`/settlements/${s.id}`)));
   const settlementCredits = details.flatMap((d) => {
+    const stmtByTenancy = new Map(d.result.statements.map((st) => [st.tenancyId, st.balanceCents]));
     const corrByTenancy = new Map(d.result.correction?.lines.map((l) => [l.tenancyId, l.deltaBalanceCents]) ?? []);
-    return d.result.statements
-      .map((st) => ({ st, effective: corrByTenancy.get(st.tenancyId) ?? st.balanceCents }))
-      .filter(({ st, effective }) => effective < 0 && !d.refundIds[st.tenancyId])
-      .map(({ st, effective }) => ({ settlement: d, tenancyId: st.tenancyId, cents: -effective }));
+    const tenancyIds = [...new Set([...stmtByTenancy.keys(), ...corrByTenancy.keys()])];
+    return tenancyIds
+      .map((tenancyId) => ({ tenancyId, effective: corrByTenancy.get(tenancyId) ?? stmtByTenancy.get(tenancyId) ?? 0 }))
+      .filter(({ tenancyId, effective }) => effective < 0 && !d.refundIds[tenancyId])
+      .map(({ tenancyId, effective }) => ({ settlement: d, tenancyId, cents: -effective }));
   });
 
   return (
@@ -57,7 +60,7 @@ export default async function BankPage() {
         <p className="muted">{t("bank.importHint")}</p>
         <Form action={importStatement} submit={t("bank.importSubmit")} className="form inline">
           <Field label={t("field.statementFile")}>
-            <input name="file" type="file" accept=".xml,application/xml,text/xml" required />
+            <input name="file" type="file" accept=".xml,application/xml,text/xml" required data-field="content" />
           </Field>
         </Form>
         <details>
@@ -68,56 +71,56 @@ export default async function BankPage() {
               <input name="iban" required maxLength={40} defaultValue={reconciliation.accounts[0]?.iban ?? ""} placeholder="DE89 3704 0044 0532 0130 00" />
             </Field>
             <Field label={t("bank.csvFile")}>
-              <input name="file" type="file" accept=".csv,text/csv,text/plain" required />
+              <input name="file" type="file" accept=".csv,text/csv,text/plain" required data-field="content" />
             </Field>
             <Field label={t("bank.csvDelimiter")}>
-              <select name="delimiter" defaultValue=";">
+              <select name="delimiter" defaultValue=";" data-field="mapping.delimiter">
                 <option value=";">;</option>
                 <option value=",">,</option>
                 <option value={"\t"}>Tab</option>
               </select>
             </Field>
             <Field label={t("bank.csvDecimal")}>
-              <select name="decimalSeparator" defaultValue=",">
+              <select name="decimalSeparator" defaultValue="," data-field="mapping.decimalSeparator">
                 <option value=",">1.234,56</option>
                 <option value=".">1,234.56</option>
               </select>
             </Field>
             <Field label={t("bank.csvDateFormat")}>
-              <select name="dateFormat" defaultValue="de">
-                <option value="de">TT.MM.JJJJ</option>
-                <option value="iso">JJJJ-MM-TT</option>
+              <select name="dateFormat" defaultValue="de" data-field="mapping.dateFormat">
+                <option value="de">{t("bank.csvDateDe")}</option>
+                <option value="iso">{t("bank.csvDateIso")}</option>
               </select>
             </Field>
             <Field label={t("bank.csvHasHeader")}>
-              <select name="hasHeader" defaultValue="true">
+              <select name="hasHeader" defaultValue="true" data-field="mapping.hasHeader">
                 <option value="true">{t("common.yes")}</option>
                 <option value="false">{t("common.no")}</option>
               </select>
             </Field>
             <Field label={t("bank.csvSkipRows")}>
-              <input name="skipRows" type="number" min={0} max={50} defaultValue={0} className="narrow-input" />
+              <input name="skipRows" type="number" min={0} max={50} defaultValue={0} className="narrow-input" data-field="mapping.skipRows" />
             </Field>
             <Field label={t("bank.csvColBookingDate")}>
-              <input name="bookingDateCol" required defaultValue="Buchungstag" />
+              <input name="bookingDateCol" required defaultValue="Buchungstag" data-field="mapping.columns.bookingDate" />
             </Field>
             <Field label={t("bank.csvColAmount")}>
-              <input name="amountCol" required defaultValue="Betrag" />
+              <input name="amountCol" required defaultValue="Betrag" data-field="mapping.columns.amount" />
             </Field>
             <Field label={t("bank.csvColCounterparty")}>
-              <input name="counterpartyNameCol" defaultValue="Auftraggeber/Empfänger" />
+              <input name="counterpartyNameCol" defaultValue="Auftraggeber/Empfänger" data-field="mapping.columns.counterpartyName" />
             </Field>
             <Field label={t("bank.csvColIban")}>
-              <input name="counterpartyIbanCol" defaultValue="IBAN" />
+              <input name="counterpartyIbanCol" defaultValue="IBAN" data-field="mapping.columns.counterpartyIban" />
             </Field>
             <Field label={t("bank.csvColRemittance")}>
-              <input name="remittanceCol" defaultValue="Verwendungszweck" />
+              <input name="remittanceCol" defaultValue="Verwendungszweck" data-field="mapping.columns.remittanceInfo" />
             </Field>
             <Field label={t("bank.csvColCreditDebit")}>
-              <input name="creditDebitCol" />
+              <input name="creditDebitCol" data-field="mapping.columns.creditDebit" />
             </Field>
             <Field label={t("bank.csvColCurrency")}>
-              <input name="currencyCol" defaultValue="Währung" />
+              <input name="currencyCol" defaultValue="Währung" data-field="mapping.columns.currency" />
             </Field>
           </Form>
         </details>
@@ -271,7 +274,7 @@ export default async function BankPage() {
                   <summary>{t("bank.bookRefund")}</summary>
                   <Form action={bookTransactionAsRefund.bind(null, tx.id)} submit={t("bank.bookRefund")} className="form inline">
                     <Field label={t("bank.refundTo")} wide>
-                      <select name="refund" required defaultValue="">
+                      <select name="refund" required defaultValue="" data-field="amountCents settlementId tenancyId">
                         <option value="" disabled>
                           {t("bank.chooseTenancy")}
                         </option>
@@ -292,6 +295,32 @@ export default async function BankPage() {
                           ))}
                         </optgroup>
                       </select>
+                    </Field>
+                  </Form>
+                </details>
+              ) : null}
+              {tx.amountCents < 0 && portfolio.properties.length > 0 ? (
+                <details>
+                  <summary>{t("bank.bookLoan")}</summary>
+                  <p className="muted small">{t("bank.bookLoanHint")}</p>
+                  <Form action={bookTransactionAsLoan.bind(null, tx.id)} submit={t("bank.bookLoan")} className="form inline">
+                    <Field label={t("field.property")}>
+                      <select name="propertyId" required>
+                        {portfolio.properties.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label={t("field.interest")}>
+                      <input name="interest" inputMode="decimal" placeholder="0,00" data-field="interestCents" />
+                    </Field>
+                    <Field label={t("field.principal")}>
+                      <input name="principal" inputMode="decimal" placeholder="0,00" data-field="principalCents" />
+                    </Field>
+                    <Field label={t("field.description")}>
+                      <input name="description" maxLength={500} />
                     </Field>
                   </Form>
                 </details>

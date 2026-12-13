@@ -299,6 +299,94 @@ export interface Expense {
   readonly lines: readonly ExpenseLine[];
 }
 
+// --- Depreciation (AfA, account 622100) and loan repayments (interest 730000 + principal 350000) ---
+
+export const depreciationInputSchema = z.object({
+  propertyId: idSchema,
+  bookingDate: isoDateSchema,
+  amountCents: positiveCents,
+  description: z.string().trim().min(1).max(500).nullish(),
+});
+export type DepreciationInput = z.infer<typeof depreciationInputSchema>;
+
+export interface DepreciationEntry {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly bookingDate: string;
+  readonly amountCents: number;
+  readonly reversed: boolean;
+}
+
+export const loanRepaymentInputSchema = z
+  .object({
+    propertyId: idSchema,
+    paidOn: isoDateSchema,
+    paidFrom: z.enum(["bank", "private"]),
+    interestCents: centsSchema,
+    principalCents: centsSchema,
+    description: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.interestCents + v.principalCents > 0, { path: ["interestCents"] });
+export type LoanRepaymentInput = z.infer<typeof loanRepaymentInputSchema>;
+
+export const bankTransactionLoanSchema = z
+  .object({
+    propertyId: idSchema,
+    interestCents: centsSchema,
+    principalCents: centsSchema,
+    description: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.interestCents + v.principalCents > 0, { path: ["interestCents"] });
+export type BankTransactionLoanInput = z.infer<typeof bankTransactionLoanSchema>;
+
+export interface LoanRepaymentEntry {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly paidOn: string;
+  readonly paidFrom: "bank" | "private";
+  readonly interestCents: number;
+  readonly principalCents: number;
+  readonly totalCents: number;
+  readonly reversed: boolean;
+}
+
+// --- Payment reminders & dunning history ---
+
+export const DUNNING_LEVELS = [1, 2, 3] as const;
+export type DunningLevel = (typeof DUNNING_LEVELS)[number];
+
+export const paymentReminderInputSchema = z
+  .object({
+    level: z.union([z.literal(1), z.literal(2), z.literal(3)]).default(1),
+    issuedOn: isoDateSchema,
+    payUntil: isoDateSchema,
+    feeCents: centsSchema.default(0),
+    note: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.payUntil >= v.issuedOn, { path: ["payUntil"] });
+export type PaymentReminderInput = z.infer<typeof paymentReminderInputSchema>;
+
+export interface PaymentReminderItem {
+  readonly chargeId: string;
+  readonly dueDate: string;
+  readonly kind: ChargeKind;
+  readonly month: string;
+  readonly amountCents: number;
+}
+
+export interface PaymentReminderRecord {
+  readonly id: string;
+  readonly tenancyId: string;
+  readonly level: DunningLevel;
+  readonly issuedOn: string;
+  readonly payUntil: string;
+  readonly feeCents: number;
+  readonly totalOpenCents: number;
+  readonly items: readonly PaymentReminderItem[];
+  readonly note: string | null;
+  readonly createdAt: string;
+}
+
 // --- Income and expenses per property ---
 
 export const incomeStatementQuerySchema = z

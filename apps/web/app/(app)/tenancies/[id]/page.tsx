@@ -1,4 +1,5 @@
 import {
+  DUNNING_LEVELS,
   PRORATION_METHODS,
   RENT_CHANGE_MODES,
   RENT_COMPONENT_KINDS,
@@ -7,6 +8,7 @@ import {
   type DocumentInfo,
   type OrganizationDetails,
   type Payment,
+  type PaymentReminderRecord,
   type RentCharge,
   type TenancyBalance,
 } from "@hv/contracts";
@@ -19,7 +21,7 @@ import { apiGet } from "../../../../lib/api";
 import { getTranslate } from "../../../../lib/locale";
 import { formatDate, formatMonth, formatMoney, moneyInput, today } from "../../../../lib/money";
 import { loadPortfolio, personName } from "../../../../lib/portfolio";
-import { applyCredit, cancelCharge, recordPayment, refundCredit, reversePayment, reverseRefund } from "../../../actions/finance";
+import { applyCredit, cancelCharge, deletePaymentReminder, recordPayment, recordPaymentReminder, refundCredit, reversePayment, reverseRefund } from "../../../actions/finance";
 import { applyIndexedRent, changeRent, deleteTenancy, endTenancy, recordDepositInterest, reverseDepositInterest, setDeposit, setIndexBase, setOccupants, setProration } from "../../../actions/master-data";
 
 export default async function TenancyPage({ params }: { params: Promise<{ id: string }> }) {
@@ -28,7 +30,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
   const portfolio = await loadPortfolio();
   const tenancy = portfolio.tenancy(id);
   if (!tenancy) notFound();
-  const [charges, payments, balance, details, documents, refunds, depositInterest] = await Promise.all([
+  const [charges, payments, balance, details, documents, refunds, depositInterest, reminders] = await Promise.all([
     apiGet<RentCharge[]>(`/charges?tenancyId=${id}`),
     apiGet<Payment[]>(`/payments?tenancyId=${id}`),
     apiGet<TenancyBalance>(`/tenancies/${id}/balance`),
@@ -36,7 +38,9 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
     apiGet<DocumentInfo[]>(`/documents?tenancyId=${id}`),
     apiGet<CreditRefund[]>(`/tenancies/${id}/refunds`),
     apiGet<DepositInterest[]>(`/tenancies/${id}/deposit-interest`),
+    apiGet<PaymentReminderRecord[]>(`/tenancies/${id}/reminders`),
   ]);
+  const nextDunningLevel = reminders.length > 0 ? (Math.min(3, reminders[0]!.level + 1) as 1 | 2 | 3) : 1;
   const openCharges = charges.filter((c) => !c.cancelled && c.openCents > 0);
   const day = today();
   const overdue = charges.filter((c) => !c.cancelled && c.openCents > 0 && c.dueDate < day);
@@ -54,9 +58,13 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
     [t("field.proration"), t(`proration.${tenancy.proration}`)],
     [
       t("field.deposit"),
-      tenancy.depositCents === null
-        ? "–"
-        : `${money(tenancy.depositCents)}${tenancy.depositInterestCents ? ` (+ ${money(tenancy.depositInterestCents)} ${t("tenancies.depositInterestShort")})` : ""}${tenancy.depositHeld ? ` · ${tenancy.depositHeld}` : ""}`,
+      [
+        tenancy.depositCents === null ? null : money(tenancy.depositCents),
+        tenancy.depositInterestCents ? `+ ${money(tenancy.depositInterestCents)} ${t("tenancies.depositInterestShort")}` : null,
+        tenancy.depositHeld || null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "–",
     ],
     [t("field.occupants"), tenancy.occupants === null ? "–" : String(tenancy.occupants)],
     ...RENT_COMPONENT_KINDS.map((kind): [string, string] => [t(`rentComponent.${kind}`), tenancy.rent[kind] === undefined ? "–" : money(tenancy.rent[kind]!)]),
@@ -119,26 +127,92 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
         </section>
       ) : null}
 
-      {overdue.length > 0 ? (
-        <section className="card callout">
+      {overdue.length > 0 || reminders.length > 0 ? (
+        <section className={overdue.length > 0 ? "card callout" : "card"}>
           <h2>{t("reminder.title")}</h2>
-          <p>{t("reminder.overdue", { count: overdue.length, amount: money(overdueCents) })}</p>
-          {details.iban ? null : (
-            <p className="muted">
-              {t("reminder.noIban")} <Link href="/account">{t("reminder.addIban")}</Link>
-            </p>
-          )}
-          <form method="get" action={`/tenancies/${id}/reminder`} target="_blank" className="form inline">
-            <Field label={t("reminder.payUntil")}>
-              <input name="payUntil" type="date" required defaultValue={payUntil} />
-            </Field>
-            <div className="form-actions">
-              <button type="submit">{t("reminder.open")}</button>
-              <button type="submit" name="format" value="pdf" className="secondary">
-                {t("action.downloadPdf")}
-              </button>
-            </div>
-          </form>
+          {overdue.length > 0 ? (
+            <>
+              <p>{t("reminder.overdue", { count: overdue.length, amount: money(overdueCents) })}</p>
+              {details.iban ? null : (
+                <p className="muted">
+                  {t("reminder.noIban")} <Link href="/account">{t("reminder.addIban")}</Link>
+                </p>
+              )}
+              <Form action={recordPaymentReminder.bind(null, id)} submit={t("reminder.recordSubmit")} className="form inline">
+                <input type="hidden" name="issuedOn" value={day} />
+                <Field label={t("reminder.level")}>
+                  <select name="level" defaultValue={String(nextDunningLevel)}>
+                    {DUNNING_LEVELS.map((lvl) => (
+                      <option key={lvl} value={String(lvl)}>
+                        {t(`reminder.level.${lvl}`)}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t("reminder.payUntil")}>
+                  <input name="payUntil" type="date" required defaultValue={payUntil} />
+                </Field>
+                <Field label={t("reminder.fee")}>
+                  <input name="fee" inputMode="decimal" placeholder="0,00" data-field="feeCents" />
+                </Field>
+                <Field label={t("field.description")}>
+                  <input name="note" maxLength={500} />
+                </Field>
+              </Form>
+              <form method="get" action={`/tenancies/${id}/reminder`} target="_blank" className="form inline">
+                <input type="hidden" name="level" value={String(nextDunningLevel)} />
+                <input type="hidden" name="payUntil" value={payUntil} />
+                <div className="form-actions">
+                  <button type="submit" className="secondary">
+                    {t("reminder.open")}
+                  </button>
+                  <button type="submit" name="format" value="pdf" className="secondary">
+                    {t("action.downloadPdf")}
+                  </button>
+                </div>
+              </form>
+            </>
+          ) : null}
+          {reminders.length > 0 ? (
+            <>
+              <h3>{t("reminder.history")}</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t("field.bookingDate")}</th>
+                    <th>{t("reminder.level")}</th>
+                    <th>{t("reminder.payUntil")}</th>
+                    <th className="num">{t("field.amount")}</th>
+                    <th className="num">{t("reminder.fee")}</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {reminders.map((rem) => (
+                    <tr key={rem.id}>
+                      <td>{formatDate(rem.issuedOn, locale)}</td>
+                      <td>
+                        {t(`reminder.level.${rem.level}`)}
+                        {rem.note ? <div className="muted small">{rem.note}</div> : null}
+                      </td>
+                      <td>{formatDate(rem.payUntil, locale)}</td>
+                      <td className="num">{money(rem.totalOpenCents)}</td>
+                      <td className="num">{rem.feeCents > 0 ? money(rem.feeCents) : "–"}</td>
+                      <td className="actions">
+                        <a href={`/tenancies/${id}/reminder?reminderId=${rem.id}`} target="_blank" rel="noopener">
+                          {t("reminder.open")}
+                        </a>{" "}
+                        <a href={`/tenancies/${id}/reminder?reminderId=${rem.id}&format=pdf`} className="button secondary-btn">
+                          {t("action.downloadPdf")}
+                        </a>{" "}
+                        <ActionButton action={deletePaymentReminder.bind(null, rem.id, id)} label={t("action.delete")} className="link-button" />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          ) : null}
         </section>
       ) : null}
 
@@ -314,7 +388,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
           <details className="card">
             <summary>{t("tenancies.indexedRent")}</summary>
             <p className="muted small">{t("tenancies.indexedRentHint")}</p>
-            <Form action={setIndexBase.bind(null, id)} submit={t("action.save")}>
+            <Form action={setIndexBase.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
               <Field label={t("field.indexBaseCpi")}>
                 <input name="baseCpi" inputMode="decimal" required defaultValue={tenancy.indexBaseCpi ?? ""} placeholder="118.4" />
               </Field>
@@ -337,7 +411,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
         <details className="card">
           <summary>{t("tenancies.deposit")}</summary>
           <p className="muted small">{t("tenancies.depositHint")}</p>
-          <Form action={setDeposit.bind(null, id)} submit={t("action.save")}>
+          <Form action={setDeposit.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
             <Field label={t("field.deposit")}>
               <input name="depositCents" inputMode="decimal" defaultValue={tenancy.depositCents === null ? "" : moneyInput(tenancy.depositCents, locale)} />
             </Field>
@@ -382,7 +456,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
         <details className="card">
           <summary>{t("field.proration")}</summary>
           <p className="muted small">{t("tenancies.prorationChangeHint")}</p>
-          <Form action={setProration.bind(null, id)} submit={t("action.save")}>
+          <Form action={setProration.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
             <Field label={t("field.proration")}>
               <select name="proration" defaultValue={tenancy.proration}>
                 {PRORATION_METHODS.map((method) => (

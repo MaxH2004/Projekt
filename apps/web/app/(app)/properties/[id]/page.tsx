@@ -1,4 +1,4 @@
-import { FEDERAL_STATES, METER_KINDS, METER_MEASURES, UNIT_USAGES, type Building, type DocumentInfo, type Meter, type Property, type Unit, type UnitAreaVersion } from "@hv/contracts";
+import { FEDERAL_STATES, FORMAT_LOCALE, METER_KINDS, METER_MEASURES, UNIT_USAGES, type Building, type DocumentInfo, type Meter, type Property, type Unit, type UnitAreaVersion } from "@hv/contracts";
 import { Documents } from "../../../../components/documents";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -72,7 +72,12 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                   <tr key={u.id}>
                     <td>
                       {u.label} <span className="muted small">{t(`usage.${u.usage}`)}</span>
-                      {u.roomsTenths !== undefined ? <span className="muted small"> · {(u.roomsTenths / 10).toLocaleString(locale)} {t("units.roomsShort")}</span> : null}
+                      {u.roomsTenths !== undefined ? (
+                        <span className="muted small">
+                          {" "}
+                          · {new Intl.NumberFormat(FORMAT_LOCALE[locale], { maximumFractionDigits: 1 }).format(u.roomsTenths / 10)} {t("units.roomsShort")}
+                        </span>
+                      ) : null}
                       {u.coOwnershipNumerator !== undefined && u.coOwnershipDenominator !== undefined ? (
                         <span className="muted small"> · {u.coOwnershipNumerator}/{u.coOwnershipDenominator} {t("units.meaShort")}</span>
                       ) : null}
@@ -106,7 +111,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                               <input name="validFrom" type="date" required />
                             </Field>
                           </Form>
-                          <Form action={renameUnit.bind(null, u.id, id)} submit={t("units.rename")} className="form compact">
+                          <Form action={renameUnit.bind(null, u.id, id)} submit={t("units.rename")} className="form compact" resetOnSuccess={false}>
                             <Field label={t("field.unitLabel")}>
                               <input name="label" required maxLength={200} defaultValue={u.label} />
                             </Field>
@@ -120,7 +125,12 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                               </select>
                             </Field>
                             <Field label={t("field.rooms")}>
-                              <input name="roomsTenths" inputMode="decimal" defaultValue={u.roomsTenths !== undefined ? String(u.roomsTenths / 10) : ""} placeholder="2,5" />
+                              <input
+                                name="roomsTenths"
+                                inputMode="decimal"
+                                defaultValue={u.roomsTenths !== undefined ? new Intl.NumberFormat(FORMAT_LOCALE[locale], { maximumFractionDigits: 1, useGrouping: false }).format(u.roomsTenths / 10) : ""}
+                                placeholder={new Intl.NumberFormat(FORMAT_LOCALE[locale], { maximumFractionDigits: 1, useGrouping: false }).format(2.5)}
+                              />
                             </Field>
                             <Field label={t("field.coOwnershipNumerator")}>
                               <input name="coOwnershipNumerator" type="number" min={1} defaultValue={u.coOwnershipNumerator ?? undefined} className="narrow-input" />
@@ -145,7 +155,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
           ) : null}
           <details>
             <summary>{t("buildings.edit")}</summary>
-            <Form action={updateBuilding.bind(null, b.id, id)} submit={t("action.save")} className="form inline">
+            <Form action={updateBuilding.bind(null, b.id, id)} submit={t("action.save")} className="form inline" resetOnSuccess={false}>
               <Field label={t("field.street")}>
                 <input name="street" required maxLength={200} defaultValue={b.street} />
               </Field>

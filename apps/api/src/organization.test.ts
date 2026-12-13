@@ -27,13 +27,14 @@ describe("organization details", () => {
       city: null,
       accountHolder: null,
       iban: null,
+      autoGenerateCharges: true,
     });
   });
 
   it("are saved, replaced and kept apart per organization", async () => {
     // Published sample IBAN, no real account.
     const saved = await call(anna, "PUT", "/organization/details", { street: "Oak Road 1", postalCode: "12345", city: "Sampletown", accountHolder: "Anna Sample", iban: "de89 3704 0044 0532 0130 00" });
-    expect(saved).toEqual({ status: 200, body: { name: "Anna Sample", street: "Oak Road 1", postalCode: "12345", city: "Sampletown", accountHolder: "Anna Sample", iban: "DE89370400440532013000" } });
+    expect(saved).toEqual({ status: 200, body: { name: "Anna Sample", street: "Oak Road 1", postalCode: "12345", city: "Sampletown", accountHolder: "Anna Sample", iban: "DE89370400440532013000", autoGenerateCharges: true } });
     expect((await call(anna, "PUT", "/organization/details", { city: "Othertown" })).body).toMatchObject({ street: null, city: "Othertown", iban: null });
     expect((await call(ben, "GET", "/organization/details")).body).toMatchObject({ name: "Ben", city: null });
   });

@@ -234,4 +234,54 @@ describe("binary PDF 1.4 rendering", () => {
     // Calendar date validation rejects non-existent dates like Feb 30.
     expect(() => renderTemplate("payment-reminder", "de", { ...data, letterDate: "2026-02-30" })).toThrow(RangeError);
   });
+
+  it("renders combined operating, heating (HeizkostenV) and CO2 (CO2KostAufG) statement in HTML and PDF", () => {
+    const combined = {
+      ...statement,
+      heating: {
+        heatingTotalCents: 200_000n,
+        hotWaterTotalCents: 50_000n,
+        heatingConsumptionSharePercent: 70,
+        hotWaterConsumptionSharePercent: 70,
+        heatingBaseCents: 30_000n,
+        heatingConsumptionCents: 70_000n,
+        hotWaterBaseCents: 7_500n,
+        hotWaterConsumptionCents: 17_500n,
+        reductionCents: 0n,
+        totalCents: 125_000n,
+        co2: {
+          emissionTenthKgPerSqm: 285,
+          tier: 6,
+          landlordPercent: 50,
+          tenantPercent: 50,
+          landlordShareCents: 10_000n,
+          tenantShareCents: 10_000n,
+        },
+      },
+    };
+    const htmlOut = renderTemplate("operating-cost-statement", "de", combined);
+    expect(htmlOut).toContain("Heiz- und Warmwasserkosten (HeizkostenV)");
+    expect(htmlOut).toContain("Heizung Grundkosten (30 %)");
+    expect(htmlOut).toContain("Heizung Verbrauchskosten (70 %)");
+    expect(htmlOut).toContain("CO2-Kostenaufteilung (CO2KostAufG): Stufe 6");
+    expect(htmlOut).not.toContain("sind nicht Teil dieser Abrechnung");
+
+    const pdfBytes = renderTemplatePdf("operating-cost-statement", "de", combined);
+    const pdfText = ascii(pdfBytes);
+    expect(pdfText).toContain("%PDF-1.4");
+    expect(pdfText).toContain("Heiz- und Warmwasserkosten");
+    expect(pdfText).toContain("CO2KostAufG");
+  });
+
+  it("renders dunning level 2/3 payment reminders with optional fee in HTML and PDF", () => {
+    const html2 = renderTemplate("payment-reminder", "de", { ...data, level: 2, feeCents: 500n });
+    expect(html2).toContain("1. Mahnung");
+    expect(html2).toContain("Mahngebühr");
+    expect(html2).toContain("5,00");
+
+    const pdf3 = ascii(renderTemplatePdf("payment-reminder", "de", { ...data, level: 3, feeCents: 1_000n }));
+    expect(pdf3).toContain("%PDF-1.4");
+    expect(pdf3).toContain("2. Mahnung");
+    expect(pdf3).toContain("10,00");
+  });
 });

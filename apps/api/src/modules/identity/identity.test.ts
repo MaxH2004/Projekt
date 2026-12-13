@@ -131,9 +131,11 @@ describe("two-factor authentication", () => {
     api.app.get(IdentityService).now = () => clock;
   });
 
-  it("cannot be enabled before setup or with a wrong code", async () => {
+  it("cannot be enabled before setup or with a wrong code, and setup requires the password", async () => {
     expect(await code(await api.request("POST", "/auth/totp/enable", { cookie, body: { code: "123456" } }))).toBe("totp_not_set_up");
-    const setup = await api.request("POST", "/auth/totp/setup", { cookie });
+    expect((await api.request("POST", "/auth/totp/setup", { cookie, body: {} })).status).toBe(400);
+    expect(await code(await api.request("POST", "/auth/totp/setup", { cookie, body: { password: "wrong password 123" } }))).toBe("invalid_credentials");
+    const setup = await api.request("POST", "/auth/totp/setup", { cookie, body: { password } });
     expect(setup.status).toBe(200);
     const body = (await setup.json()) as { secret: string; uri: string };
     secret = body.secret;
@@ -146,9 +148,9 @@ describe("two-factor authentication", () => {
     expect((await login(dora)).status).toBe(204);
   });
 
-  it("stores the secret encrypted", async () => {
+  it("stores the secret encrypted with v2 AAD", async () => {
     const [user] = await api.sql<{ totp_secret: string }>("SELECT totp_secret FROM app_user WHERE email = 'dora@example.com'");
-    expect(user!.totp_secret).toMatch(/^v1\./);
+    expect(user!.totp_secret).toMatch(/^v2\./);
     expect(user!.totp_secret).not.toContain(secret);
   });
 
@@ -175,7 +177,7 @@ describe("two-factor authentication", () => {
   });
 
   it("cannot be set up again once enabled", async () => {
-    expect(await code(await api.request("POST", "/auth/totp/setup", { cookie }))).toBe("totp_already_enabled");
+    expect(await code(await api.request("POST", "/auth/totp/setup", { cookie, body: { password } }))).toBe("totp_already_enabled");
   });
 
   it("accepts each recovery code once, in any case and without dashes", async () => {
@@ -200,6 +202,19 @@ describe("two-factor authentication", () => {
     recoveryCodes = fresh;
   });
 
+  it("requires the second factor for password and e-mail changes while enabled", async () => {
+    const noCodePw = await api.request("POST", "/auth/password", {
+      cookie,
+      body: { currentPassword: password, newPassword: "new password while totp" },
+    });
+    expect([noCodePw.status, await code(noCodePw)]).toEqual([401, "totp_required"]);
+    const noCodeEmail = await api.request("POST", "/auth/email", {
+      cookie,
+      body: { password, email: "dora-other@example.com" },
+    });
+    expect([noCodeEmail.status, await code(noCodeEmail)]).toEqual([401, "totp_required"]);
+  });
+
   it("is switched off with password and a recovery code", async () => {
     const both = await api.request("POST", "/auth/totp/disable", { cookie, body: { password } });
     expect(await code(both)).toBe("validation_failed");
@@ -215,7 +230,7 @@ describe("two-factor authentication", () => {
 describe("changing password and e-mail", () => {
   const emma = { email: "emma@example.com", password };
 
-  it("changes the password with the current one and ends the other sessions", async () => {
+  it("changes the password with the current one, rotates the current session, and ends all other sessions", async () => {
     const current = sessionCookie(await register({ ...emma, organizationName: "Emma" }));
     const other = sessionCookie(await login(emma));
     const wrong = await api.request("POST", "/auth/password", { cookie: current, body: { currentPassword: "wrong password 123", newPassword: "another long password" } });
@@ -225,19 +240,27 @@ describe("changing password and e-mail", () => {
 
     const ok = await api.request("POST", "/auth/password", { cookie: current, body: { currentPassword: password, newPassword: "another long password" } });
     expect(ok.status).toBe(204);
-    expect((await api.request("GET", "/auth/me", { cookie: current })).status).toBe(200);
+    const rotated = sessionCookie(ok);
+    expect(rotated).not.toBe(current);
+    expect((await api.request("GET", "/auth/me", { cookie: current })).status).toBe(401);
+    expect((await api.request("GET", "/auth/me", { cookie: rotated })).status).toBe(200);
     expect((await api.request("GET", "/auth/me", { cookie: other })).status).toBe(401);
     expect((await login(emma)).status).toBe(401);
     expect((await login({ ...emma, password: "another long password" })).status).toBe(204);
   });
 
-  it("changes the e-mail with the password, but not to one that is taken", async () => {
+  it("changes the e-mail with the password, revokes other sessions, and refuses taken e-mails", async () => {
     const cookie = sessionCookie(await login({ ...emma, password: "another long password" }));
+    const other = sessionCookie(await login({ ...emma, password: "another long password" }));
     const taken = await api.request("POST", "/auth/email", { cookie, body: { password: "another long password", email: "anna@example.com" } });
     expect([taken.status, await code(taken)]).toEqual([409, "email_taken"]);
     const ok = await api.request("POST", "/auth/email", { cookie, body: { password: "another long password", email: " Emma.New@Example.com " } });
     expect(ok.status).toBe(204);
-    expect((await (await api.request("GET", "/auth/me", { cookie })).json()).email).toBe("emma.new@example.com");
+    const rotated = sessionCookie(ok);
+    expect(rotated).not.toBe(cookie);
+    expect((await api.request("GET", "/auth/me", { cookie })).status).toBe(401);
+    expect((await (await api.request("GET", "/auth/me", { cookie: rotated })).json()).email).toBe("emma.new@example.com");
+    expect((await api.request("GET", "/auth/me", { cookie: other })).status).toBe(401);
   });
 });
 

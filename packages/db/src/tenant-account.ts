@@ -199,7 +199,7 @@ export async function correctCharges(c: PoolClient, tenantId: string, tenancyId:
               c.cancelled_at IS NOT NULL AS cancelled, c.cancelled_by_correction AS "byCorrection",
               coalesce((SELECT sum(a.amount_cents) FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
                         WHERE a.charge_id = c.id AND p.reversal_entry_id IS NULL), 0)::text AS covered
-       FROM rent_charge c WHERE c.tenancy_id = $1 AND c.kind <> 'settlement_balance' FOR UPDATE OF c`,
+       FROM rent_charge c WHERE c.tenancy_id = $1 AND c.kind <> 'settlement_balance' ORDER BY c.id FOR UPDATE OF c`,
       [tenancyId],
     )
   ).rows.map((ch) => ({ ...ch, amount: Number(ch.amount) }));
@@ -275,8 +275,8 @@ async function releaseFromCharge(
   accounts: Map<string, string>,
 ): Promise<void> {
   const shares = (
-    await c.query<{ paymentId: string; net: string }>(
-      `SELECT a.payment_id AS "paymentId", sum(a.amount_cents)::text AS net
+    await c.query<{ paymentId: string; receivedOn: string; net: string }>(
+      `SELECT a.payment_id AS "paymentId", p.received_on::text AS "receivedOn", sum(a.amount_cents)::text AS net
        FROM payment_allocation a JOIN payment p ON p.id = a.payment_id
        WHERE a.charge_id = $1 AND p.reversal_entry_id IS NULL
        GROUP BY a.payment_id, p.received_on, p.created_at HAVING sum(a.amount_cents) > 0
@@ -288,7 +288,8 @@ async function releaseFromCharge(
   for (const share of shares) {
     if (left === 0) break;
     const take = Math.min(left, Number(share.net));
-    await postMoves(c, tenantId, tenancy, share.paymentId, bookingDate, ENTRY_DESCRIPTION.creditReleased, [{ chargeId, kind, amountCents: -take }], accounts);
+    const revDate = bookingDate >= share.receivedOn ? bookingDate : share.receivedOn;
+    await postMoves(c, tenantId, tenancy, share.paymentId, revDate, ENTRY_DESCRIPTION.creditReleased, [{ chargeId, kind, amountCents: -take }], accounts);
     left -= take;
   }
 }

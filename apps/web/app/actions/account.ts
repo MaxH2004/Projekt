@@ -1,77 +1,64 @@
 "use server";
 
-import type { MeResponse, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
+import type { OAuthProvider, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
-import { cookies } from "next/headers";
-import { api, apiGet, RECOVERY_CODES_COOKIE, TOTP_SETUP_COOKIE } from "../../lib/api";
-import { config } from "../../lib/config";
+import QRCode from "qrcode";
+import { adoptSession, api, ApiFailure, apiRequest, readError } from "../../lib/api";
 import { fields, formAction, type FormState } from "../../lib/form";
 
-export async function startTotpSetup(previous: FormState): Promise<FormState> {
-  return formAction(previous, async () => {
-    const [me, setup] = await Promise.all([apiGet<MeResponse>("/auth/me"), api<TotpSetupResponse>("POST", "/auth/totp/setup")]);
-    (await cookies()).set(TOTP_SETUP_COOKIE, JSON.stringify({ userId: me.userId, ...setup }), {
-      httpOnly: true,
-      sameSite: "strict",
-      secure: config.cookieSecure,
-      path: "/account",
-      maxAge: 15 * 60,
-    });
-    revalidatePath("/account");
-  });
+export interface TotpSetupResult extends FormState {
+  readonly setup?: TotpSetupResponse & { readonly qrSvg: string };
 }
 
-export async function enableTotp(previous: FormState, data: FormData): Promise<FormState> {
-  return formAction(previous, async () => {
+export interface RecoveryCodesResult extends FormState {
+  readonly codes?: readonly string[];
+}
+
+export async function startTotpSetup(previous: TotpSetupResult, data: FormData): Promise<TotpSetupResult> {
+  let setup: (TotpSetupResponse & { readonly qrSvg: string }) | undefined;
+  const state = await formAction(previous, async () => {
+    const res = await api<TotpSetupResponse>("POST", "/auth/totp/setup", { password: fields(data).rawText("password") });
+    const qrSvg = await QRCode.toString(res.uri, { type: "svg", margin: 1, width: 200 });
+    setup = { ...res, qrSvg };
+  });
+  return setup ? { ...state, setup } : state;
+}
+
+export async function enableTotp(previous: RecoveryCodesResult, data: FormData): Promise<RecoveryCodesResult> {
+  let codes: readonly string[] | undefined;
+  const state = await formAction(previous, async () => {
     const code = fields(data).text("code").replace(/\s+/g, "");
-    const [{ codes }, me] = await Promise.all([api<RecoveryCodesResponse>("POST", "/auth/totp/enable", { code }), apiGet<MeResponse>("/auth/me")]);
-    (await cookies()).delete({ name: TOTP_SETUP_COOKIE, path: "/account" });
-    await showRecoveryCodes(me.userId, codes);
+    codes = (await api<RecoveryCodesResponse>("POST", "/auth/totp/enable", { code })).codes;
     revalidatePath("/account");
   });
+  return codes ? { ...state, codes } : state;
 }
 
-/** The codes stay readable for a few minutes, bound to the current user, only on /account. */
-async function showRecoveryCodes(userId: string, codes: readonly string[]): Promise<void> {
-  (await cookies()).set(RECOVERY_CODES_COOKIE, JSON.stringify({ userId, codes }), {
-    httpOnly: true,
-    sameSite: "strict",
-    secure: config.cookieSecure,
-    path: "/account",
-    maxAge: 10 * 60,
-  });
-}
-
-export async function dismissRecoveryCodes(): Promise<FormState> {
-  (await cookies()).delete({ name: RECOVERY_CODES_COOKIE, path: "/account" });
-  revalidatePath("/account");
-  return {};
+/** Optional second factor read from the shared `code` input when 2FA is active. */
+function optionalFactor(raw: string | null) {
+  const code = raw?.replace(/\s+/g, "");
+  return !code ? {} : /^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code };
 }
 
 /** Password plus either a code from the app or a recovery code, from one field. */
 function confirmation(data: FormData) {
   const f = fields(data);
   const code = f.text("code").replace(/\s+/g, "");
-  return { password: f.text("password"), ...(/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) };
+  return { password: f.rawText("password"), ...(/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) };
 }
 
-export async function regenerateRecoveryCodes(previous: FormState, data: FormData): Promise<FormState> {
-  return formAction(previous, async () => {
-    const [{ codes }, me] = await Promise.all([
-      api<RecoveryCodesResponse>("POST", "/auth/totp/recovery-codes", confirmation(data)),
-      apiGet<MeResponse>("/auth/me"),
-    ]);
-    await showRecoveryCodes(me.userId, codes);
+export async function regenerateRecoveryCodes(previous: RecoveryCodesResult, data: FormData): Promise<RecoveryCodesResult> {
+  let codes: readonly string[] | undefined;
+  const state = await formAction(previous, async () => {
+    codes = (await api<RecoveryCodesResponse>("POST", "/auth/totp/recovery-codes", confirmation(data))).codes;
     revalidatePath("/account");
   });
+  return codes ? { ...state, codes } : state;
 }
 
 export async function disableTotp(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     await api("POST", "/auth/totp/disable", confirmation(data));
-    const jar = await cookies();
-    jar.delete({ name: TOTP_SETUP_COOKIE, path: "/account" });
-    jar.delete({ name: RECOVERY_CODES_COOKIE, path: "/account" });
     revalidatePath("/account");
   });
 }
@@ -79,14 +66,42 @@ export async function disableTotp(previous: FormState, data: FormData): Promise<
 export async function changePassword(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("POST", "/auth/password", { currentPassword: f.text("currentPassword"), newPassword: f.text("newPassword") });
+    const currentRaw = data.get("currentPassword");
+    const currentPassword = typeof currentRaw === "string" && currentRaw.length > 0 ? currentRaw : undefined;
+    const res = await apiRequest("POST", "/auth/password", {
+      ...(currentPassword ? { currentPassword } : {}),
+      newPassword: f.rawText("newPassword"),
+      ...optionalFactor(f.optionalText("code")),
+    });
+    if (!res.ok) {
+      const error = await readError(res);
+      throw new ApiFailure(res.status, error.code, error.fields);
+    }
+    await adoptSession(res);
+    revalidatePath("/account");
+  });
+}
+
+export async function unlinkOAuthProvider(provider: OAuthProvider, previous: FormState): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("DELETE", `/auth/oauth/${provider}`);
+    revalidatePath("/account");
   });
 }
 
 export async function changeEmail(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("POST", "/auth/email", { password: f.text("password"), email: f.text("email") });
+    const res = await apiRequest("POST", "/auth/email", {
+      password: f.rawText("password"),
+      email: f.text("email"),
+      ...optionalFactor(f.optionalText("code")),
+    });
+    if (!res.ok) {
+      const error = await readError(res);
+      throw new ApiFailure(res.status, error.code, error.fields);
+    }
+    await adoptSession(res);
     revalidatePath("/account");
   });
 }
@@ -100,6 +115,7 @@ export async function saveOrganizationDetails(previous: FormState, data: FormDat
       city: f.optionalText("city"),
       accountHolder: f.optionalText("accountHolder"),
       iban: f.optionalText("iban"),
+      autoGenerateCharges: data.get("autoGenerateCharges") === "true",
     });
     revalidatePath("/account");
   });

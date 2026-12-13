@@ -1,7 +1,8 @@
 import { allocate } from "./allocation.js";
 import { splitByOccupancy } from "./occupancy.js";
-import { addMonths, daysInclusive, overlapDays, toDayNumber, type IsoDate, type Period } from "./period.js";
-import { splitCo2Costs, type Co2Restriction, type Co2SplitResult } from "./rules/de/co2-cost-split.js";
+import { addMonths, daysInclusive, overlapDays, settlementDeadline, toDayNumber, type IsoDate, type Period } from "./period.js";
+import { splitCo2Costs, type Co2BuildingType, type Co2Restriction, type Co2SplitResult } from "./rules/de/co2-cost-split.js";
+import { splitByDegreeDays } from "./rules/de/degree-days.js";
 import { resolveRuleSet } from "./rules/index.js";
 
 /**
@@ -131,11 +132,14 @@ export interface HeatingCostInput {
   readonly hotWaterConsumptionByOccupancy?: Readonly<Record<string, bigint>>;
   /** Optional vacant-period hot water consumption when `hotWaterConsumptionByOccupancy` is used. */
   readonly hotWaterVacancyConsumption?: bigint;
+  /** How space-heating base costs are split on mid-period tenant change (§ 9b (2) HeizkostenV). Default: "calendar_days". */
+  readonly heatingBaseProration?: "calendar_days" | "degree_days";
   /** Optional CO2KostAufG inputs; landlord share is deducted before allocating tenant costs. */
   readonly co2?: {
     readonly co2CostCents: bigint;
     readonly totalCo2Grams: bigint;
     readonly restriction?: Co2Restriction;
+    readonly buildingType?: Co2BuildingType;
   };
 }
 
@@ -221,6 +225,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
   for (const u of units) splitByOccupancy(0n, period, byUnit.get(u.id)!);
 
   // § 5 (1) CO2KostAufG uses annual emissions (kg CO2/m²/a); annualize for sub-year periods.
+  if (input.co2 && input.co2.totalCo2Grams < 0n) throw new RangeError("totalCo2Grams must not be negative");
   const annualizedCo2Grams =
     input.co2 && periodDays !== annualDays
       ? (input.co2.totalCo2Grams * BigInt(annualDays) * 2n + BigInt(periodDays)) / (BigInt(periodDays) * 2n)
@@ -231,6 +236,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
         totalCo2Grams: annualizedCo2Grams!,
         totalAreaCentiSqm,
         restriction: input.co2.restriction,
+        buildingType: input.co2.buildingType,
       })
     : null;
   const co2Landlord = co2Result?.landlordShareCents ?? 0n;
@@ -271,6 +277,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
     }
   }
 
+  const useDegreeDays = input.heatingBaseProration === "degree_days";
   const distributeCost = (
     total: bigint,
     consumptionPct: number,
@@ -278,6 +285,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
     byOccConsumption: Readonly<Record<string, bigint>> | undefined,
     vacancyConsumption: bigint | undefined,
     label: string,
+    splitUnitShare: typeof splitByOccupancy,
   ): { base: Map<string, bigint>; cons: Map<string, bigint>; vacancy: bigint } => {
     const base = new Map<string, bigint>(occupancies.map((o) => [o.id, 0n]));
     const cons = new Map<string, bigint>(occupancies.map((o) => [o.id, 0n]));
@@ -286,10 +294,10 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
     const [consPool, basePool] = allocate(total, [BigInt(consumptionPct), BigInt(100 - consumptionPct)]);
     let vacancy = 0n;
 
-    // 1. Base share (30–50%) by living area, split across unit occupancies by days.
+    // 1. Base share (30–50%) by living area, split across unit occupancies by calendar days or VDI 2067 degree-days.
     const unitBaseShares = allocate(basePool!, units.map((u) => u.areaCentiSqm));
     units.forEach((u, idx) => {
-      const split = splitByOccupancy(unitBaseShares[idx]!, period, byUnit.get(u.id)!);
+      const split = splitUnitShare(unitBaseShares[idx]!, period, byUnit.get(u.id)!);
       for (const s of split.shares) base.set(s.id, s.amountCents);
       vacancy += split.vacancy.amountCents;
     });
@@ -323,7 +331,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
       if (weights.every((w) => w === 0n)) throw new RangeError(`${label}: all consumption weights are zero`);
       const unitShares = allocate(consPool!, weights);
       units.forEach((u, idx) => {
-        const split = splitByOccupancy(unitShares[idx]!, period, byUnit.get(u.id)!);
+        const split = splitUnitShare(unitShares[idx]!, period, byUnit.get(u.id)!);
         for (const s of split.shares) cons.set(s.id, s.amountCents);
         vacancy += split.vacancy.amountCents;
       });
@@ -341,6 +349,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
     input.heatingConsumptionByOccupancy,
     input.heatingVacancyConsumption,
     "heating",
+    useDegreeDays ? splitByDegreeDays : splitByOccupancy,
   );
   const hwDist = distributeCost(
     hotWaterTotalCents,
@@ -349,6 +358,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
     input.hotWaterConsumptionByOccupancy,
     input.hotWaterVacancyConsumption,
     "hotWater",
+    splitByOccupancy,
   );
 
   let landlordReduction = 0n;
@@ -381,7 +391,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
   return {
     ruleSetId: resolveRuleSet("DE", period.from).id,
     periodDays,
-    deadline: addMonths(period.to, 12),
+    deadline: settlementDeadline(period.to),
     heatingTotalCents,
     hotWaterTotalCents,
     co2: co2Result,

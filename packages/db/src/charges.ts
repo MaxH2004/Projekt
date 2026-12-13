@@ -14,11 +14,13 @@ import { applyTenancyCredit, todayInGermany } from "./tenant-account.js";
  */
 export async function generateRentCharges(client: PoolClient, tenantId: string, month: string, bookingDate: string = todayInGermany()): Promise<string[]> {
   const period = monthPeriod(month);
+  // Lock matched tenancies FOR UPDATE in canonical ID order up front so INSERT FK checks
+  // never upgrade FOR KEY SHARE -> FOR UPDATE inside applyTenancyCredit.
   const tenancies = (
     await client.query<{ id: string; from: string; to: string | null; proration: ProrationMethod; state: FederalState | null }>(
       `SELECT t.id, lower(t.term)::text AS from, (upper(t.term) - 1)::text AS to, t.proration, b.state
        FROM tenancy t JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
-       WHERE t.term && daterange($1::date, $2::date, '[]') ORDER BY lower(t.term), t.id`,
+       WHERE t.term && daterange($1::date, $2::date, '[]') ORDER BY t.id FOR UPDATE OF t`,
       [period.from, period.to],
     )
   ).rows;
@@ -84,12 +86,22 @@ export async function generateRentCharges(client: PoolClient, tenantId: string, 
  * older version. Charges from a settlement keep the date they were given.
  * Returns how many changed.
  */
-export async function refreshDueDates(client: PoolClient): Promise<number> {
+export async function refreshDueDates(client: PoolClient, buildingId?: string): Promise<number> {
+  // Lock tenancies in canonical ID order, then their active charges, matching global lock order.
+  await client.query(
+    `SELECT t.id FROM tenancy t JOIN unit u ON u.id = t.unit_id
+     WHERE ($1::uuid IS NULL OR u.building_id = $1)
+       AND EXISTS (SELECT FROM rent_charge c WHERE c.tenancy_id = t.id AND c.kind <> 'settlement_balance' AND c.cancelled_at IS NULL)
+     ORDER BY t.id FOR SHARE OF t`,
+    [buildingId ?? null],
+  );
   const rows = (
     await client.query<{ id: string; start: string; state: FederalState | null; due: string }>(
       `SELECT c.id, greatest(c.period_month, lower(t.term))::text AS start, b.state, c.due_date::text AS due
        FROM rent_charge c JOIN tenancy t ON t.id = c.tenancy_id JOIN unit u ON u.id = t.unit_id JOIN building b ON b.id = u.building_id
-       WHERE c.kind <> 'settlement_balance' AND c.cancelled_at IS NULL`,
+       WHERE c.kind <> 'settlement_balance' AND c.cancelled_at IS NULL AND ($1::uuid IS NULL OR u.building_id = $1)
+       ORDER BY c.tenancy_id, c.id FOR UPDATE OF c`,
+      [buildingId ?? null],
     )
   ).rows;
   const ids: string[] = [];

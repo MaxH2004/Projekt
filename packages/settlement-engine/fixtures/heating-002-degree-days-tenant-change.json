@@ -1,0 +1,34 @@
+{
+  "title": "Mid-period tenant change with VDI 2067 degree-days (§ 9b Abs. 2 HeizkostenV)",
+  "reviewed": false,
+  "source": "docs/domain-rules/heating-and-co2.md",
+  "input": {
+    "period": { "from": "2025-01-01", "to": "2025-12-31" },
+    "units": [{ "id": "u1", "areaCentiSqm": 10000 }],
+    "occupancies": [
+      { "id": "t1", "unitId": "u1", "from": "2025-01-01", "to": "2025-03-31", "advancesPaidCents": 50000 },
+      { "id": "t2", "unitId": "u1", "from": "2025-04-01", "to": "2025-12-31", "advancesPaidCents": 50000 }
+    ],
+    "heatingCostCents": 100000,
+    "heatingConsumptionSharePercent": 70,
+    "heatingBaseProration": "degree_days",
+    "heatingConsumptionByOccupancy": { "t1": 600, "t2": 400 }
+  },
+  "expected": {
+    "statements": {
+      "t1": {
+        "heatingBaseCents": 13500,
+        "heatingConsumptionCents": 42000,
+        "totalCents": 55500,
+        "balanceCents": 5500
+      },
+      "t2": {
+        "heatingBaseCents": 16500,
+        "heatingConsumptionCents": 28000,
+        "totalCents": 44500,
+        "balanceCents": -5500
+      }
+    },
+    "landlordTotalCents": 0
+  }
+}

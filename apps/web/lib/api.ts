@@ -6,12 +6,6 @@ import { config } from "./config";
 /** Cookie of the interface that carries the API session token. */
 export const SESSION_COOKIE = "session";
 
-/** Holds the two-factor secret between the two setup steps; never in the URL. */
-export const TOTP_SETUP_COOKIE = "totp_setup";
-
-/** Holds freshly created recovery codes until the user confirms having noted them. */
-export const RECOVERY_CODES_COOKIE = "recovery_codes";
-
 /** An error answer of the API. */
 export class ApiFailure extends Error {
   constructor(
@@ -62,6 +56,20 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
 }
 
 export const apiGet = <T>(path: string) => api<T>("GET", path);
+
+/** Returns the parsed response when authenticated, or null on 401 without redirecting. */
+export async function apiGetOptional<T>(path: string): Promise<T | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  const res = await apiRequest("GET", path);
+  if (res.status === 401) return null;
+  if (!res.ok) {
+    const error = await readError(res);
+    throw new ApiFailure(res.status, error.code, error.fields);
+  }
+  const text = await res.text();
+  return (text ? JSON.parse(text) : null) as T | null;
+}
 
 /** Sends a file as the raw body. Errors throw ApiFailure like `api`. */
 export async function apiUpload<T>(path: string, bytes: ArrayBuffer): Promise<T> {

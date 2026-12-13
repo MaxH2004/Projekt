@@ -15,6 +15,12 @@ export const POSTING_ACCOUNTS = {
   tenantCredit: "350000",
   /** Tenant security deposits received (liability, including credited deposit interest). */
   tenantDeposit: "355000",
+  /** Non-cash building depreciation (AfA, § 7 EStG). */
+  depreciation: "622100",
+  /** Deductible loan interest (§ 9 Abs. 1 Satz 3 Nr. 1 EStG). */
+  loanInterest: "730000",
+  /** Non-deductible loan principal repayment (reduces liabilities, excluded from Anlage V). */
+  loanPrincipal: "350000",
   income: {
     // Base rent of an apartment; garages and other rooms see BASE_RENT_ACCOUNT.
     base_rent: "410500",
@@ -63,4 +69,8 @@ export const ENTRY_DESCRIPTION = {
   otherBookingReversal: "bank_booking_reversal",
   depositInterest: "deposit_interest",
   depositInterestReversal: "deposit_interest_reversal",
+  depreciation: "depreciation",
+  depreciationReversal: "depreciation_reversal",
+  loanRepayment: "loan_repayment",
+  loanRepaymentReversal: "loan_repayment_reversal",
 } as const;

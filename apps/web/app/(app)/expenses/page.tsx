@@ -1,26 +1,30 @@
-import { OPERATING_COST_CATEGORY_KEYS, type Account, type DocumentInfo, type Expense } from "@hv/contracts";
+import { OPERATING_COST_CATEGORY_KEYS, type Account, type DepreciationEntry, type DocumentInfo, type Expense, type LoanRepaymentEntry } from "@hv/contracts";
 import { Documents } from "../../../components/documents";
 import { ExpenseLines } from "../../../components/expense-lines";
 import { Field } from "../../../components/field";
 import { ActionButton, Form } from "../../../components/form";
+import { ReceiptExtractor } from "../../../components/receipt-extractor";
 import { apiGet } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
 import { accountName } from "../../../lib/messages";
 import { formatDate, formatMoney, today } from "../../../lib/money";
 import { loadPortfolio } from "../../../lib/portfolio";
-import { attachReceipt, deleteDocument, uploadDocument } from "../../actions/documents";
-import { recordExpense, reverseExpense } from "../../actions/finance";
+import { attachReceipt, deleteDocument, extractReceipt, uploadDocument } from "../../actions/documents";
+import { recordDepreciation, recordExpense, recordLoanRepayment, reverseDepreciation, reverseExpense, reverseLoanRepayment } from "../../actions/finance";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
   const { locale, t } = await getTranslate();
   const requested = (await searchParams).year;
-  const year = requested && /^\d{4}$/.test(requested) ? requested : today().slice(0, 4);
-  const [portfolio, accounts, expenses, receipts, inbox] = await Promise.all([
+  const parsedYear = requested && /^\d{4}$/.test(requested) ? Number(requested) : NaN;
+  const year = Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? String(parsedYear) : today().slice(0, 4);
+  const [portfolio, accounts, expenses, receipts, inbox, depreciations, loanRepayments] = await Promise.all([
     loadPortfolio(),
     apiGet<Account[]>("/accounts"),
     apiGet<Expense[]>(`/expenses?from=${year}-01-01&to=${year}-12-31`),
     apiGet<DocumentInfo[]>("/documents?receipts=true"),
     apiGet<DocumentInfo[]>("/documents?inbox=true"),
+    apiGet<DepreciationEntry[]>("/depreciation"),
+    apiGet<LoanRepaymentEntry[]>("/loan-repayments"),
   ]);
   const accountByCode = new Map(accounts.map((a) => [a.code, a]));
   const property = (id: string) => portfolio.properties.find((p) => p.id === id)?.name ?? "–";
@@ -122,6 +126,36 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                     </Field>
                   </Form>
                 ) : null}
+                {portfolio.properties.length > 0 ? (
+                  <ReceiptExtractor
+                    documentId={d.id}
+                    extractAction={extractReceipt.bind(null, d.id)}
+                    recordAction={recordExpense}
+                    accounts={accounts.filter((a) => a.forExpenses).map((a) => ({ value: a.code, label: `${a.code} ${accountName(t, a)}` }))}
+                    properties={portfolio.properties.map((p) => ({ value: p.id, label: p.name }))}
+                    categories={[{ value: "", label: t("category.none") }, ...OPERATING_COST_CATEGORY_KEYS.map((c) => ({ value: c, label: t(`category.${c}`) }))]}
+                    defaultDate={today()}
+                    labels={{
+                      extract: t("expenses.extract"),
+                      extracting: t("expenses.extracting"),
+                      confirmTitle: t("expenses.extractConfirmTitle"),
+                      confirmHint: t("expenses.extractConfirmHint"),
+                      confirmSubmit: t("expenses.extractConfirmSubmit"),
+                      paidOn: t("field.paidOn"),
+                      paidFrom: t("field.paidFrom"),
+                      bank: t("paidFrom.bank"),
+                      private: t("paidFrom.private"),
+                      vendor: t("field.vendor"),
+                      description: t("field.description"),
+                      account: t("field.account"),
+                      property: t("field.property"),
+                      amount: t("field.amount"),
+                      category: t("field.operatingCostCategory"),
+                      chooseAccount: t("expenses.chooseAccount"),
+                      costHint: t("expenses.extractCostHint"),
+                    }}
+                  />
+                ) : null}
                 <ActionButton action={deleteDocument.bind(null, d.id, "/expenses")} label={t("action.delete")} className="link-button" confirm={t("documents.deleteConfirm")} />
               </li>
             ))}
@@ -188,7 +222,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                   <td className="actions">
                     <details className="receipts">
                       <summary>{t("documents.receipts", { count: receipts.filter((r) => r.expenseId === e.id).length })}</summary>
-                      <Documents documents={receipts.filter((r) => r.expenseId === e.id)} target={{ expenseId: e.id, path: "/expenses" }} kinds={["receipt"]} locale={locale} t={t} />
+                      <Documents documents={receipts.filter((r) => r.expenseId === e.id)} target={{ expenseId: e.id, path: "/expenses" }} kinds={["receipt"]} locale={locale} t={t} readOnly={e.reversed} />
                     </details>
                     {e.reversed ? (
                       t("expenses.reversed")
@@ -209,6 +243,137 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
           </table>
         )}
       </section>
+
+      <div className="columns">
+        <section className="card">
+          <h2>{t("expenses.loanTitle")}</h2>
+          <p className="muted small">{t("expenses.loanHint")}</p>
+          {portfolio.properties.length > 0 ? (
+            <Form action={recordLoanRepayment} submit={t("action.save")} className="form inline">
+              <Field label={t("field.property")}>
+                <select name="propertyId" required>
+                  {portfolio.properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("field.paidOn")}>
+                <input name="paidOn" type="date" required defaultValue={today()} />
+              </Field>
+              <Field label={t("field.paidFrom")}>
+                <select name="paidFrom" defaultValue="bank">
+                  <option value="bank">{t("paidFrom.bank")}</option>
+                  <option value="private">{t("paidFrom.private")}</option>
+                </select>
+              </Field>
+              <Field label={t("field.interest")}>
+                <input name="interest" inputMode="decimal" placeholder="0,00" data-field="interestCents" />
+              </Field>
+              <Field label={t("field.principal")}>
+                <input name="principal" inputMode="decimal" placeholder="0,00" data-field="principalCents" />
+              </Field>
+            </Form>
+          ) : null}
+          {loanRepayments.length > 0 ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("field.paidOn")}</th>
+                  <th>{t("field.property")}</th>
+                  <th className="num">{t("field.interest")}</th>
+                  <th className="num">{t("field.principal")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {loanRepayments.map((lr) => (
+                  <tr key={lr.id} className={lr.reversed ? "struck" : undefined}>
+                    <td>{formatDate(lr.paidOn, locale)}</td>
+                    <td>{property(lr.propertyId)}</td>
+                    <td className="num">{formatMoney(lr.interestCents, locale)}</td>
+                    <td className="num">{formatMoney(lr.principalCents, locale)}</td>
+                    <td className="actions">
+                      {lr.reversed ? (
+                        t("expenses.reversed")
+                      ) : (
+                        <details>
+                          <summary>{t("expenses.reverse")}</summary>
+                          <Form action={reverseLoanRepayment.bind(null, lr.id)} submit={t("expenses.reverse")} className="form compact">
+                            <Field label={t("field.bookingDate")}>
+                              <input name="bookingDate" type="date" required defaultValue={today()} />
+                            </Field>
+                          </Form>
+                        </details>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
+
+        <section className="card">
+          <h2>{t("expenses.depreciationTitle")}</h2>
+          <p className="muted small">{t("expenses.depreciationHint")}</p>
+          {portfolio.properties.length > 0 ? (
+            <Form action={recordDepreciation} submit={t("action.save")} className="form inline">
+              <Field label={t("field.property")}>
+                <select name="propertyId" required>
+                  {portfolio.properties.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label={t("field.bookingDate")}>
+                <input name="bookingDate" type="date" required defaultValue={`${year}-12-31`} />
+              </Field>
+              <Field label={t("field.amount")}>
+                <input name="amount" inputMode="decimal" required placeholder="0,00" data-field="amountCents" />
+              </Field>
+            </Form>
+          ) : null}
+          {depreciations.length > 0 ? (
+            <table>
+              <thead>
+                <tr>
+                  <th>{t("field.bookingDate")}</th>
+                  <th>{t("field.property")}</th>
+                  <th className="num">{t("field.amount")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {depreciations.map((dep) => (
+                  <tr key={dep.id} className={dep.reversed ? "struck" : undefined}>
+                    <td>{formatDate(dep.bookingDate, locale)}</td>
+                    <td>{property(dep.propertyId)}</td>
+                    <td className="num">{formatMoney(dep.amountCents, locale)}</td>
+                    <td className="actions">
+                      {dep.reversed ? (
+                        t("expenses.reversed")
+                      ) : (
+                        <details>
+                          <summary>{t("expenses.reverse")}</summary>
+                          <Form action={reverseDepreciation.bind(null, dep.id)} submit={t("expenses.reverse")} className="form compact">
+                            <Field label={t("field.bookingDate")}>
+                              <input name="bookingDate" type="date" required defaultValue={today()} />
+                            </Field>
+                          </Form>
+                        </details>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </section>
+      </div>
     </>
   );
 }

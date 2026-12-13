@@ -1,18 +1,25 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Req, Res, UseGuards } from "@nestjs/common";
 import {
   emailChangeSchema,
   localeChangeSchema,
   loginRequestSchema,
+  oauthCallbackRequestSchema,
+  oauthProviderSchema,
+  oauthStartRequestSchema,
   passwordChangeSchema,
   registerRequestSchema,
   secondFactorConfirmSchema,
   totpEnableRequestSchema,
+  totpSetupRequestSchema,
   type MeResponse,
+  type OAuthCallbackResponse,
+  type OAuthProvidersResponse,
+  type OAuthStartResponse,
   type RecoveryCodesResponse,
   type TotpSetupResponse,
 } from "@hv/contracts";
 import type { Request, Response } from "express";
-import { parseBody } from "../../common/api-error.js";
+import { ApiError, parseBody } from "../../common/api-error.js";
 import { APP_CONFIG, type AppConfig } from "../../common/config.js";
 import { RateLimiter } from "../../common/rate-limit.js";
 import { IdentityService, type AuthContext, type NewSession } from "./identity.service.js";
@@ -42,19 +49,19 @@ export class IdentityController {
   @Post("password")
   @HttpCode(204)
   @UseGuards(SessionGuard)
-  async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
+  async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.limiter.hit("credentials", clientOf(req));
-    const input = parseBody(passwordChangeSchema, body);
-    await this.identity.changePassword(req.auth!, req.sessionToken!, input.currentPassword, input.newPassword);
+    const { currentPassword, newPassword, ...factor } = parseBody(passwordChangeSchema, body);
+    this.setCookie(res, await this.identity.changePassword(req.auth!, currentPassword, newPassword, factor));
   }
 
   @Post("email")
   @HttpCode(204)
   @UseGuards(SessionGuard)
-  async changeEmail(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
+  async changeEmail(@Req() req: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.limiter.hit("credentials", clientOf(req));
-    const input = parseBody(emailChangeSchema, body);
-    await this.identity.changeEmail(req.auth!, input.password, input.email);
+    const { password, email, ...factor } = parseBody(emailChangeSchema, body);
+    this.setCookie(res, await this.identity.changeEmail(req.auth!, password, email, factor));
   }
 
   @Post("logout")
@@ -81,8 +88,9 @@ export class IdentityController {
   @Post("totp/setup")
   @HttpCode(200)
   @UseGuards(SessionGuard)
-  setupTotp(@Auth() auth: AuthContext): Promise<TotpSetupResponse> {
-    return this.identity.setupTotp(auth);
+  async setupTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<TotpSetupResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
+    return this.identity.setupTotp(req.auth!, parseBody(totpSetupRequestSchema, body).password);
   }
 
   /** Returns the recovery codes; they are shown only this once. */
@@ -91,7 +99,7 @@ export class IdentityController {
   @UseGuards(SessionGuard)
   async enableTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<RecoveryCodesResponse> {
     await this.limiter.hit("credentials", clientOf(req));
-    return this.identity.enableTotp(req.auth!, parseBody(totpEnableRequestSchema, body).code);
+    return this.identity.enableTotp(req.auth!, req.sessionToken!, parseBody(totpEnableRequestSchema, body).code);
   }
 
   @Post("totp/disable")
@@ -100,7 +108,7 @@ export class IdentityController {
   async disableTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
     await this.limiter.hit("credentials", clientOf(req));
     const { password, ...factor } = parseBody(secondFactorConfirmSchema, body);
-    await this.identity.disableTotp(req.auth!, password, factor);
+    await this.identity.disableTotp(req.auth!, req.sessionToken!, password, factor);
   }
 
   @Post("totp/recovery-codes")
@@ -109,7 +117,51 @@ export class IdentityController {
   async regenerateRecoveryCodes(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<RecoveryCodesResponse> {
     await this.limiter.hit("credentials", clientOf(req));
     const { password, ...factor } = parseBody(secondFactorConfirmSchema, body);
-    return this.identity.regenerateRecoveryCodes(req.auth!, password, factor);
+    return this.identity.regenerateRecoveryCodes(req.auth!, req.sessionToken!, password, factor);
+  }
+
+  @Get("oauth/providers")
+  oauthProviders(): OAuthProvidersResponse {
+    return { providers: this.identity.configuredOAuthProviders() };
+  }
+
+  @Post("oauth/:provider/start")
+  @HttpCode(200)
+  async oauthStart(@Param("provider") rawProvider: string, @Req() req: Request, @Body() body: unknown): Promise<OAuthStartResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
+    const provider = parseBody(oauthProviderSchema, rawProvider);
+    const input = parseBody(oauthStartRequestSchema, body);
+    let linkUserId: string | undefined;
+    if (input.link) {
+      const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+      const auth = token ? await this.identity.resolveSession(token) : null;
+      if (!auth) throw new ApiError("unauthenticated");
+      linkUserId = auth.userId;
+    }
+    return this.identity.startOAuth(provider, input, linkUserId);
+  }
+
+  @Post("oauth/:provider/callback")
+  @HttpCode(200)
+  async oauthCallback(
+    @Param("provider") rawProvider: string,
+    @Req() req: Request,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<OAuthCallbackResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
+    const provider = parseBody(oauthProviderSchema, rawProvider);
+    const result = await this.identity.completeOAuth(provider, parseBody(oauthCallbackRequestSchema, body));
+    if (result.session) this.setCookie(res, result.session);
+    return { linked: result.linked };
+  }
+
+  @Delete("oauth/:provider")
+  @HttpCode(204)
+  @UseGuards(SessionGuard)
+  async unlinkOAuth(@Param("provider") rawProvider: string, @Auth() auth: AuthContext): Promise<void> {
+    const provider = parseBody(oauthProviderSchema, rawProvider);
+    await this.identity.unlinkOAuth(auth, provider);
   }
 
   private setCookie(res: Response, session: NewSession): void {
@@ -122,4 +174,14 @@ export class IdentityController {
 /** The client's address; behind a trusted proxy taken from X-Forwarded-For (see TRUST_PROXY). */
 function clientOf(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
+
+function readCookie(header: string | undefined, name: string): string | null {
+  if (!header) return null;
+  for (const part of header.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
+  }
+  return null;
 }

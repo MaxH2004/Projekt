@@ -39,15 +39,17 @@ interface MeterReadingRow {
   readonly meterId: string;
   readonly kind: MeterKind;
   readonly measure: string;
+  readonly replacedOn: string | null;
   readonly replacedByOn: string | null;
-  readonly readingDate: string;
-  readonly value: string;
+  readonly readingDate: string | null;
+  readonly value: string | null;
 }
 
 /**
  * Computes total consumption in normalized milli-units for each unit and meter
- * kind over `[from, to]`. Excludes meters replaced on or before `from`, requires
- * at least two distinct readings (`start.date < end.date`) per active meter,
+ * kind over `[from, to]`. Excludes meters replaced on or before `from` and
+ * meters installed on or after `to`, invalidates any (kind, unit) where an
+ * active meter lacks two distinct readings (`start.date < end.date`),
  * normalizes MWh to kWh, and rejects incompatible measures within the same kind.
  */
 export async function loadUnitConsumption(
@@ -60,32 +62,37 @@ export async function loadUnitConsumption(
   const rows = (
     await c.query<MeterReadingRow>(
       `SELECT m.unit_id AS "unitId", m.id AS "meterId", m.kind, m.measure,
+              m.replaced_on::text AS "replacedOn",
               (SELECT rep.replaced_on::text FROM meter rep WHERE rep.replaced_meter_id = m.id) AS "replacedByOn",
               r.reading_date::text AS "readingDate", trim_scale(r.value)::text AS value
        FROM meter m
-       JOIN meter_reading r ON r.meter_id = m.id
-       WHERE m.unit_id = ANY($1::uuid[]) AND r.reading_date <= $2::date
+       LEFT JOIN meter_reading r ON r.meter_id = m.id AND r.reading_date <= $2::date
+       WHERE m.unit_id = ANY($1::uuid[])
        ORDER BY m.kind, m.unit_id, m.id, r.reading_date`,
       [unitIds, to],
     )
   ).rows;
 
-  // Group readings per meter.
+  // Group readings per active meter.
   const byMeter = new Map<
     string,
-    { kind: MeterKind; unitId: string; measure: string; replacedByOn: string | null; readings: { date: string; milli: bigint }[] }
+    { kind: MeterKind; unitId: string; measure: string; readings: { date: string; milli: bigint }[] }
   >();
   for (const r of rows) {
-    // Meters already replaced on or before the period start belong solely to earlier periods.
+    // Meters replaced on or before `from` belong to earlier periods; meters installed on/after `to` cannot have consumption in [from, to].
     if (r.replacedByOn !== null && r.replacedByOn <= from) continue;
-    const entry = byMeter.get(r.meterId) ?? { kind: r.kind, unitId: r.unitId, measure: r.measure, replacedByOn: r.replacedByOn, readings: [] };
-    entry.readings.push({ date: r.readingDate, milli: toMilliUnits(r.value) });
+    if (r.replacedOn !== null && r.replacedOn >= to) continue;
+    const entry = byMeter.get(r.meterId) ?? { kind: r.kind, unitId: r.unitId, measure: r.measure, readings: [] };
+    if (r.readingDate !== null && r.value !== null) {
+      entry.readings.push({ date: r.readingDate, milli: toMilliUnits(r.value) });
+    }
     byMeter.set(r.meterId, entry);
   }
 
   const totals = new Map<MeterKind, Record<string, bigint>>();
   const canonicalByKind = new Map<MeterKind, string>();
   const incompatibleKinds = new Set<MeterKind>();
+  const incompleteUnits = new Set<string>();
 
   for (const { kind, unitId, measure, readings } of byMeter.values()) {
     // Find start reading: latest reading <= from, else earliest reading inside [from, to].
@@ -98,8 +105,11 @@ export async function loadUnitConsumption(
       }
     }
     const end = readings[readings.length - 1];
-    // Require two distinct readings covering at least part of [from, to]; a single reading is missing consumption, not zero.
-    if (!start || !end || end.date < from || start.date >= end.date) continue;
+    // Every active meter in the unit/chain must have two distinct readings covering [from, to].
+    if (!start || !end || end.date < from || start.date >= end.date) {
+      incompleteUnits.add(`${kind}:${unitId}`);
+      continue;
+    }
     const rawDelta = end.milli - start.milli;
     if (rawDelta < 0n) throw new ApiError("validation_failed", ["meters"]);
 
@@ -116,5 +126,15 @@ export async function loadUnitConsumption(
     totals.set(kind, perUnit);
   }
   for (const bad of incompatibleKinds) totals.delete(bad);
+  for (const key of incompleteUnits) {
+    const sep = key.indexOf(":");
+    const kind = key.slice(0, sep) as MeterKind;
+    const unitId = key.slice(sep + 1);
+    const perUnit = totals.get(kind);
+    if (perUnit) {
+      delete perUnit[unitId];
+      if (Object.keys(perUnit).length === 0) totals.delete(kind);
+    }
+  }
   return totals;
 }
