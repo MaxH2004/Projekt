@@ -1,5 +1,5 @@
 import type { BankTransactionView, Deadline, RentCharge } from "@hv/contracts";
-import { Badge, Card, Icon, PageHeader, ProgressBar, StatTile } from "@hv/ui";
+import { Badge, Card, Icon, PageHeader, ProgressBar } from "@hv/ui";
 import Link from "next/link";
 import { apiGet } from "../lib/api";
 import { getTranslate } from "../lib/locale";
@@ -32,6 +32,8 @@ export async function OverviewDashboard() {
   const byTenancy = new Map<string, number>();
   for (const c of overdue) byTenancy.set(c.tenancyId, (byTenancy.get(c.tenancyId) ?? 0) + c.openCents);
 
+  const actionCount = byTenancy.size + (bank.length > 0 ? 1 : 0);
+
   return (
     <>
       <PageHeader
@@ -39,15 +41,19 @@ export async function OverviewDashboard() {
         subtitle={t("overview.subtitle")}
         actions={
           <div className="quick-bar">
-            <Link className="button" href="/properties">
-              <Icon name="plus" size={14} /> {t("properties.new")}
-            </Link>
             <Link className="button secondary-btn" href="/bank">
               <Icon name="bank" size={14} /> {t("overview.action.bankImport")}
+            </Link>
+            <Link className="button secondary-btn" href="/expenses">
+              <Icon name="receipt" size={14} /> {t("overview.action.recordExpense")}
+            </Link>
+            <Link className="button" href="/settlements">
+              <Icon name="calculator" size={14} /> {t("overview.action.settlement")}
             </Link>
           </div>
         }
       />
+
       {portfolio.properties.length === 0 ? (
         <section className="card callout">
           <h2>{t("overview.start.title")}</h2>
@@ -57,77 +63,125 @@ export async function OverviewDashboard() {
           </Link>
         </section>
       ) : null}
-      <div className="stats">
-        <Link href="/properties" className="stat">
-          <StatTile
-            value={totalUnits}
-            label={t("overview.units")}
-            hint={totalUnits > 0 ? t("overview.occupancy", { rented: rentedUnits, total: totalUnits, percent: occupancyPct }) : undefined}
-            icon={<Icon name="building" />}
-            footer={totalUnits > 0 ? <ProgressBar value={occupancyPct} label={t("overview.units")} /> : undefined}
-          />
+
+      <div className="vp-kpi-grid">
+        <Link href="/properties" className="vp-kpi">
+          <div className="vp-kpi-top">
+            <span className="vp-kpi-label">{t("overview.kpi.occupancy")}</span>
+            <span className="vp-kpi-icon vp-kpi-icon-accent">
+              <Icon name="building" size={16} />
+            </span>
+          </div>
+          <div className="vp-kpi-value">{occupancyPct} %</div>
+          {totalUnits > 0 ? <ProgressBar value={occupancyPct} label={t("overview.units")} /> : null}
+          <div className="vp-kpi-foot">
+            {totalUnits > 0
+              ? `${t("overview.occupancy", { rented: rentedUnits, total: totalUnits, percent: occupancyPct })} · ${t("overview.vacant", { count: vacantUnits })}`
+              : t("overview.units")}
+          </div>
         </Link>
-        <Link href="/tenancies" className="stat">
-          <StatTile
-            value={running.length}
-            label={t("overview.runningTenancies")}
-            hint={totalUnits > 0 ? t("overview.vacant", { count: vacantUnits }) : undefined}
-            icon={<Icon name="contract" />}
-          />
+
+        <Link href="/tenancies" className="vp-kpi">
+          <div className="vp-kpi-top">
+            <span className="vp-kpi-label">{t("overview.monthlyTarget")}</span>
+            <span className="vp-kpi-icon vp-kpi-icon-ok">
+              <Icon name="wallet" size={16} />
+            </span>
+          </div>
+          <div className="vp-kpi-value">{formatMoney(monthlyTargetCents, locale)}</div>
+          <div className="vp-kpi-foot">
+            <span className="vp-pill vp-pill-ok">
+              {running.length} {t("overview.runningTenancies")}
+            </span>
+          </div>
         </Link>
-        <Link href="/rent" className="stat">
-          <StatTile
-            value={formatMoney(monthlyTargetCents, locale)}
-            label={t("overview.monthlyTarget")}
-            hint={t("overview.monthlyTargetHint")}
-            icon={<Icon name="wallet" />}
-          />
+
+        <Link href="/rent" className={overdueTotal > 0 ? "vp-kpi vp-kpi-warn" : "vp-kpi vp-kpi-ok"}>
+          <div className="vp-kpi-top">
+            <span className="vp-kpi-label">{t("overview.overdue")}</span>
+            <span className={overdueTotal > 0 ? "vp-kpi-icon vp-kpi-icon-warn" : "vp-kpi-icon vp-kpi-icon-ok"}>
+              <Icon name={overdueTotal > 0 ? "alert" : "check"} size={16} />
+            </span>
+          </div>
+          <div className="vp-kpi-value">{formatMoney(overdueTotal, locale)}</div>
+          <div className="vp-kpi-foot">
+            {overdueTotal > 0 ? (
+              <span className="vp-pill vp-pill-warn">{t("overview.kpi.overdueCount", { count: overdue.length })}</span>
+            ) : (
+              <span className="vp-pill vp-pill-ok">{t("overview.allSettled")}</span>
+            )}
+          </div>
         </Link>
-        <Link href="/rent" className={overdueTotal > 0 ? "stat warn" : "stat ok"}>
-          <StatTile
-            value={formatMoney(overdueTotal, locale)}
-            label={t("overview.overdue")}
-            hint={overdueTotal === 0 ? t("overview.allSettled") : undefined}
-            icon={<Icon name={overdueTotal > 0 ? "alert" : "check"} />}
-            tone={overdueTotal > 0 ? "warn" : "ok"}
-          />
-        </Link>
-        <Link href="/bank" className={bank.length > 0 ? "stat warn" : "stat"}>
-          <StatTile
-            value={bank.length}
-            label={t("overview.openTransactions")}
-            hint={bank.length === 0 ? t("overview.allBooked") : undefined}
-            icon={<Icon name="bank" />}
-            tone={bank.length > 0 ? "warn" : "default"}
-          />
+
+        <Link href="/bank" className={bank.length > 0 ? "vp-kpi vp-kpi-accent" : "vp-kpi"}>
+          <div className="vp-kpi-top">
+            <span className="vp-kpi-label">{t("overview.openTransactions")}</span>
+            <span className={bank.length > 0 ? "vp-kpi-icon vp-kpi-icon-accent" : "vp-kpi-icon vp-kpi-icon-ok"}>
+              <Icon name="bank" size={16} />
+            </span>
+          </div>
+          <div className="vp-kpi-value">{bank.length}</div>
+          <div className="vp-kpi-foot">
+            {bank.length > 0 ? (
+              <span className="vp-pill vp-pill-accent">{t("overview.kpi.bankReady")}</span>
+            ) : (
+              <span className="vp-pill vp-pill-ok">{t("overview.allBooked")}</span>
+            )}
+          </div>
         </Link>
       </div>
+
       <div className="cockpit-grid">
         <div className="cockpit-main">
-          <Card title={t("overview.overdueByTenancy")}>
-            {byTenancy.size === 0 ? (
-              <p className="muted">{t("overview.nothingOverdue")}</p>
+          <Card
+            title={t("overview.actionNeeded")}
+            actions={
+              actionCount > 0 ? (
+                <Badge label={t("shell.notificationsOpen", { count: actionCount })} tone="warn" />
+              ) : (
+                <Badge label={t("overview.allSettled")} tone="ok" />
+              )
+            }
+          >
+            {actionCount === 0 ? (
+              <div className="vp-clean-state">
+                <span className="vp-kpi-icon vp-kpi-icon-ok">
+                  <Icon name="check" size={16} />
+                </span>
+                <div>
+                  <strong>{t("overview.nothingOverdue")}</strong>
+                  <div className="muted small">{t("overview.allBooked")}</div>
+                </div>
+              </div>
             ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("field.tenancy")}</th>
-                    <th className="num">{t("field.open")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...byTenancy].map(([id, cents]) => (
-                    <tr key={id} className="overdue">
-                      <td>
-                        <Link href={`/tenancies/${id}`}>{portfolio.tenancyLabel(id)}</Link>
-                      </td>
-                      <td className="num">{formatMoney(cents, locale)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="vp-action-list">
+                {[...byTenancy].map(([id, cents]) => (
+                  <Link key={id} href={`/tenancies/${id}`} className="vp-action-row vp-action-warn">
+                    <span className="vp-action-copy">
+                      <strong>{portfolio.tenancyLabel(id)}</strong>
+                      <span className="muted small">{t("overview.overdueByTenancy")}</span>
+                    </span>
+                    <span className="vp-action-right">
+                      <strong className="num">{formatMoney(cents, locale)}</strong>
+                      <span className="vp-action-link">{t("action.show")} →</span>
+                    </span>
+                  </Link>
+                ))}
+                {bank.length > 0 ? (
+                  <Link href="/bank" className="vp-action-row vp-action-accent">
+                    <span className="vp-action-copy">
+                      <strong>{t("shell.notif.bankTitle", { count: bank.length })}</strong>
+                      <span className="muted small">{t("shell.notif.bankDetail")}</span>
+                    </span>
+                    <span className="vp-action-right">
+                      <span className="vp-action-link">{t("overview.action.bankImport")} →</span>
+                    </span>
+                  </Link>
+                ) : null}
+              </div>
             )}
           </Card>
+
           {portfolio.properties.length > 0 ? (
             <Card
               title={t("overview.portfolio")}
@@ -137,36 +191,41 @@ export async function OverviewDashboard() {
                 </Link>
               }
             >
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t("field.property")}</th>
-                    <th className="num">{t("overview.units")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {portfolio.properties.map((prop) => {
-                    const propUnits = portfolio.units.filter((u) => u.propertyId === prop.id);
-                    const propRented = propUnits.filter((u) => rentedUnitIds.has(u.id)).length;
-                    return (
-                      <tr key={prop.id}>
-                        <td>
-                          <Link href={`/properties/${prop.id}`}>{prop.name}</Link>
-                        </td>
-                        <td className="num">
-                          <Badge
-                            label={t("overview.unitsRented", { rented: propRented, total: propUnits.length })}
-                            tone={propUnits.length > 0 && propRented === propUnits.length ? "ok" : "default"}
-                          />
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="vp-property-list">
+                {portfolio.properties.map((prop) => {
+                  const propUnits = portfolio.units.filter((u) => u.propertyId === prop.id);
+                  const propRented = propUnits.filter((u) => rentedUnitIds.has(u.id)).length;
+                  const propPct = propUnits.length > 0 ? Math.round((propRented / propUnits.length) * 100) : 0;
+                  return (
+                    <Link key={prop.id} href={`/properties/${prop.id}`} className="vp-property-row">
+                      <div className="vp-property-main">
+                        <span className="vp-property-icon">
+                          <Icon name="building" size={16} />
+                        </span>
+                        <div className="vp-property-copy">
+                          <strong>{prop.name}</strong>
+                          <span className="muted small">
+                            {t("overview.unitsRented", { rented: propRented, total: propUnits.length })}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="vp-property-meta">
+                        <div className="vp-property-bar">
+                          <ProgressBar value={propPct} label={prop.name} />
+                        </div>
+                        <Badge
+                          label={`${propPct} %`}
+                          tone={propUnits.length > 0 && propRented === propUnits.length ? "ok" : "default"}
+                        />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
             </Card>
           ) : null}
         </div>
+
         <div className="cockpit-side">
           <Card
             title={t("deadlines.next")}
@@ -182,8 +241,13 @@ export async function OverviewDashboard() {
               <DeadlineList deadlines={deadlines.slice(0, 5)} portfolio={portfolio} locale={locale} t={t} />
             )}
           </Card>
+
           <Card title={t("overview.quickActions")}>
             <div className="quick-list">
+              <Link href="/properties" className="quick-item">
+                <Icon name="plus" />
+                <span>{t("properties.new")}</span>
+              </Link>
               <Link href="/bank" className="quick-item">
                 <Icon name="bank" />
                 <span>{t("overview.action.bankImport")}</span>
