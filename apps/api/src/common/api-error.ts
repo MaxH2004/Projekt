@@ -27,6 +27,13 @@ const STATUS: Record<ErrorCode, number> = {
   settlement_key_missing: 422,
   settlement_persons_missing: 422,
   settlement_nothing_to_settle: 422,
+  oauth_provider_not_configured: 503,
+  oauth_state_invalid: 400,
+  oauth_exchange_failed: 502,
+  oauth_email_unverified: 400,
+  oauth_account_exists: 409,
+  oauth_already_linked: 409,
+  oauth_cannot_unlink_last: 409,
 };
 
 /** An error the client can act on. The body is `{ code, fields? }`, never a sentence. */

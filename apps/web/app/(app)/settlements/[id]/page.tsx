@@ -141,8 +141,33 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
                 <td className="num">{money(c.amountCents)}</td>
               </tr>
             ))}
+            {result.heating && result.heating.heatingTotalCents > 0 ? (
+              <tr>
+                <td>{t("category.heating")}</td>
+                <td>{t("settlements.heatingShareSummary", { share: result.heating.heatingConsumptionSharePercent })}</td>
+                <td className="num">{money(result.heating.heatingTotalCents)}</td>
+              </tr>
+            ) : null}
+            {result.heating && result.heating.hotWaterTotalCents > 0 ? (
+              <tr>
+                <td>{t("category.hot_water")}</td>
+                <td>{t("settlements.heatingShareSummary", { share: result.heating.hotWaterConsumptionSharePercent })}</td>
+                <td className="num">{money(result.heating.hotWaterTotalCents)}</td>
+              </tr>
+            ) : null}
           </tbody>
         </table>
+        {result.heating?.co2 ? (
+          <p className="muted small">
+            {t("settlements.co2Summary", {
+              tier: result.heating.co2.tier,
+              landlordPercent: result.heating.co2.landlordPercent,
+              landlordAmount: money(result.heating.co2.landlordShareCents),
+              tenantPercent: result.heating.co2.tenantPercent,
+              tenantAmount: money(result.heating.co2.tenantShareCents),
+            })}
+          </p>
+        ) : null}
       </section>
     </>
   );

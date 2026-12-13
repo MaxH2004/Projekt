@@ -7,13 +7,13 @@ import { PG_POOL } from "./tokens.js";
 
 /** Normalizes client IPs so IPv4-mapped IPv6 and /64 IPv6 interface rotation share one bucket. */
 export function normalizeClientKey(raw: string): string {
-  const trimmed = raw.trim();
+  const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return "unknown";
-  const unmapped = trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+  const zoneIdx = trimmed.indexOf("%");
+  const withoutZone = zoneIdx >= 0 ? trimmed.slice(0, zoneIdx) : trimmed;
+  const unmapped = withoutZone.startsWith("::ffff:") ? withoutZone.slice(7) : withoutZone;
   if (isIP(unmapped) === 6) {
-    const zoneIdx = unmapped.indexOf("%");
-    const addr = zoneIdx >= 0 ? unmapped.slice(0, zoneIdx) : unmapped;
-    const [head, tail] = addr.split("::");
+    const [head, tail] = unmapped.split("::");
     const left = head ? head.split(":") : [];
     const right = tail ? tail.split(":") : [];
     const missing = Math.max(0, 8 - left.length - right.length);

@@ -35,6 +35,41 @@ export type TotpSetupRequest = z.infer<typeof totpSetupRequestSchema>;
 export const totpEnableRequestSchema = z.object({ code: totpCodeSchema });
 export type TotpEnableRequest = z.infer<typeof totpEnableRequestSchema>;
 
+export const OAUTH_PROVIDERS = ["google", "apple", "microsoft"] as const;
+export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
+export const oauthProviderSchema = z.enum(OAUTH_PROVIDERS);
+
+export interface OAuthIdentitySummary {
+  readonly provider: OAuthProvider;
+  readonly email: string | null;
+  readonly linkedAt: string;
+}
+
+export interface OAuthProvidersResponse {
+  readonly providers: readonly OAuthProvider[];
+}
+
+export const oauthStartRequestSchema = z.object({
+  redirectUri: z.url().max(500),
+  locale: z.enum(SUPPORTED_LOCALES).optional(),
+  link: z.boolean().optional(),
+});
+export type OAuthStartRequest = z.infer<typeof oauthStartRequestSchema>;
+
+export interface OAuthStartResponse {
+  readonly authorizationUrl: string;
+}
+
+export const oauthCallbackRequestSchema = z.object({
+  code: z.string().min(1).max(4000),
+  state: z.string().min(1).max(500),
+});
+export type OAuthCallbackRequest = z.infer<typeof oauthCallbackRequestSchema>;
+
+export interface OAuthCallbackResponse {
+  readonly linked: boolean;
+}
+
 export interface MeResponse {
   readonly userId: string;
   readonly email: string;
@@ -42,6 +77,8 @@ export interface MeResponse {
   readonly organizationId: string;
   readonly organizationName: string;
   readonly totpEnabled: boolean;
+  readonly hasPassword: boolean;
+  readonly oauthProviders: readonly OAuthIdentitySummary[];
 }
 
 export interface TotpSetupResponse {
@@ -53,7 +90,7 @@ export interface TotpSetupResponse {
 
 export const passwordChangeSchema = z
   .object({
-    currentPassword: z.string().min(1).max(200),
+    currentPassword: z.string().min(1).max(200).optional(),
     newPassword: passwordSchema,
     totpCode: totpCodeSchema.optional(),
     recoveryCode: recoveryCodeSchema.optional(),

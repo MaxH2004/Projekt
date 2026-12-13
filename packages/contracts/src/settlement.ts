@@ -35,48 +35,22 @@ export const settlementPeriodSchema = z
   .object({ propertyId: idSchema, from: firstOfMonth, to: lastOfMonth, costBasis: z.enum(COST_BASES).default("payment_date") })
   .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
 
-export const settlementConfigSchema = z
-  .object({
-    propertyId: idSchema,
-    from: firstOfMonth,
-    to: lastOfMonth,
-    costBasis: z.enum(COST_BASES).optional(),
-    /** Key for every category that has costs in the period. */
-    keys: z.partialRecord(
-      z.enum(OPERATING_COST_CATEGORY_KEYS),
-      z
-        .object({
-          key: z.enum(SETTLEMENT_KEYS),
-          directUnitId: idSchema.nullish(),
-          /** Optional meter kind to pull consumption readings from when key === "consumption". */
-          meterKind: z.enum(METER_KINDS).nullish(),
-        })
-        .refine((v) => v.key !== "direct" || Boolean(v.directUnitId), { path: ["directUnitId"] }),
-    ),
-    /** Persons per tenancy, needed for the `persons` key. */
-    personsByTenancy: z.record(idSchema, z.number().int().min(0).max(99)).default({}),
-    /** Persons a vacant unit counts as under the `persons` key. No default: the user decides. */
-    vacancyPersons: z.number().int().min(0).max(99).nullish(),
-  })
-  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
-
-export const settlementFinalizeSchema = settlementConfigSchema.and(z.object({ dueDate: isoDateSchema }));
-
-export type SettlementConfig = z.infer<typeof settlementConfigSchema>;
-
 export const CO2_RESTRICTIONS = ["none", "half", "exempt"] as const;
+export type Co2Restriction = (typeof CO2_RESTRICTIONS)[number];
+export const CO2_BUILDING_TYPES = ["residential", "non_residential"] as const;
+export type Co2BuildingType = (typeof CO2_BUILDING_TYPES)[number];
+export const HEATING_BASE_PRORATIONS = ["calendar_days", "degree_days"] as const;
+export type HeatingBaseProration = (typeof HEATING_BASE_PRORATIONS)[number];
 
 const MAX_QUANTITY = 100_000_000_000;
 
-export const heatingPreviewSchema = z
+/** HeizkostenV + CO2KostAufG configuration shared by standalone heating preview and combined settlements. */
+export const heatingOptionsSchema = z
   .object({
-    propertyId: idSchema,
-    from: firstOfMonth,
-    to: lastOfMonth,
-    costBasis: z.enum(COST_BASES).default("payment_date"),
     heatingConsumptionSharePercent: z.number().int().min(50).max(70).default(70),
     hotWaterConsumptionSharePercent: z.number().int().min(50).max(70).optional(),
     pre1994UninsulatedOilGas: z.boolean().default(false),
+    heatingBaseProration: z.enum(HEATING_BASE_PRORATIONS).default("calendar_days"),
     combinedSeparation: z
       .discriminatedUnion("method", [
         z
@@ -102,12 +76,56 @@ export const heatingPreviewSchema = z
         co2CostCents: centsSchema,
         totalCo2Grams: z.number().int().min(0).max(MAX_QUANTITY),
         restriction: z.enum(CO2_RESTRICTIONS).default("none"),
+        buildingType: z.enum(CO2_BUILDING_TYPES).default("residential"),
       })
       .optional(),
     reductionByTenancy: z.record(idSchema, z.union([z.literal(0), z.literal(3), z.literal(6), z.literal(15)])).optional(),
   })
-  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] })
   .refine((p) => !p.pre1994UninsulatedOilGas || p.heatingConsumptionSharePercent === 70, { path: ["heatingConsumptionSharePercent"] });
+
+export type HeatingOptions = z.infer<typeof heatingOptionsSchema>;
+
+export const settlementConfigSchema = z
+  .object({
+    propertyId: idSchema,
+    from: firstOfMonth,
+    to: lastOfMonth,
+    costBasis: z.enum(COST_BASES).optional(),
+    /** Key for every category that has costs in the period. */
+    keys: z.partialRecord(
+      z.enum(OPERATING_COST_CATEGORY_KEYS),
+      z
+        .object({
+          key: z.enum(SETTLEMENT_KEYS),
+          directUnitId: idSchema.nullish(),
+          /** Optional meter kind to pull consumption readings from when key === "consumption". */
+          meterKind: z.enum(METER_KINDS).nullish(),
+        })
+        .refine((v) => v.key !== "direct" || Boolean(v.directUnitId), { path: ["directUnitId"] }),
+    ),
+    /** Persons per tenancy, needed for the `persons` key. */
+    personsByTenancy: z.record(idSchema, z.number().int().min(0).max(99)).default({}),
+    /** Persons a vacant unit counts as under the `persons` key. No default: the user decides. */
+    vacancyPersons: z.number().int().min(0).max(99).nullish(),
+    /** Optional HeizkostenV + CO2KostAufG configuration to include heating and hot water in this settlement. */
+    heating: heatingOptionsSchema.optional(),
+  })
+  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
+
+export const settlementFinalizeSchema = settlementConfigSchema.and(z.object({ dueDate: isoDateSchema }));
+
+export type SettlementConfig = z.infer<typeof settlementConfigSchema>;
+
+export const heatingPreviewSchema = heatingOptionsSchema
+  .and(
+    z.object({
+      propertyId: idSchema,
+      from: firstOfMonth,
+      to: lastOfMonth,
+      costBasis: z.enum(COST_BASES).default("payment_date"),
+    }),
+  )
+  .refine((p) => p.from <= p.to && atMostTwelveMonths(p.from, p.to), { path: ["to"] });
 
 export type HeatingPreviewInput = z.infer<typeof heatingPreviewSchema>;
 
@@ -165,6 +183,8 @@ export interface SettlementDraft {
     readonly tenantCount: number;
     /** Covered operating cost advances charged for months of the period. */
     readonly advancesPaidCents: number;
+    /** Covered heating advances charged for months of the period. */
+    readonly heatingAdvancesPaidCents: number;
   }[];
   /** Allocable costs per category: expense lines of the property in the period. */
   readonly costs: readonly {
@@ -200,6 +220,26 @@ export interface SettlementCorrectionSummary {
   readonly landlordDeltaCents: number;
 }
 
+export interface SettlementHeatingSummary {
+  readonly heatingTotalCents: number;
+  readonly hotWaterTotalCents: number;
+  readonly heatingConsumptionSharePercent: number;
+  readonly hotWaterConsumptionSharePercent: number;
+  readonly co2: HeatingPreviewResult["co2"];
+  readonly landlord: HeatingPreviewResult["landlord"];
+}
+
+export interface SettlementHeatingStatement {
+  readonly heatingBaseCents: number;
+  readonly heatingConsumptionCents: number;
+  readonly hotWaterBaseCents: number;
+  readonly hotWaterConsumptionCents: number;
+  readonly reductionCents: number;
+  readonly totalCents: number;
+  readonly advancesPaidCents: number;
+  readonly balanceCents: number;
+}
+
 export interface SettlementResult {
   readonly ruleSetId: string;
   readonly periodDays: number;
@@ -223,9 +263,13 @@ export interface SettlementResult {
     readonly balanceCents: number;
     /** Tenant share of § 35a EStG labour costs split by the same keys as the underlying operating costs. */
     readonly section35a?: { readonly householdCents: number; readonly craftsmanCents: number };
+    /** Present when heating & hot water costs (HeizkostenV / CO2KostAufG) were settled together. */
+    readonly heating?: SettlementHeatingStatement;
   }[];
-  /** Shares of vacant units and days, borne by the landlord. */
+  /** Shares of vacant units and days, borne by the landlord (including landlord CO2 & heating shares when combined). */
   readonly landlordCents: number;
+  /** Present when heating & hot water costs (HeizkostenV / CO2KostAufG) were settled together. */
+  readonly heating?: SettlementHeatingSummary;
   /** Present on correction settlements: delta compared to the superseded settlement. */
   readonly correction?: SettlementCorrectionSummary;
 }

@@ -3,6 +3,7 @@ import {
   HEATING_CATEGORY_KEYS,
   OPERATING_COST_CATEGORY_KEYS,
   type CostBasis,
+  type HeatingOptions,
   type HeatingPreviewInput,
   type HeatingPreviewResult,
   type OperatingCostCategoryKey,
@@ -109,7 +110,14 @@ export class SettlementService {
         units: data.units.map((u) => ({ id: u.id, label: u.label, areaCentiSqm: u.areaCentiSqm })),
         tenancies: data.tenancies
           .filter((t) => overlapDays(period, t) > 0)
-          .map((t) => ({ id: t.id, unitId: t.unitId, days: overlapDays(period, t), tenantCount: t.tenantCount, advancesPaidCents: Number(t.advancesPaidCents) })),
+          .map((t) => ({
+            id: t.id,
+            unitId: t.unitId,
+            days: overlapDays(period, t),
+            tenantCount: t.tenantCount,
+            advancesPaidCents: Number(t.advancesPaidCents),
+            heatingAdvancesPaidCents: Number(t.heatingAdvancesPaidCents),
+          })),
         costs: data.costs.map((cost) => ({
           category: cost.category,
           amountCents: Number(cost.amountCents),
@@ -125,12 +133,8 @@ export class SettlementService {
   /** Calculates without storing anything. */
   preview(tenantId: string, config: SettlementConfig): Promise<SettlementResult> {
     return this.db.run(tenantId, async (c) => {
-      try {
-        return settle(await this.load(c, config.propertyId, config.from, config.to, config.costBasis), config).result;
-      } catch (err) {
-        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
-        throw err;
-      }
+      const data = await this.load(c, config.propertyId, config.from, config.to, config.costBasis);
+      return this.computeCombined(data, config).result;
     });
   }
 
@@ -142,120 +146,221 @@ export class SettlementService {
   previewHeating(tenantId: string, input: HeatingPreviewInput): Promise<HeatingPreviewResult> {
     return this.db.run(tenantId, async (c) => {
       const data = await this.load(c, input.propertyId, input.from, input.to, input.costBasis);
-      const period = { from: input.from, to: input.to };
-      const tenancies = data.tenancies.filter((t) => overlapDays(period, t) > 0);
-      if (data.excluded.length === 0 || tenancies.length === 0) throw new ApiError("settlement_nothing_to_settle");
-      const missingArea = data.units.filter((u) => u.areaCentiSqm === null).map((u) => `units.${u.id}`);
-      if (missingArea.length > 0) throw new ApiError("settlement_unit_area", missingArea);
+      return this.computeHeating(data, { from: input.from, to: input.to }, input);
+    });
+  }
 
-      const totalAreaCentiSqm = data.units.reduce((sum, u) => sum + BigInt(u.areaCentiSqm!), 0n);
-      const heatingCost = data.excluded.find((e) => e.category === "heating")?.amountCents ?? 0n;
-      const hotWaterCost = data.excluded.find((e) => e.category === "hot_water")?.amountCents ?? 0n;
-      const combinedCost = data.excluded.find((e) => e.category === "combined_heating_hot_water")?.amountCents;
+  private computeHeating(data: Loaded, period: { from: string; to: string }, input: HeatingOptions): HeatingPreviewResult {
+    const tenancies = data.tenancies.filter((t) => overlapDays(period, t) > 0);
+    if (data.excluded.length === 0 || tenancies.length === 0) throw new ApiError("settlement_nothing_to_settle");
+    const missingArea = data.units.filter((u) => u.areaCentiSqm === null).map((u) => `units.${u.id}`);
+    if (missingArea.length > 0) throw new ApiError("settlement_unit_area", missingArea);
 
-      let combinedSeparation: CombinedSeparationInput | undefined;
-      if (combinedCost !== undefined) {
-        if (!input.combinedSeparation) throw new ApiError("validation_failed", ["combinedSeparation"]);
-        if (input.combinedSeparation.method === "heat_meter") {
-          combinedSeparation = {
-            method: "heat_meter",
-            totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
-            hotWaterHeatKwh: BigInt(input.combinedSeparation.hotWaterHeatKwh),
-          };
-        } else if (input.combinedSeparation.method === "volume_formula") {
-          combinedSeparation = {
-            method: "volume_formula",
-            totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
-            hotWaterVolumeM3Milli: BigInt(input.combinedSeparation.hotWaterVolumeM3Milli),
-            hotWaterTempC: input.combinedSeparation.hotWaterTempC,
-          };
-        } else {
-          combinedSeparation = {
-            method: "area_formula",
-            totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
-            totalAreaCentiSqm,
-          };
-        }
-      }
+    const totalAreaCentiSqm = data.units.reduce((sum, u) => sum + BigInt(u.areaCentiSqm!), 0n);
+    const heatingCost = data.excluded.find((e) => e.category === "heating")?.amountCents ?? 0n;
+    const hotWaterCost = data.excluded.find((e) => e.category === "hot_water")?.amountCents ?? 0n;
+    const combinedCost = data.excluded.find((e) => e.category === "combined_heating_hot_water")?.amountCents;
 
-      const toBigMap = (rec: Record<string, number> | undefined) =>
-        rec ? Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, BigInt(v)])) : undefined;
-
-      const heatFromMeters = data.consumptionByMeterKind?.get("heat");
-      const hwFromMeters = data.consumptionByMeterKind?.get("water_hot");
-
-      try {
-        const res = settleHeatingCosts({
-          period,
-          units: data.units.map((u) => ({ id: u.id, areaCentiSqm: BigInt(u.areaCentiSqm!) })),
-          occupancies: tenancies.map((t) => ({
-            id: t.id,
-            unitId: t.unitId,
-            from: t.from,
-            to: t.to,
-            advancesPaidCents: t.heatingAdvancesPaidCents,
-            reductionPercent: input.reductionByTenancy?.[t.id],
-          })),
-          heatingCostCents: heatingCost,
-          hotWaterCostCents: hotWaterCost,
-          ...(combinedCost !== undefined ? { combinedCostCents: combinedCost, combinedSeparation } : {}),
-          heatingConsumptionSharePercent: input.heatingConsumptionSharePercent,
-          hotWaterConsumptionSharePercent: input.hotWaterConsumptionSharePercent,
-          pre1994UninsulatedOilGas: input.pre1994UninsulatedOilGas,
-          heatingConsumptionByUnit: toBigMap(input.heatingConsumptionByUnit) ?? heatFromMeters,
-          hotWaterConsumptionByUnit: toBigMap(input.hotWaterConsumptionByUnit) ?? hwFromMeters,
-          ...(input.co2
-            ? {
-                co2: {
-                  co2CostCents: BigInt(input.co2.co2CostCents),
-                  totalCo2Grams: BigInt(input.co2.totalCo2Grams),
-                  restriction: input.co2.restriction,
-                },
-              }
-            : {}),
-        });
-
-        return {
-          ruleSetId: res.ruleSetId,
-          periodDays: res.periodDays,
-          deadline: res.deadline,
-          heatingTotalCents: Number(res.heatingTotalCents),
-          hotWaterTotalCents: Number(res.hotWaterTotalCents),
-          co2: res.co2
-            ? {
-                emissionTenthKgPerSqm: res.co2.emissionTenthKgPerSqm,
-                tier: res.co2.tier,
-                landlordPercent: res.co2.landlordPercent,
-                tenantPercent: res.co2.tenantPercent,
-                landlordShareCents: Number(res.co2.landlordShareCents),
-                tenantShareCents: Number(res.co2.tenantShareCents),
-              }
-            : null,
-          statements: res.statements.map((s) => ({
-            tenancyId: s.occupancyId,
-            unitId: s.unitId,
-            days: s.days,
-            heatingBaseCents: Number(s.heatingBaseCents),
-            heatingConsumptionCents: Number(s.heatingConsumptionCents),
-            hotWaterBaseCents: Number(s.hotWaterBaseCents),
-            hotWaterConsumptionCents: Number(s.hotWaterConsumptionCents),
-            reductionCents: Number(s.reductionCents),
-            totalCents: Number(s.totalCents),
-            advancesPaidCents: Number(s.advancesPaidCents),
-            balanceCents: Number(s.balanceCents),
-          })),
-          landlord: {
-            co2ShareCents: Number(res.landlord.co2ShareCents),
-            vacancyCents: Number(res.landlord.vacancyCents),
-            reductionCents: Number(res.landlord.reductionCents),
-            totalCents: Number(res.landlord.totalCents),
-          },
+    let combinedSeparation: CombinedSeparationInput | undefined;
+    if (combinedCost !== undefined) {
+      if (!input.combinedSeparation) throw new ApiError("validation_failed", ["combinedSeparation"]);
+      if (input.combinedSeparation.method === "heat_meter") {
+        combinedSeparation = {
+          method: "heat_meter",
+          totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
+          hotWaterHeatKwh: BigInt(input.combinedSeparation.hotWaterHeatKwh),
         };
+      } else if (input.combinedSeparation.method === "volume_formula") {
+        combinedSeparation = {
+          method: "volume_formula",
+          totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
+          hotWaterVolumeM3Milli: BigInt(input.combinedSeparation.hotWaterVolumeM3Milli),
+          hotWaterTempC: input.combinedSeparation.hotWaterTempC,
+        };
+      } else {
+        combinedSeparation = {
+          method: "area_formula",
+          totalHeatKwh: BigInt(input.combinedSeparation.totalHeatKwh),
+          totalAreaCentiSqm,
+        };
+      }
+    }
+
+    const toBigMap = (rec: Record<string, number> | undefined) =>
+      rec ? Object.fromEntries(Object.entries(rec).map(([k, v]) => [k, BigInt(v)])) : undefined;
+
+    const heatFromMeters = data.consumptionByMeterKind?.get("heat");
+    const hwFromMeters = data.consumptionByMeterKind?.get("water_hot");
+
+    try {
+      const res = settleHeatingCosts({
+        period,
+        units: data.units.map((u) => ({ id: u.id, areaCentiSqm: BigInt(u.areaCentiSqm!) })),
+        occupancies: tenancies.map((t) => ({
+          id: t.id,
+          unitId: t.unitId,
+          from: t.from,
+          to: t.to,
+          advancesPaidCents: t.heatingAdvancesPaidCents,
+          reductionPercent: input.reductionByTenancy?.[t.id],
+        })),
+        heatingCostCents: heatingCost,
+        hotWaterCostCents: hotWaterCost,
+        ...(combinedCost !== undefined ? { combinedCostCents: combinedCost, combinedSeparation } : {}),
+        heatingConsumptionSharePercent: input.heatingConsumptionSharePercent,
+        hotWaterConsumptionSharePercent: input.hotWaterConsumptionSharePercent,
+        pre1994UninsulatedOilGas: input.pre1994UninsulatedOilGas,
+        heatingBaseProration: input.heatingBaseProration,
+        heatingConsumptionByUnit: toBigMap(input.heatingConsumptionByUnit) ?? heatFromMeters,
+        hotWaterConsumptionByUnit: toBigMap(input.hotWaterConsumptionByUnit) ?? hwFromMeters,
+        ...(input.co2
+          ? {
+              co2: {
+                co2CostCents: BigInt(input.co2.co2CostCents),
+                totalCo2Grams: BigInt(input.co2.totalCo2Grams),
+                restriction: input.co2.restriction,
+                buildingType: input.co2.buildingType,
+              },
+            }
+          : {}),
+      });
+
+      return {
+        ruleSetId: res.ruleSetId,
+        periodDays: res.periodDays,
+        deadline: res.deadline,
+        heatingTotalCents: Number(res.heatingTotalCents),
+        hotWaterTotalCents: Number(res.hotWaterTotalCents),
+        co2: res.co2
+          ? {
+              emissionTenthKgPerSqm: res.co2.emissionTenthKgPerSqm,
+              tier: res.co2.tier,
+              landlordPercent: res.co2.landlordPercent,
+              tenantPercent: res.co2.tenantPercent,
+              landlordShareCents: Number(res.co2.landlordShareCents),
+              tenantShareCents: Number(res.co2.tenantShareCents),
+            }
+          : null,
+        statements: res.statements.map((s) => ({
+          tenancyId: s.occupancyId,
+          unitId: s.unitId,
+          days: s.days,
+          heatingBaseCents: Number(s.heatingBaseCents),
+          heatingConsumptionCents: Number(s.heatingConsumptionCents),
+          hotWaterBaseCents: Number(s.hotWaterBaseCents),
+          hotWaterConsumptionCents: Number(s.hotWaterConsumptionCents),
+          reductionCents: Number(s.reductionCents),
+          totalCents: Number(s.totalCents),
+          advancesPaidCents: Number(s.advancesPaidCents),
+          balanceCents: Number(s.balanceCents),
+        })),
+        landlord: {
+          co2ShareCents: Number(res.landlord.co2ShareCents),
+          vacancyCents: Number(res.landlord.vacancyCents),
+          reductionCents: Number(res.landlord.reductionCents),
+          totalCents: Number(res.landlord.totalCents),
+        },
+      };
+    } catch (err) {
+      if (err instanceof RangeError) throw new ApiError("validation_failed", ["heating"]);
+      throw err;
+    }
+  }
+
+  /** Computes operating costs and, when `config.heating` is set, merges HeizkostenV + CO2KostAufG into one settlement. */
+  private computeCombined(data: Loaded, config: SettlementConfig): { input: unknown; result: SettlementResult } {
+    if (!config.heating) {
+      try {
+        return settle(data, config);
       } catch (err) {
-        if (err instanceof RangeError) throw new ApiError("validation_failed", ["heating"]);
+        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
         throw err;
       }
+    }
+
+    const heating = this.computeHeating(data, { from: config.from, to: config.to }, config.heating);
+    const heatingSummary: NonNullable<SettlementResult["heating"]> = {
+      heatingTotalCents: heating.heatingTotalCents,
+      hotWaterTotalCents: heating.hotWaterTotalCents,
+      heatingConsumptionSharePercent: config.heating.heatingConsumptionSharePercent,
+      hotWaterConsumptionSharePercent: config.heating.hotWaterConsumptionSharePercent ?? config.heating.heatingConsumptionSharePercent,
+      co2: heating.co2,
+      landlord: heating.landlord,
+    };
+
+    if (data.costs.length === 0) {
+      return {
+        input: { heating: config.heating },
+        result: {
+          ruleSetId: heating.ruleSetId,
+          periodDays: heating.periodDays,
+          deadline: heating.deadline,
+          costs: [],
+          statements: heating.statements.map((h) => ({
+            tenancyId: h.tenancyId,
+            unitId: h.unitId,
+            days: h.days,
+            lines: [],
+            totalCents: h.totalCents,
+            advancesPaidCents: h.advancesPaidCents,
+            balanceCents: h.balanceCents,
+            heating: {
+              heatingBaseCents: h.heatingBaseCents,
+              heatingConsumptionCents: h.heatingConsumptionCents,
+              hotWaterBaseCents: h.hotWaterBaseCents,
+              hotWaterConsumptionCents: h.hotWaterConsumptionCents,
+              reductionCents: h.reductionCents,
+              totalCents: h.totalCents,
+              advancesPaidCents: h.advancesPaidCents,
+              balanceCents: h.balanceCents,
+            },
+          })),
+          landlordCents: heating.landlord.totalCents,
+          heating: heatingSummary,
+        },
+      };
+    }
+
+    let operating: ReturnType<typeof settle>;
+    try {
+      operating = settle(data, config);
+    } catch (err) {
+      if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
+      throw err;
+    }
+    const heatingByTenancy = new Map(heating.statements.map((s) => [s.tenancyId, s]));
+    const statements = operating.result.statements.map((s) => {
+      const h = heatingByTenancy.get(s.tenancyId);
+      if (!h) return s;
+      const totalCents = s.totalCents + h.totalCents;
+      const advancesPaidCents = s.advancesPaidCents + h.advancesPaidCents;
+      return {
+        ...s,
+        totalCents,
+        advancesPaidCents,
+        balanceCents: totalCents - advancesPaidCents,
+        heating: {
+          heatingBaseCents: h.heatingBaseCents,
+          heatingConsumptionCents: h.heatingConsumptionCents,
+          hotWaterBaseCents: h.hotWaterBaseCents,
+          hotWaterConsumptionCents: h.hotWaterConsumptionCents,
+          reductionCents: h.reductionCents,
+          totalCents: h.totalCents,
+          advancesPaidCents: h.advancesPaidCents,
+          balanceCents: h.balanceCents,
+        },
+      };
     });
+
+    return {
+      input: { operating: operating.input, heating: config.heating },
+      result: {
+        ...operating.result,
+        statements,
+        landlordCents: operating.result.landlordCents + heating.landlord.totalCents,
+        heating: heatingSummary,
+      },
+    };
   }
 
   /**
@@ -267,14 +372,7 @@ export class SettlementService {
       // One settlement per property at a time, so two runs cannot both pass the overlap check.
       await c.query("SELECT 1 FROM property WHERE id = $1 FOR UPDATE", [config.propertyId]);
       const data = await this.load(c, config.propertyId, config.from, config.to, config.costBasis);
-      let input: ReturnType<typeof settle>["input"];
-      let result: SettlementResult;
-      try {
-        ({ input, result } = settle(data, config));
-      } catch (err) {
-        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
-        throw err;
-      }
+      const { input, result } = this.computeCombined(data, config);
       const id = (
         await c.query<{ id: string }>(
           `INSERT INTO settlement (tenant_id, property_id, period, rule_set_id, due_date, input, result)
@@ -380,14 +478,7 @@ export class SettlementService {
       const refundedByTenancy = new Map(priorRefunds.map((r) => [r.tenancyId, Number(r.refunded)]));
 
       const data = await this.load(c, config.propertyId, config.from, config.to, config.costBasis);
-      let input: ReturnType<typeof settle>["input"];
-      let rawResult: SettlementResult;
-      try {
-        ({ input, result: rawResult } = settle(data, config));
-      } catch (err) {
-        if (err instanceof RangeError) throw new ApiError("validation_failed", ["to"]);
-        throw err;
-      }
+      const { input, result: rawResult } = this.computeCombined(data, config);
       const diff = diffSettlements(
         {
           statements: prev.result.statements.map((s) => ({

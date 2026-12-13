@@ -51,6 +51,11 @@ export function fields(data: FormData) {
       if (!value) throw new InvalidInput([name]);
       return value;
     },
+    rawText: (name: string) => {
+      const value = data.get(name);
+      if (typeof value !== "string" || value.length === 0) throw new InvalidInput([name]);
+      return value;
+    },
     optionalText: (name: string) => raw(name) || null,
     money: (name: string) => {
       const cents = parseMoney(raw(name));

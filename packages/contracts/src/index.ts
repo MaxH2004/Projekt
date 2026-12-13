@@ -6,9 +6,13 @@ export * from "./tax.js";
 export * from "./organization.js";
 export { ERROR_CODES, type ErrorCode, type ErrorResponse } from "./errors.js";
 export {
+  OAUTH_PROVIDERS,
   PASSWORD_MIN_LENGTH,
   emailSchema,
   loginRequestSchema,
+  oauthCallbackRequestSchema,
+  oauthProviderSchema,
+  oauthStartRequestSchema,
   passwordSchema,
   registerRequestSchema,
   totpSetupRequestSchema,
@@ -18,6 +22,13 @@ export {
   secondFactorConfirmSchema,
   recoveryCodeSchema,
   localeChangeSchema,
+  type OAuthCallbackRequest,
+  type OAuthCallbackResponse,
+  type OAuthIdentitySummary,
+  type OAuthProvider,
+  type OAuthProvidersResponse,
+  type OAuthStartRequest,
+  type OAuthStartResponse,
   type RecoveryCodesResponse,
   type LoginRequest,
   type MeResponse,

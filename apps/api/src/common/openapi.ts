@@ -24,6 +24,8 @@ import {
   meterInputSchema,
   meterReadingInputSchema,
   meterReplaceSchema,
+  oauthCallbackRequestSchema,
+  oauthStartRequestSchema,
   organizationDetailsSchema,
   organizationNameSchema,
   ownerInputSchema,
@@ -97,6 +99,8 @@ const SCHEMAS: Record<string, z.ZodType> = {
   TotpSetupRequest: totpSetupRequestSchema,
   TotpEnableRequest: totpEnableRequestSchema,
   SecondFactorConfirmRequest: secondFactorConfirmSchema,
+  OAuthStartRequest: oauthStartRequestSchema,
+  OAuthCallbackRequest: oauthCallbackRequestSchema,
   OrganizationDetailsInput: organizationDetailsSchema,
   OrganizationNameInput: organizationNameSchema,
   OwnerInput: ownerInputSchema,
@@ -164,6 +168,10 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "post", path: "/auth/totp/enable", tag: "identity", summary: "Verify TOTP code and receive recovery codes", bodySchema: "TotpEnableRequest", responses: { "200": "Recovery codes", "401": "Invalid code", "409": "TOTP not set up or already enabled", "429": "Rate limited" } },
   { method: "post", path: "/auth/totp/disable", tag: "identity", summary: "Disable two-factor authentication", bodySchema: "SecondFactorConfirmRequest", responses: { "204": "TOTP disabled", "401": "Invalid credentials or code", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/totp/recovery-codes", tag: "identity", summary: "Replace all recovery codes", bodySchema: "SecondFactorConfirmRequest", responses: { "200": "New recovery codes", "401": "Invalid credentials or code", "429": "Account locked or rate limited" } },
+  { method: "get", path: "/auth/oauth/providers", tag: "identity", summary: "List configured OAuth quick-login providers", public: true, responses: { "200": "Configured providers" } },
+  { method: "post", path: "/auth/oauth/{provider}/start", tag: "identity", summary: "Start an OAuth quick-login or account-linking flow", public: true, params: [{ name: "provider", in: "path", required: true, schema: { type: "string", enum: ["google", "apple", "microsoft"] } }], bodySchema: "OAuthStartRequest", responses: { "200": "Provider authorization URL", "400": "Validation error", "401": "Unauthenticated when linking", "503": "Provider not configured" } },
+  { method: "post", path: "/auth/oauth/{provider}/callback", tag: "identity", summary: "Complete an OAuth quick-login or account-linking callback", public: true, params: [{ name: "provider", in: "path", required: true, schema: { type: "string", enum: ["google", "apple", "microsoft"] } }], bodySchema: "OAuthCallbackRequest", responses: { "200": "Authenticated or linked", "400": "Invalid state or unverified email", "409": "Account exists or already linked", "502": "Provider token exchange failed" } },
+  { method: "delete", path: "/auth/oauth/{provider}", tag: "identity", summary: "Unlink an OAuth quick-login provider", params: [{ name: "provider", in: "path", required: true, schema: { type: "string", enum: ["google", "apple", "microsoft"] } }], responses: { "204": "Provider unlinked", "404": "Not linked", "409": "Cannot unlink last sign-in method" } },
 
   // Organization
   { method: "get", path: "/organization/details", tag: "organization", summary: "Sender address and bank details", responses: { "200": "Organization details" } },

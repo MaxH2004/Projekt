@@ -1,10 +1,12 @@
-import { formatIban, PASSWORD_MIN_LENGTH, type MeResponse, type OrganizationDetails } from "@hv/contracts";
+import { ERROR_CODES, formatIban, PASSWORD_MIN_LENGTH, type ErrorCode, type MeResponse, type OAuthProvidersResponse, type OrganizationDetails } from "@hv/contracts";
 import Link from "next/link";
 import { Field } from "../../../components/field";
-import { Form } from "../../../components/form";
+import { ActionButton, Form } from "../../../components/form";
 import { TotpPanel } from "../../../components/totp-panel";
-import { apiGet } from "../../../lib/api";
+import { apiGet, apiRequest } from "../../../lib/api";
+import { BACKGROUND_PRESETS, backgroundImagePath, getBackgroundPreset } from "../../../lib/background";
 import { getTranslate } from "../../../lib/locale";
+import { setBackground } from "../../actions/set-background";
 import {
   changeEmail,
   changePassword,
@@ -14,11 +16,22 @@ import {
   renameOrganization,
   saveOrganizationDetails,
   startTotpSetup,
+  unlinkOAuthProvider,
 } from "../../actions/account";
 
-export default async function AccountPage() {
-  const { t } = await getTranslate();
-  const [me, details] = await Promise.all([apiGet<MeResponse>("/auth/me"), apiGet<OrganizationDetails>("/organization/details")]);
+export default async function AccountPage({ searchParams }: { searchParams: Promise<{ oauth?: string; oauthError?: string }> }) {
+  const [{ t }, me, details, oauthRes, query, activeBg] = await Promise.all([
+    getTranslate(),
+    apiGet<MeResponse>("/auth/me"),
+    apiGet<OrganizationDetails>("/organization/details"),
+    apiRequest("GET", "/auth/oauth/providers"),
+    searchParams,
+    getBackgroundPreset(),
+  ]);
+  const availableProviders = oauthRes.ok ? ((await oauthRes.json()) as OAuthProvidersResponse).providers : [];
+  const linkedByProvider = new Map(me.oauthProviders.map((o) => [o.provider, o]));
+  const oauthError =
+    query.oauthError && (ERROR_CODES as readonly string[]).includes(query.oauthError) ? (query.oauthError as ErrorCode) : null;
   return (
     <>
       <h1>{t("account.title")}</h1>
@@ -75,6 +88,30 @@ export default async function AccountPage() {
           </Field>
         </Form>
       </section>
+      <section className="card">
+        <h2>{t("account.background.title")}</h2>
+        <p className="muted">{t("account.background.hint")}</p>
+        <div className="bg-preset-grid">
+          {BACKGROUND_PRESETS.map((preset) => {
+            const img = backgroundImagePath(preset);
+            const active = activeBg.id === preset;
+            return (
+              <form key={preset} action={setBackground}>
+                <input type="hidden" name="background" value={preset} />
+                <button type="submit" className={active ? "bg-preset-card active" : "bg-preset-card"}>
+                  <span className="bg-preset-thumb" style={img ? { backgroundImage: `url('${img}')` } : undefined}>
+                    {img ? null : t("account.background.noneShort")}
+                  </span>
+                  <span className="bg-preset-meta">
+                    <span className="bg-preset-name">{t(`account.background.${preset}`)}</span>
+                    <span className="bg-preset-sub">{active ? t("account.background.active") : t("account.background.choose")}</span>
+                  </span>
+                </button>
+              </form>
+            );
+          })}
+        </div>
+      </section>
       <TotpPanel
         totpEnabled={me.totpEnabled}
         startAction={startTotpSetup}
@@ -101,17 +138,60 @@ export default async function AccountPage() {
           secondFactor: t("field.secondFactor"),
         }}
       />
+      {availableProviders.length > 0 || me.oauthProviders.length > 0 ? (
+        <section className="card">
+          <h2>{t("account.oauthTitle")}</h2>
+          <p className="muted">{t("account.oauthHint")}</p>
+          {query.oauth === "linked" ? <p className="success">{t("account.oauthLinked")}</p> : null}
+          {oauthError ? (
+            <p className="error" role="alert">
+              {t(`error.${oauthError}`)}
+            </p>
+          ) : null}
+          <ul className="oauth-list">
+            {[...new Set([...availableProviders, ...me.oauthProviders.map((o) => o.provider)])].map((provider) => {
+              const linked = linkedByProvider.get(provider);
+              const canUnlink = me.hasPassword || me.oauthProviders.length > 1;
+              return (
+                <li key={provider} className="oauth-list-item">
+                  <div>
+                    <strong>{t(`oauth.provider.${provider}`)}</strong>
+                    {linked ? (
+                      <span className="muted small"> · {linked.email ?? t("account.oauthConnected")}</span>
+                    ) : (
+                      <span className="muted small"> · {t("account.oauthNotConnected")}</span>
+                    )}
+                  </div>
+                  {linked ? (
+                    canUnlink ? (
+                      <ActionButton action={unlinkOAuthProvider.bind(null, provider)} label={t("account.oauthUnlink")} className="link-button" />
+                    ) : (
+                      <span className="muted small">{t("account.oauthLastMethod")}</span>
+                    )
+                  ) : (
+                    <a className="button" href={`/auth/oauth/${provider}?mode=link`}>
+                      {t("account.oauthLink")}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ) : null}
       <div className="columns">
         <section className="card">
-          <h2>{t("account.changePassword")}</h2>
+          <h2>{me.hasPassword ? t("account.changePassword") : t("account.setPassword")}</h2>
           <Form action={changePassword} submit={t("action.save")} success={t("account.passwordChanged")}>
-            <Field label={t("field.currentPassword")}>
-              <input name="currentPassword" type="password" autoComplete="current-password" required />
-            </Field>
+            {me.hasPassword ? (
+              <Field label={t("field.currentPassword")}>
+                <input name="currentPassword" type="password" autoComplete="current-password" required />
+              </Field>
+            ) : null}
             <Field label={t("field.newPassword")} hint={t("register.passwordHint", { min: PASSWORD_MIN_LENGTH })}>
               <input name="newPassword" type="password" autoComplete="new-password" minLength={PASSWORD_MIN_LENGTH} required />
             </Field>
-            {me.totpEnabled ? (
+            {me.hasPassword && me.totpEnabled ? (
               <Field label={t("field.secondFactor")}>
                 <input name="code" autoComplete="one-time-code" required maxLength={24} data-field="totpCode recoveryCode" />
               </Field>

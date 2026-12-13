@@ -31,7 +31,7 @@ const PATHS: Record<IconName, string> = {
   alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
 };
 
-/** Flataro brand mark: pitched roofline enclosing three apartment units. */
+/** UnitWerk brand mark: geometric UW building silhouette in Navy and Cyan. */
 export function BrandMark({ size = 28, className }: { size?: number; className?: string }) {
   return (
     <svg
@@ -42,17 +42,21 @@ export function BrandMark({ size = 28, className }: { size?: number; className?:
       aria-hidden="true"
       className={className ? `brand-svg ${className}` : "brand-svg"}
     >
-      <rect width="32" height="32" rx="6" fill="var(--brand-mark-bg, #0F1218)" />
       <path
-        d="M6.5 14.5L16 7L25.5 14.5"
-        stroke="var(--brand-mark-fg, #FFFFFF)"
-        strokeWidth="2.2"
-        strokeLinecap="square"
-        strokeLinejoin="miter"
+        d="M4 10.4L8.8 7.6V19.6C8.8 21 9.8 21.8 11 21.8C12.3 21.8 13.2 21 13.2 19.6V13.2L16.8 11.2V20.2C16.8 23.8 14.2 26.4 10.8 26.4C6.8 26.4 4 23.7 4 19.6V10.4Z"
+        fill="var(--brand-navy, #13294B)"
       />
-      <rect x="9.5" y="15.5" width="5.5" height="5.5" rx="0.8" fill="var(--brand-mark-fg, #FFFFFF)" />
-      <rect x="17" y="15.5" width="5.5" height="5.5" rx="0.8" fill="var(--brand-cobalt, #2546F0)" />
-      <rect x="9.5" y="22.5" width="5.5" height="4.2" rx="0.8" fill="var(--brand-mark-fg, #FFFFFF)" fillOpacity="0.72" />
+      <path d="M10.4 9L16 5.2V18L10.4 14.8V9Z" fill="var(--brand-navy, #13294B)" />
+      <path d="M16 5.2L21.2 8.8V18.8L16 21.8V5.2Z" fill="var(--brand-cyan, #00A6CE)" />
+      <rect x="17.3" y="9.2" width="1.6" height="1.9" rx="0.25" fill="#FFFFFF" />
+      <rect x="17.3" y="12.2" width="1.6" height="1.9" rx="0.25" fill="#FFFFFF" />
+      <path
+        d="M28 10.4L23.2 7.6V19.6C23.2 21 22.2 21.8 21 21.8C19.7 21.8 18.8 21 18.8 19.6V15.2L15.2 17.2V20.2C15.2 23.8 17.8 26.4 21.2 26.4C25.2 26.4 28 23.7 28 19.6V10.4Z"
+        fill="var(--accent, #009BC2)"
+      />
+      <path d="M6.4 14.4L12.8 11.2L18.4 14.4L25.6 18.4" stroke="#5ECAE6" strokeWidth="1.15" strokeLinecap="round" />
+      <circle cx="6.4" cy="14.4" r="1.4" fill="var(--brand-cyan, #00A6CE)" />
+      <circle cx="25.6" cy="18.4" r="1.4" fill="#FFFFFF" stroke="var(--accent, #009BC2)" strokeWidth="1" />
     </svg>
   );
 }

@@ -12,7 +12,7 @@ type OwnerInput = { name: string; street?: string | null; postalCode?: string | 
 const BUILDING = `id, property_id AS "propertyId", street, postal_code AS "postalCode", city, state`;
 // The area valid today; versions are kept in unit_area.
 const UNIT = `u.id, u.building_id AS "buildingId", u.label, u.usage,
-  (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> current_date) AS "areaCentiSqm",
+  (SELECT a.area_centi_sqm FROM unit_area a WHERE a.unit_id = u.id AND a.valid @> (now() AT TIME ZONE 'Europe/Berlin')::date) AS "areaCentiSqm",
   u.rooms_tenths AS "roomsTenths", u.co_ownership_numerator AS "coOwnershipNumerator", u.co_ownership_denominator AS "coOwnershipDenominator"`;
 
 type PropertyRow = Omit<Property, "ownerId"> & { ownerId: string | null };

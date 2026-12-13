@@ -1,4 +1,4 @@
-import type { Settlement } from "@hv/contracts";
+import { idSchema, type Settlement } from "@hv/contracts";
 import { renderTemplate, renderTemplatePdf, type OperatingCostStatementData } from "@hv/pdf-templates";
 import { ApiFailure, apiGet } from "../../../../../../lib/api";
 import { LETTER_HEADERS, loadSender, recipientOf } from "../../../../../../lib/letters";
@@ -12,6 +12,9 @@ import { loadPortfolio } from "../../../../../../lib/portfolio";
  */
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; tenancyId: string }> }): Promise<Response> {
   const { id, tenancyId } = await params;
+  if (!idSchema.safeParse(id).success || !idSchema.safeParse(tenancyId).success) {
+    return new Response(null, { status: 404 });
+  }
   const asPdf = new URL(request.url).searchParams.get("format") === "pdf";
   let settlement: Settlement;
   try {
@@ -51,6 +54,32 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     dueDate: settlement.dueDate,
     ...(statement.section35a
       ? { section35a: { householdCents: BigInt(statement.section35a.householdCents), craftsmanCents: BigInt(statement.section35a.craftsmanCents) } }
+      : {}),
+    ...(settlement.result.heating && statement.heating
+      ? {
+          heating: {
+            heatingTotalCents: BigInt(settlement.result.heating.heatingTotalCents),
+            hotWaterTotalCents: BigInt(settlement.result.heating.hotWaterTotalCents),
+            heatingConsumptionSharePercent: settlement.result.heating.heatingConsumptionSharePercent,
+            hotWaterConsumptionSharePercent: settlement.result.heating.hotWaterConsumptionSharePercent,
+            heatingBaseCents: BigInt(statement.heating.heatingBaseCents),
+            heatingConsumptionCents: BigInt(statement.heating.heatingConsumptionCents),
+            hotWaterBaseCents: BigInt(statement.heating.hotWaterBaseCents),
+            hotWaterConsumptionCents: BigInt(statement.heating.hotWaterConsumptionCents),
+            reductionCents: BigInt(statement.heating.reductionCents),
+            totalCents: BigInt(statement.heating.totalCents),
+            co2: settlement.result.heating.co2
+              ? {
+                  emissionTenthKgPerSqm: settlement.result.heating.co2.emissionTenthKgPerSqm,
+                  tier: settlement.result.heating.co2.tier,
+                  landlordPercent: settlement.result.heating.co2.landlordPercent,
+                  tenantPercent: settlement.result.heating.co2.tenantPercent,
+                  landlordShareCents: BigInt(settlement.result.heating.co2.landlordShareCents),
+                  tenantShareCents: BigInt(settlement.result.heating.co2.tenantShareCents),
+                }
+              : null,
+          },
+        }
       : {}),
     ...(correctionLine
       ? {

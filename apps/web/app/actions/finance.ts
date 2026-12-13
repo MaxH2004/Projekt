@@ -166,7 +166,7 @@ export async function importCsvStatement(previous: FormState, data: FormData): P
     const file = f.file("file");
     if (file.size > 1_500_000) throw new ApiFailure(413, "file_too_large", ["file"]);
     const iban = f.text("iban");
-    const delimiter = f.text("delimiter");
+    const delimiter = f.rawText("delimiter");
     const decimalSeparator = f.text("decimalSeparator");
     const dateFormat = f.text("dateFormat");
     const skipRowsRaw = f.optionalText("skipRows");

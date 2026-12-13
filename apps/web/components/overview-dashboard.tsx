@@ -1,13 +1,13 @@
 import type { BankTransactionView, Deadline, RentCharge } from "@hv/contracts";
 import { Badge, Card, Icon, PageHeader, ProgressBar, StatTile } from "@hv/ui";
 import Link from "next/link";
-import { DeadlineList } from "../../components/deadline-list";
-import { apiGet } from "../../lib/api";
-import { getTranslate } from "../../lib/locale";
-import { formatMoney, today } from "../../lib/money";
-import { loadPortfolio } from "../../lib/portfolio";
+import { apiGet } from "../lib/api";
+import { getTranslate } from "../lib/locale";
+import { formatMoney, today } from "../lib/money";
+import { loadPortfolio } from "../lib/portfolio";
+import { DeadlineList } from "./deadline-list";
 
-export default async function OverviewPage() {
+export async function OverviewDashboard() {
   const { locale, t } = await getTranslate();
   const [portfolio, open, bank, deadlines] = await Promise.all([
     loadPortfolio(),

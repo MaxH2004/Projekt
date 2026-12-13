@@ -87,8 +87,8 @@ export default async function BankPage() {
             </Field>
             <Field label={t("bank.csvDateFormat")}>
               <select name="dateFormat" defaultValue="de" data-field="mapping.dateFormat">
-                <option value="de">TT.MM.JJJJ</option>
-                <option value="iso">JJJJ-MM-TT</option>
+                <option value="de">{t("bank.csvDateDe")}</option>
+                <option value="iso">{t("bank.csvDateIso")}</option>
               </select>
             </Field>
             <Field label={t("bank.csvHasHeader")}>

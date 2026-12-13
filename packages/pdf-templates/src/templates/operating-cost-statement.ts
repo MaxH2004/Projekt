@@ -36,6 +36,27 @@ export interface OperatingCostStatementData {
   readonly dueDate: string;
   /** Optional tenant share of § 35a EStG labour costs included in the settled expenses. */
   readonly section35a?: { readonly householdCents: bigint; readonly craftsmanCents: bigint };
+  /** Present when HeizkostenV + CO2KostAufG heating & hot water costs are settled in the same statement. */
+  readonly heating?: {
+    readonly heatingTotalCents: bigint;
+    readonly hotWaterTotalCents: bigint;
+    readonly heatingConsumptionSharePercent: number;
+    readonly hotWaterConsumptionSharePercent: number;
+    readonly heatingBaseCents: bigint;
+    readonly heatingConsumptionCents: bigint;
+    readonly hotWaterBaseCents: bigint;
+    readonly hotWaterConsumptionCents: bigint;
+    readonly reductionCents: bigint;
+    readonly totalCents: bigint;
+    readonly co2?: {
+      readonly emissionTenthKgPerSqm: number;
+      readonly tier: number;
+      readonly landlordPercent: number;
+      readonly tenantPercent: number;
+      readonly landlordShareCents: bigint;
+      readonly tenantShareCents: bigint;
+    } | null;
+  };
   /** Present on correction statements: bills/refunds only the delta against the superseded statement. */
   readonly correction?: { readonly previousBalanceCents: bigint; readonly deltaBalanceCents: bigint };
 }
@@ -46,7 +67,7 @@ export interface OperatingCostStatementData {
  * then the advances paid and the balance.
  */
 export function operatingCostStatement(tr: Translator, data: OperatingCostStatementData): string {
-  if (data.lines.length === 0) throw new RangeError("A statement needs at least one cost");
+  if (data.lines.length === 0 && !data.heating) throw new RangeError("A statement needs at least one cost");
   const title = tr.t(data.correction ? "statement.correction.title" : "statement.title");
   const area = (centiSqm: number) => tr.decimal(centiSqm / 100, 2);
   const keyText = (line: OperatingCostStatementData["lines"][number]) => {
@@ -84,7 +105,48 @@ export function operatingCostStatement(tr: Translator, data: OperatingCostStatem
       : effectiveBalance < 0n
         ? html`<p><strong>${tr.t("statement.refund", { amount: tr.money(-effectiveBalance) })}</strong></p>`
         : html`<p><strong>${tr.t(data.correction ? "statement.correction.even" : "statement.even")}</strong></p>`;
-  const hasHeatingLines = data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category));
+  const hasHeatingLines = Boolean(data.heating) || data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category));
+
+  const heatingRows = data.heating
+    ? [
+        data.heating.heatingBaseCents > 0n
+          ? html`<tr><td>${tr.t("statement.heatingSection.heatingBase", { percent: 100 - data.heating.heatingConsumptionSharePercent })}</td><td class="amount">${tr.money(data.heating.heatingTotalCents)}</td><td class="amount">${tr.money(data.heating.heatingBaseCents)}</td></tr>`
+          : null,
+        data.heating.heatingConsumptionCents > 0n
+          ? html`<tr><td>${tr.t("statement.heatingSection.heatingConsumption", { percent: data.heating.heatingConsumptionSharePercent })}</td><td class="amount">${tr.money(data.heating.heatingTotalCents)}</td><td class="amount">${tr.money(data.heating.heatingConsumptionCents)}</td></tr>`
+          : null,
+        data.heating.hotWaterBaseCents > 0n
+          ? html`<tr><td>${tr.t("statement.heatingSection.hotWaterBase", { percent: 100 - data.heating.hotWaterConsumptionSharePercent })}</td><td class="amount">${tr.money(data.heating.hotWaterTotalCents)}</td><td class="amount">${tr.money(data.heating.hotWaterBaseCents)}</td></tr>`
+          : null,
+        data.heating.hotWaterConsumptionCents > 0n
+          ? html`<tr><td>${tr.t("statement.heatingSection.hotWaterConsumption", { percent: data.heating.hotWaterConsumptionSharePercent })}</td><td class="amount">${tr.money(data.heating.hotWaterTotalCents)}</td><td class="amount">${tr.money(data.heating.hotWaterConsumptionCents)}</td></tr>`
+          : null,
+        data.heating.reductionCents > 0n
+          ? html`<tr><td>${tr.t("statement.heatingSection.reduction")}</td><td class="amount">–</td><td class="amount">${tr.money(-data.heating.reductionCents)}</td></tr>`
+          : null,
+      ].filter((r): r is NonNullable<typeof r> => r !== null)
+    : [];
+  const heatingBlock =
+    data.heating && heatingRows.length > 0
+      ? html`<h2>${tr.t("statement.heatingSection.title")}</h2>
+<table>
+<thead><tr><th>${tr.t("statement.column.category")}</th><th class="amount">${tr.t("statement.column.total")}</th><th class="amount">${tr.t("statement.column.share")}</th></tr></thead>
+<tbody>${heatingRows}</tbody>
+<tfoot><tr><td colspan="2">${tr.t("statement.heatingSection.subtotal")}</td><td class="amount">${tr.money(data.heating.totalCents)}</td></tr></tfoot>
+</table>
+${
+  data.heating.co2
+    ? html`<p>${tr.t("statement.heatingSection.co2", {
+        tier: data.heating.co2.tier,
+        emission: tr.decimal(data.heating.co2.emissionTenthKgPerSqm / 10, 1),
+        landlordPercent: data.heating.co2.landlordPercent,
+        landlordAmount: tr.money(data.heating.co2.landlordShareCents),
+        tenantPercent: data.heating.co2.tenantPercent,
+        tenantAmount: tr.money(data.heating.co2.tenantShareCents),
+      })}</p>`
+    : html``
+}`
+      : html``;
 
   const section35aRows = [
     data.section35a && data.section35a.householdCents > 0n
@@ -128,6 +190,7 @@ ${
 </tfoot>
 </table>
 ${balance}
+${heatingBlock}
 ${section35aBlock}
 ${hasHeatingLines ? html`` : html`<p>${tr.t("statement.heating")}</p>`}
 <p>${tr.t("statement.inspection")}</p>

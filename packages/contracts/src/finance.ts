@@ -299,6 +299,57 @@ export interface Expense {
   readonly lines: readonly ExpenseLine[];
 }
 
+// --- Depreciation (AfA, account 622100) and loan repayments (interest 730000 + principal 350000) ---
+
+export const depreciationInputSchema = z.object({
+  propertyId: idSchema,
+  bookingDate: isoDateSchema,
+  amountCents: positiveCents,
+  description: z.string().trim().min(1).max(500).nullish(),
+});
+export type DepreciationInput = z.infer<typeof depreciationInputSchema>;
+
+export interface DepreciationEntry {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly bookingDate: string;
+  readonly amountCents: number;
+  readonly reversed: boolean;
+}
+
+export const loanRepaymentInputSchema = z
+  .object({
+    propertyId: idSchema,
+    paidOn: isoDateSchema,
+    paidFrom: z.enum(["bank", "private"]),
+    interestCents: centsSchema,
+    principalCents: centsSchema,
+    description: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.interestCents + v.principalCents > 0, { path: ["interestCents"] });
+export type LoanRepaymentInput = z.infer<typeof loanRepaymentInputSchema>;
+
+export const bankTransactionLoanSchema = z
+  .object({
+    propertyId: idSchema,
+    interestCents: centsSchema,
+    principalCents: centsSchema,
+    description: z.string().trim().min(1).max(500).nullish(),
+  })
+  .refine((v) => v.interestCents + v.principalCents > 0, { path: ["interestCents"] });
+export type BankTransactionLoanInput = z.infer<typeof bankTransactionLoanSchema>;
+
+export interface LoanRepaymentEntry {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly paidOn: string;
+  readonly paidFrom: "bank" | "private";
+  readonly interestCents: number;
+  readonly principalCents: number;
+  readonly totalCents: number;
+  readonly reversed: boolean;
+}
+
 // --- Income and expenses per property ---
 
 export const incomeStatementQuerySchema = z

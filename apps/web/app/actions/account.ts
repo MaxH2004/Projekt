@@ -1,6 +1,6 @@
 "use server";
 
-import type { RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
+import type { OAuthProvider, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
 import QRCode from "qrcode";
 import { adoptSession, api, ApiFailure, apiRequest, readError } from "../../lib/api";
@@ -17,7 +17,7 @@ export interface RecoveryCodesResult extends FormState {
 export async function startTotpSetup(previous: TotpSetupResult, data: FormData): Promise<TotpSetupResult> {
   let setup: (TotpSetupResponse & { readonly qrSvg: string }) | undefined;
   const state = await formAction(previous, async () => {
-    const res = await api<TotpSetupResponse>("POST", "/auth/totp/setup", { password: fields(data).text("password") });
+    const res = await api<TotpSetupResponse>("POST", "/auth/totp/setup", { password: fields(data).rawText("password") });
     const qrSvg = await QRCode.toString(res.uri, { type: "svg", margin: 1, width: 200 });
     setup = { ...res, qrSvg };
   });
@@ -44,7 +44,7 @@ function optionalFactor(raw: string | null) {
 function confirmation(data: FormData) {
   const f = fields(data);
   const code = f.text("code").replace(/\s+/g, "");
-  return { password: f.text("password"), ...(/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) };
+  return { password: f.rawText("password"), ...(/^\d{6}$/.test(code) ? { totpCode: code } : { recoveryCode: code }) };
 }
 
 export async function regenerateRecoveryCodes(previous: RecoveryCodesResult, data: FormData): Promise<RecoveryCodesResult> {
@@ -66,9 +66,11 @@ export async function disableTotp(previous: FormState, data: FormData): Promise<
 export async function changePassword(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
+    const currentRaw = data.get("currentPassword");
+    const currentPassword = typeof currentRaw === "string" && currentRaw.length > 0 ? currentRaw : undefined;
     const res = await apiRequest("POST", "/auth/password", {
-      currentPassword: f.text("currentPassword"),
-      newPassword: f.text("newPassword"),
+      ...(currentPassword ? { currentPassword } : {}),
+      newPassword: f.rawText("newPassword"),
       ...optionalFactor(f.optionalText("code")),
     });
     if (!res.ok) {
@@ -80,14 +82,26 @@ export async function changePassword(previous: FormState, data: FormData): Promi
   });
 }
 
+export async function unlinkOAuthProvider(provider: OAuthProvider, previous: FormState): Promise<FormState> {
+  return formAction(previous, async () => {
+    await api("DELETE", `/auth/oauth/${provider}`);
+    revalidatePath("/account");
+  });
+}
+
 export async function changeEmail(previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
     const f = fields(data);
-    await api("POST", "/auth/email", {
-      password: f.text("password"),
+    const res = await apiRequest("POST", "/auth/email", {
+      password: f.rawText("password"),
       email: f.text("email"),
       ...optionalFactor(f.optionalText("code")),
     });
+    if (!res.ok) {
+      const error = await readError(res);
+      throw new ApiFailure(res.status, error.code, error.fields);
+    }
+    await adoptSession(res);
     revalidatePath("/account");
   });
 }

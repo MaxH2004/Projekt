@@ -1,11 +1,23 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Inject, Injectable } from "@nestjs/common";
-import type { ErrorCode, LoginRequest, MeResponse, RecoveryCodesResponse, RegisterRequest, TotpSetupResponse } from "@hv/contracts";
+import type {
+  ErrorCode,
+  LoginRequest,
+  MeResponse,
+  OAuthCallbackRequest,
+  OAuthProvider,
+  OAuthStartRequest,
+  OAuthStartResponse,
+  RecoveryCodesResponse,
+  RegisterRequest,
+  TotpSetupResponse,
+} from "@hv/contracts";
 import { enterTenant, seedChartOfAccounts, SKR04_RENTAL_2026, withIdentity } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { APP_CONFIG, type AppConfig } from "../../common/config.js";
 import { PG_POOL } from "../../common/tokens.js";
+import { buildAuthorizationUrl, configuredOAuthProviders, exchangeOAuthCode, generatePkce, type OAuthExchangeFn } from "./oauth.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./password.js";
 import { SecretBox } from "./secret-box.js";
 import { base32Encode, generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
@@ -42,12 +54,15 @@ export class IdentityService {
   private readonly box: SecretBox;
   /** Replaceable in tests. */
   now: () => number = Date.now;
+  /** Replaceable in tests to avoid external network calls during OAuth callbacks. */
+  oauthExchange: OAuthExchangeFn;
 
   constructor(
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
   ) {
     this.box = new SecretBox(config.authSecretKey);
+    this.oauthExchange = (input) => exchangeOAuthCode(this.config.oauth, input);
   }
 
   /** Creates the organization with its first user and chart of accounts, and logs the user in. */
@@ -81,13 +96,13 @@ export class IdentityService {
     // Run CPU-heavy scrypt outside any DB transaction/lock so concurrent logins cannot exhaust the pool.
     const lookup = (
       await withIdentity(this.pool, (c) =>
-        c.query<{ id: string; password_hash: string; locked: boolean }>(
+        c.query<{ id: string; password_hash: string | null; locked: boolean }>(
           `SELECT id, password_hash, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE email = $1`,
           [input.email],
         ),
       )
     ).rows[0];
-    if (!lookup) {
+    if (!lookup || !lookup.password_hash) {
       await verifyPassword(input.password, await DUMMY_HASH);
       throw new ApiError("invalid_credentials");
     }
@@ -99,7 +114,7 @@ export class IdentityService {
       const user = (
         await c.query<{
           id: string;
-          password_hash: string;
+          password_hash: string | null;
           totp_secret: string | null;
           totp_enabled_at: Date | null;
           totp_last_step: string | null;
@@ -112,7 +127,7 @@ export class IdentityService {
         )
       ).rows[0];
 
-      if (!user) return "invalid_credentials";
+      if (!user || !user.password_hash) return "invalid_credentials";
       if (user.locked) return "account_locked";
       const validPassword =
         user.password_hash === lookup.password_hash ? passwordMatches : await verifyPassword(input.password, user.password_hash);
@@ -157,23 +172,191 @@ export class IdentityService {
   }
 
   async me(auth: AuthContext): Promise<MeResponse> {
-    const row = (
-      await withIdentity(this.pool, (c) =>
-        c.query<{ email: string; locale: MeResponse["locale"]; totp_enabled: boolean; name: string }>(
-          `SELECT u.email, u.locale, u.totp_enabled_at IS NOT NULL AS totp_enabled, o.name
+    const data = await withIdentity(this.pool, async (c) => {
+      const row = (
+        await c.query<{ email: string; locale: MeResponse["locale"]; totp_enabled: boolean; has_password: boolean; name: string }>(
+          `SELECT u.email, u.locale, u.totp_enabled_at IS NOT NULL AS totp_enabled, u.password_hash IS NOT NULL AS has_password, o.name
            FROM app_user u, organization o WHERE u.id = $1 AND o.id = $2`,
           [auth.userId, auth.tenantId],
-        ),
-      )
-    ).rows[0]!;
+        )
+      ).rows[0];
+      if (!row) return null;
+      const oauthRows = (
+        await c.query<{ provider: OAuthProvider; provider_email: string | null; created_at: Date }>(
+          "SELECT provider, provider_email, created_at FROM oauth_identity WHERE user_id = $1 ORDER BY created_at",
+          [auth.userId],
+        )
+      ).rows;
+      return { row, oauthRows };
+    });
+    if (!data) throw new ApiError("unauthenticated");
     return {
       userId: auth.userId,
-      email: row.email,
-      locale: row.locale,
+      email: data.row.email,
+      locale: data.row.locale,
       organizationId: auth.tenantId,
-      organizationName: row.name,
-      totpEnabled: row.totp_enabled,
+      organizationName: data.row.name,
+      totpEnabled: data.row.totp_enabled,
+      hasPassword: data.row.has_password,
+      oauthProviders: data.oauthRows.map((o) => ({
+        provider: o.provider,
+        email: o.provider_email,
+        linkedAt: o.created_at.toISOString(),
+      })),
     };
+  }
+
+  /** Lists OAuth quick-login providers configured in this environment. */
+  configuredOAuthProviders(): OAuthProvider[] {
+    return configuredOAuthProviders(this.config.oauth);
+  }
+
+  /** Starts an OAuth 2.0 / OIDC login, registration, or account-linking flow with PKCE and state/nonce. */
+  async startOAuth(provider: OAuthProvider, input: OAuthStartRequest, linkUserId?: string): Promise<OAuthStartResponse> {
+    const state = randomBytes(32).toString("base64url");
+    const nonce = randomBytes(32).toString("base64url");
+    const pkce = generatePkce();
+    const authorizationUrl = buildAuthorizationUrl(provider, this.config.oauth, {
+      state,
+      nonce,
+      codeChallenge: pkce.challenge,
+      redirectUri: input.redirectUri,
+    });
+    await withIdentity(this.pool, async (c) => {
+      await c.query("DELETE FROM oauth_state WHERE expires_at <= now()");
+      await c.query(
+        `INSERT INTO oauth_state (state_hash, provider, code_verifier, nonce, redirect_uri, locale, link_user_id, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now() + interval '10 minutes')`,
+        [hashToken(state), provider, pkce.verifier, nonce, input.redirectUri, input.locale ?? "de", linkUserId ?? null],
+      );
+    });
+    return { authorizationUrl };
+  }
+
+  /** Completes an OAuth callback: verifies state & OIDC ID token, then signs in, registers, or links. */
+  async completeOAuth(provider: OAuthProvider, input: OAuthCallbackRequest): Promise<{ readonly linked: boolean; readonly session?: NewSession }> {
+    const stored = await withIdentity(
+      this.pool,
+      async (c) =>
+        (
+          await c.query<{ code_verifier: string; nonce: string; redirect_uri: string; locale: string; link_user_id: string | null }>(
+            `DELETE FROM oauth_state
+             WHERE state_hash = $1 AND provider = $2 AND expires_at > now()
+             RETURNING code_verifier, nonce, redirect_uri, locale, link_user_id`,
+            [hashToken(input.state), provider],
+          )
+        ).rows[0],
+    );
+    if (!stored) throw new ApiError("oauth_state_invalid");
+
+    const profile = await this.oauthExchange({
+      provider,
+      code: input.code,
+      codeVerifier: stored.code_verifier,
+      redirectUri: stored.redirect_uri,
+      expectedNonce: stored.nonce,
+    });
+    if (!profile.emailVerified) throw new ApiError("oauth_email_unverified");
+
+    // Account-linking flow initiated from /account by an already signed-in user.
+    if (stored.link_user_id) {
+      const linkUserId = stored.link_user_id;
+      try {
+        await withIdentity(this.pool, async (c) => {
+          const existing = (
+            await c.query<{ user_id: string }>("SELECT user_id FROM oauth_identity WHERE provider = $1 AND provider_subject = $2", [
+              provider,
+              profile.subject,
+            ])
+          ).rows[0];
+          if (existing) {
+            if (existing.user_id !== linkUserId) throw new ApiError("oauth_already_linked");
+            return;
+          }
+          await c.query(
+            `INSERT INTO oauth_identity (user_id, provider, provider_subject, provider_email)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (user_id, provider) DO UPDATE SET provider_subject = EXCLUDED.provider_subject, provider_email = EXCLUDED.provider_email`,
+            [linkUserId, provider, profile.subject, profile.email],
+          );
+        });
+      } catch (err) {
+        if (err instanceof ApiError) throw err;
+        if (isUniqueViolation(err, "oauth_identity_provider_provider_subject_key")) throw new ApiError("oauth_already_linked");
+        throw err;
+      }
+      return { linked: true };
+    }
+
+    // Login or first-time registration via OAuth.
+    const session = await withIdentity(this.pool, async (c): Promise<NewSession> => {
+      const existingIdentity = (
+        await c.query<{ user_id: string }>("SELECT user_id FROM oauth_identity WHERE provider = $1 AND provider_subject = $2", [
+          provider,
+          profile.subject,
+        ])
+      ).rows[0];
+
+      if (existingIdentity) {
+        const user = (
+          await c.query<{ id: string; locked: boolean }>(
+            "SELECT id, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1 FOR UPDATE",
+            [existingIdentity.user_id],
+          )
+        ).rows[0];
+        if (!user) throw new ApiError("invalid_credentials");
+        if (user.locked) throw new ApiError("account_locked");
+        await c.query("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
+        await c.query("DELETE FROM session WHERE user_id = $1 AND expires_at <= now()", [user.id]);
+        const membership = (
+          await c.query<{ tenant_id: string }>("SELECT tenant_id FROM membership WHERE user_id = $1 ORDER BY created_at LIMIT 1", [user.id])
+        ).rows[0];
+        if (!membership) throw new ApiError("invalid_credentials");
+        return this.createSession(c, user.id, membership.tenant_id);
+      }
+
+      // Do not auto-link to an existing unverified email/password account (prevents pre-account takeover).
+      const existingEmail = (await c.query<{ id: string }>("SELECT id FROM app_user WHERE email = $1", [profile.email])).rows[0];
+      if (existingEmail) throw new ApiError("oauth_account_exists");
+
+      const tenantId = randomUUID();
+      const orgName = (profile.name ?? profile.email.split("@")[0] ?? "Portfolio").slice(0, 200);
+      await c.query("INSERT INTO organization (id, name) VALUES ($1, $2)", [tenantId, orgName]);
+      const userId = (
+        await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
+          profile.email,
+          stored.locale,
+        ])
+      ).rows[0]!.id;
+      await c.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [userId, tenantId]);
+      await c.query("INSERT INTO oauth_identity (user_id, provider, provider_subject, provider_email) VALUES ($1, $2, $3, $4)", [
+        userId,
+        provider,
+        profile.subject,
+        profile.email,
+      ]);
+      const newSession = await this.createSession(c, userId, tenantId);
+      await enterTenant(c, tenantId);
+      await seedChartOfAccounts(c, tenantId, SKR04_RENTAL_2026);
+      return newSession;
+    });
+    return { linked: false, session };
+  }
+
+  /** Unlinks an OAuth provider unless it is the user's last sign-in method. */
+  async unlinkOAuth(auth: AuthContext, provider: OAuthProvider): Promise<void> {
+    await withIdentity(this.pool, async (c) => {
+      const user = (
+        await c.query<{ has_password: boolean }>("SELECT password_hash IS NOT NULL AS has_password FROM app_user WHERE id = $1 FOR UPDATE", [
+          auth.userId,
+        ])
+      ).rows[0];
+      if (!user) throw new ApiError("unauthenticated");
+      const count = (await c.query<{ n: number }>("SELECT count(*)::int AS n FROM oauth_identity WHERE user_id = $1", [auth.userId])).rows[0]!.n;
+      if (!user.has_password && count <= 1) throw new ApiError("oauth_cannot_unlink_last");
+      const deleted = await c.query("DELETE FROM oauth_identity WHERE user_id = $1 AND provider = $2", [auth.userId, provider]);
+      if (deleted.rowCount === 0) throw new ApiError("not_found");
+    });
   }
 
   /** Stores a new TOTP secret after confirming the password. It only takes effect once confirmed by `enableTotp`. */
@@ -189,15 +372,16 @@ export class IdentityService {
     return { secret, uri: otpauthUri(secret, email, this.config.totpIssuer) };
   }
 
-  /** Turns two-factor authentication on and returns the recovery codes, shown once. */
-  async enableTotp(auth: AuthContext, code: string): Promise<RecoveryCodesResponse> {
+  /** Turns two-factor authentication on, revokes other active sessions, and returns the recovery codes, shown once. */
+  async enableTotp(auth: AuthContext, currentToken: string, code: string): Promise<RecoveryCodesResponse> {
     const result = await withIdentity(this.pool, async (c): Promise<ErrorCode | RecoveryCodesResponse> => {
       const user = (
         await c.query<{ totp_secret: string | null; enabled: boolean; locked: boolean }>(
           "SELECT totp_secret, totp_enabled_at IS NOT NULL AS enabled, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1 FOR UPDATE",
           [auth.userId],
         )
-      ).rows[0]!;
+      ).rows[0];
+      if (!user) return "unauthenticated";
       if (user.locked) return "account_locked";
       if (user.enabled) return "totp_already_enabled";
       if (!user.totp_secret) return "totp_not_set_up";
@@ -210,28 +394,54 @@ export class IdentityService {
         auth.userId,
         step,
       ]);
+      await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
       return { codes: await this.replaceRecoveryCodes(c, auth.userId) };
     });
     if (typeof result === "string") throw new ApiError(result);
     return result;
   }
 
-  /** New recovery codes; the old ones stop working. Needs the password and a second factor. */
-  async regenerateRecoveryCodes(auth: AuthContext, password: string, factor: SecondFactor): Promise<RecoveryCodesResponse> {
-    return this.confirmed(auth, password, factor, "always", async (c) => ({ codes: await this.replaceRecoveryCodes(c, auth.userId) }));
-  }
-
-  /** Turns two-factor authentication off. Needs the password and a second factor. */
-  async disableTotp(auth: AuthContext, password: string, factor: SecondFactor): Promise<void> {
-    await this.confirmed(auth, password, factor, "always", async (c) => {
-      await c.query("UPDATE app_user SET totp_enabled_at = NULL, totp_secret = NULL, totp_last_step = NULL WHERE id = $1", [auth.userId]);
-      await c.query("DELETE FROM recovery_code WHERE user_id = $1", [auth.userId]);
+  /** New recovery codes; the old ones stop working and other sessions are revoked. Needs the password and a second factor. */
+  async regenerateRecoveryCodes(auth: AuthContext, currentToken: string, password: string, factor: SecondFactor): Promise<RecoveryCodesResponse> {
+    return this.confirmed(auth, password, factor, "always", async (c) => {
+      await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
+      return { codes: await this.replaceRecoveryCodes(c, auth.userId) };
     });
   }
 
-  /** Sets a new password, revokes every existing session, and returns a rotated session. */
-  async changePassword(auth: AuthContext, currentPassword: string, newPassword: string, factor: SecondFactor = {}): Promise<NewSession> {
+  /** Turns two-factor authentication off and revokes other active sessions. Needs the password and a second factor. */
+  async disableTotp(auth: AuthContext, currentToken: string, password: string, factor: SecondFactor): Promise<void> {
+    await this.confirmed(auth, password, factor, "always", async (c) => {
+      await c.query("UPDATE app_user SET totp_enabled_at = NULL, totp_secret = NULL, totp_last_step = NULL WHERE id = $1", [auth.userId]);
+      await c.query("DELETE FROM recovery_code WHERE user_id = $1", [auth.userId]);
+      await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
+    });
+  }
+
+  /** Sets a new password (or initial password for OAuth-only users), revokes every existing session, and returns a rotated session. */
+  async changePassword(auth: AuthContext, currentPassword: string | undefined, newPassword: string, factor: SecondFactor = {}): Promise<NewSession> {
     const hash = await hashPassword(newPassword);
+    const hasPassword = (
+      await withIdentity(this.pool, (c) =>
+        c.query<{ has_password: boolean }>("SELECT password_hash IS NOT NULL AS has_password FROM app_user WHERE id = $1", [auth.userId]),
+      )
+    ).rows[0]?.has_password;
+    if (hasPassword === undefined) throw new ApiError("unauthenticated");
+    if (!hasPassword) {
+      return withIdentity(this.pool, async (c) => {
+        const user = (
+          await c.query<{ has_password: boolean }>("SELECT password_hash IS NOT NULL AS has_password FROM app_user WHERE id = $1 FOR UPDATE", [
+            auth.userId,
+          ])
+        ).rows[0];
+        if (!user) throw new ApiError("unauthenticated");
+        if (user.has_password) throw new ApiError("invalid_credentials");
+        await c.query("UPDATE app_user SET password_hash = $2 WHERE id = $1", [auth.userId, hash]);
+        await c.query("DELETE FROM session WHERE user_id = $1", [auth.userId]);
+        return this.createSession(c, auth.userId, auth.tenantId);
+      });
+    }
+    if (!currentPassword) throw new ApiError("validation_failed", ["currentPassword"]);
     return this.confirmed(auth, currentPassword, factor, "if_enabled", async (c) => {
       await c.query("UPDATE app_user SET password_hash = $2 WHERE id = $1", [auth.userId, hash]);
       await c.query("DELETE FROM session WHERE user_id = $1", [auth.userId]);
@@ -239,12 +449,13 @@ export class IdentityService {
     });
   }
 
-  /** Changes the login e-mail and ends every other session of the user. Not verified by mail yet. */
-  async changeEmail(auth: AuthContext, currentToken: string, password: string, email: string, factor: SecondFactor = {}): Promise<void> {
+  /** Changes the login e-mail, revokes every existing session, and returns a rotated session. Not verified by mail yet. */
+  async changeEmail(auth: AuthContext, password: string, email: string, factor: SecondFactor = {}): Promise<NewSession> {
     try {
-      await this.confirmed(auth, password, factor, "if_enabled", async (c) => {
+      return await this.confirmed(auth, password, factor, "if_enabled", async (c) => {
         await c.query("UPDATE app_user SET email = $2 WHERE id = $1", [auth.userId, email]);
-        await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
+        await c.query("DELETE FROM session WHERE user_id = $1", [auth.userId]);
+        return this.createSession(c, auth.userId, auth.tenantId);
       });
     } catch (err) {
       if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("email_taken");
@@ -257,9 +468,12 @@ export class IdentityService {
     await withIdentity(this.pool, (c) => c.query("UPDATE app_user SET locale = $2 WHERE id = $1", [auth.userId, locale]));
   }
 
-  /** Deletes sessions that have expired. Returns how many. */
+  /** Deletes sessions and OAuth states that have expired. Returns how many sessions were deleted. */
   async deleteExpiredSessions(): Promise<number> {
-    return (await withIdentity(this.pool, (c) => c.query("DELETE FROM session WHERE expires_at <= now()"))).rowCount ?? 0;
+    return withIdentity(this.pool, async (c) => {
+      await c.query("DELETE FROM oauth_state WHERE expires_at <= now()");
+      return (await c.query("DELETE FROM session WHERE expires_at <= now()")).rowCount ?? 0;
+    });
   }
 
   /**
@@ -276,24 +490,31 @@ export class IdentityService {
   ): Promise<T> {
     const pre = (
       await withIdentity(this.pool, (c) =>
-        c.query<{ password_hash: string; locked: boolean }>(
+        c.query<{ password_hash: string | null; locked: boolean }>(
           "SELECT password_hash, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1",
           [auth.userId],
         ),
       )
-    ).rows[0]!;
+    ).rows[0];
+    if (!pre) throw new ApiError("unauthenticated");
     if (pre.locked) throw new ApiError("account_locked");
+    if (!pre.password_hash) {
+      await verifyPassword(password, await DUMMY_HASH);
+      throw new ApiError("invalid_credentials");
+    }
     const passwordMatches = await verifyPassword(password, pre.password_hash);
 
     const outcome = await withIdentity(this.pool, async (c): Promise<{ ok: T } | ErrorCode> => {
       const user = (
-        await c.query<{ id: string; password_hash: string; totp_secret: string | null; totp_enabled_at: Date | null; totp_last_step: string | null; locked: boolean }>(
+        await c.query<{ id: string; password_hash: string | null; totp_secret: string | null; totp_enabled_at: Date | null; totp_last_step: string | null; locked: boolean }>(
           `SELECT id, password_hash, totp_secret, totp_enabled_at, totp_last_step, coalesce(locked_until > now(), false) AS locked
            FROM app_user WHERE id = $1 FOR UPDATE`,
           [auth.userId],
         )
-      ).rows[0]!;
+      ).rows[0];
+      if (!user) return "unauthenticated";
       if (user.locked) return "account_locked";
+      if (!user.password_hash) return "invalid_credentials";
       const validPassword =
         user.password_hash === pre.password_hash ? passwordMatches : await verifyPassword(password, user.password_hash);
       if (!validPassword) {

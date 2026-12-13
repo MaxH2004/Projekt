@@ -42,7 +42,7 @@ export function paymentReminderPdf(tr: Translator, data: PaymentReminderData): U
 
 /** Renders an operating cost statement directly as an A4 PDF 1.4 document. */
 export function operatingCostStatementPdf(tr: Translator, data: OperatingCostStatementData): Uint8Array {
-  if (data.lines.length === 0) throw new RangeError("A statement needs at least one cost");
+  if (data.lines.length === 0 && !data.heating) throw new RangeError("A statement needs at least one cost");
   const title = tr.t(data.correction ? "statement.correction.title" : "statement.title");
   const area = (centiSqm: number) => tr.decimal(centiSqm / 100, 2);
   const keyText = (line: OperatingCostStatementData["lines"][number]) => {
@@ -112,6 +112,50 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
         : tr.t(data.correction ? "statement.correction.even" : "statement.even");
   doc.paragraph(balanceText, { bold: true });
 
+  if (data.heating) {
+    const h = data.heating;
+    const hRows: string[][] = [];
+    if (h.heatingBaseCents > 0n) {
+      hRows.push([tr.t("statement.heatingSection.heatingBase", { percent: 100 - h.heatingConsumptionSharePercent }), tr.money(h.heatingTotalCents), tr.money(h.heatingBaseCents)]);
+    }
+    if (h.heatingConsumptionCents > 0n) {
+      hRows.push([tr.t("statement.heatingSection.heatingConsumption", { percent: h.heatingConsumptionSharePercent }), tr.money(h.heatingTotalCents), tr.money(h.heatingConsumptionCents)]);
+    }
+    if (h.hotWaterBaseCents > 0n) {
+      hRows.push([tr.t("statement.heatingSection.hotWaterBase", { percent: 100 - h.hotWaterConsumptionSharePercent }), tr.money(h.hotWaterTotalCents), tr.money(h.hotWaterBaseCents)]);
+    }
+    if (h.hotWaterConsumptionCents > 0n) {
+      hRows.push([tr.t("statement.heatingSection.hotWaterConsumption", { percent: h.hotWaterConsumptionSharePercent }), tr.money(h.hotWaterTotalCents), tr.money(h.hotWaterConsumptionCents)]);
+    }
+    if (h.reductionCents > 0n) {
+      hRows.push([tr.t("statement.heatingSection.reduction"), "-", tr.money(-h.reductionCents)]);
+    }
+    if (hRows.length > 0) {
+      doc.heading(tr.t("statement.heatingSection.title"), 2);
+      doc.table(
+        [
+          { header: tr.t("statement.column.category"), widthRatio: 0.56, align: "left" },
+          { header: tr.t("statement.column.total"), widthRatio: 0.22, align: "right" },
+          { header: tr.t("statement.column.share"), widthRatio: 0.22, align: "right" },
+        ],
+        hRows,
+        [{ label: tr.t("statement.heatingSection.subtotal"), value: tr.money(h.totalCents), bold: true }],
+      );
+      if (h.co2) {
+        doc.paragraph(
+          tr.t("statement.heatingSection.co2", {
+            tier: h.co2.tier,
+            emission: tr.decimal(h.co2.emissionTenthKgPerSqm / 10, 1),
+            landlordPercent: h.co2.landlordPercent,
+            landlordAmount: tr.money(h.co2.landlordShareCents),
+            tenantPercent: h.co2.tenantPercent,
+            tenantAmount: tr.money(h.co2.tenantShareCents),
+          }),
+        );
+      }
+    }
+  }
+
   const s35Rows: string[][] = [];
   if (data.section35a && data.section35a.householdCents > 0n) {
     s35Rows.push([tr.t("statement.section35a.household"), tr.money(data.section35a.householdCents)]);
@@ -131,7 +175,7 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
     );
   }
 
-  if (!data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category))) {
+  if (!data.heating && !data.lines.some((l) => HEATING_CATEGORY_KEYS.includes(l.category))) {
     doc.paragraph(tr.t("statement.heating"));
   }
   doc.paragraph(tr.t("statement.inspection"));

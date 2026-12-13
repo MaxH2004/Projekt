@@ -1,15 +1,36 @@
-import { PASSWORD_MIN_LENGTH } from "@hv/contracts";
+import { PASSWORD_MIN_LENGTH, type OAuthProvidersResponse } from "@hv/contracts";
 import Link from "next/link";
 import { Field } from "../../../components/field";
 import { Form } from "../../../components/form";
+import { OAuthButtons } from "../../../components/oauth-buttons";
+import { apiRequest } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
 import { register } from "../../actions/auth";
 
+async function loadOAuthProviders() {
+  try {
+    const res = await apiRequest("GET", "/auth/oauth/providers");
+    if (!res.ok) return [];
+    return ((await res.json()) as OAuthProvidersResponse).providers;
+  } catch {
+    return [];
+  }
+}
+
 export default async function RegisterPage() {
-  const { t } = await getTranslate();
+  const [{ t }, providers] = await Promise.all([getTranslate(), loadOAuthProviders()]);
   return (
     <section className="card narrow">
       <h1>{t("register.title")}</h1>
+      <OAuthButtons
+        providers={providers}
+        dividerLabel={t("oauth.or")}
+        labels={{
+          google: t("oauth.continueWith", { provider: t("oauth.provider.google") }),
+          apple: t("oauth.continueWith", { provider: t("oauth.provider.apple") }),
+          microsoft: t("oauth.continueWith", { provider: t("oauth.provider.microsoft") }),
+        }}
+      />
       <Form action={register} submit={t("register.submit")}>
         <Field label={t("field.organizationName")} hint={t("register.organizationHint")}>
           <input name="organizationName" required maxLength={200} />

@@ -1,0 +1,52 @@
+{
+  "title": "Non-residential flat 50/50 CO2 cost split (§ 8 CO2KostAufG) with § 9 restrictions",
+  "reviewed": false,
+  "source": "docs/domain-rules/heating-and-co2.md",
+  "cases": [
+    {
+      "name": "commercial_no_restriction",
+      "co2CostCents": 100000,
+      "totalCo2Grams": 6000000,
+      "totalAreaCentiSqm": 10000,
+      "buildingType": "non_residential",
+      "restriction": "none",
+      "expected": {
+        "tier": 0,
+        "landlordPercent": 50,
+        "tenantPercent": 50,
+        "landlordShareCents": 50000,
+        "tenantShareCents": 50000
+      }
+    },
+    {
+      "name": "commercial_half_restriction",
+      "co2CostCents": 100000,
+      "totalCo2Grams": 6000000,
+      "totalAreaCentiSqm": 10000,
+      "buildingType": "non_residential",
+      "restriction": "half",
+      "expected": {
+        "tier": 0,
+        "landlordPercent": 25,
+        "tenantPercent": 75,
+        "landlordShareCents": 25000,
+        "tenantShareCents": 75000
+      }
+    },
+    {
+      "name": "commercial_exempt",
+      "co2CostCents": 100000,
+      "totalCo2Grams": 6000000,
+      "totalAreaCentiSqm": 10000,
+      "buildingType": "non_residential",
+      "restriction": "exempt",
+      "expected": {
+        "tier": 0,
+        "landlordPercent": 0,
+        "tenantPercent": 100,
+        "landlordShareCents": 0,
+        "tenantShareCents": 100000
+      }
+    }
+  ]
+}
