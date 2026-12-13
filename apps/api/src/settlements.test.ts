@@ -75,8 +75,8 @@ describe("draft", () => {
         { id: unitB, label: "B", areaCentiSqm: 4000 },
       ],
       tenancies: [
-        { id: t1, unitId: unitA, days: 365, tenantCount: 1, advancesPaidCents: 120000 },
-        { id: t2, unitId: unitB, days: 184, tenantCount: 1, advancesPaidCents: 30000 },
+        { id: t1, unitId: unitA, days: 365, tenantCount: 1, advancesPaidCents: 120000, heatingAdvancesPaidCents: 0 },
+        { id: t2, unitId: unitB, days: 184, tenantCount: 1, advancesPaidCents: 30000, heatingAdvancesPaidCents: 0 },
       ],
       costs: [
         { category: "water_supply", amountCents: 73000, lineCount: 2 },

@@ -256,7 +256,10 @@ describe("changing password and e-mail", () => {
     expect([taken.status, await code(taken)]).toEqual([409, "email_taken"]);
     const ok = await api.request("POST", "/auth/email", { cookie, body: { password: "another long password", email: " Emma.New@Example.com " } });
     expect(ok.status).toBe(204);
-    expect((await (await api.request("GET", "/auth/me", { cookie })).json()).email).toBe("emma.new@example.com");
+    const rotated = sessionCookie(ok);
+    expect(rotated).not.toBe(cookie);
+    expect((await api.request("GET", "/auth/me", { cookie })).status).toBe(401);
+    expect((await (await api.request("GET", "/auth/me", { cookie: rotated })).json()).email).toBe("emma.new@example.com");
     expect((await api.request("GET", "/auth/me", { cookie: other })).status).toBe(401);
   });
 });

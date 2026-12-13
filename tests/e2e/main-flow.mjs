@@ -238,7 +238,8 @@ try {
   await page.waitForURL(/\/tenancies\/.+/);
   await page.getByText("2 überfällige Forderungen, zusammen 850,00 €.").waitFor();
   await page.getByLabel("Zahlen bis").fill(`${year + 1}-01-15`);
-  const [reminder] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Erinnerung öffnen" }).click()]);
+  await submit(page, "Mahnung protokollieren");
+  const [reminder] = await Promise.all([page.waitForEvent("popup"), page.getByRole("link", { name: "Erinnerung öffnen" }).click()]);
   await reminder.waitForLoadState();
   const reminderText = (await reminder.locator("body").innerText()).replace(/[\u00a0\u202f]/g, " ");
   assert.match(reminderText, /Musterverwaltung · Eichenweg 1 · 12345 Musterstadt/);
