@@ -170,6 +170,9 @@ export class MeteringService {
 
   deleteReading(tenantId: string, id: string): Promise<void> {
     return this.db.run(tenantId, async (c) => {
+      const target = found((await c.query<{ meterId: string }>('SELECT meter_id AS "meterId" FROM meter_reading WHERE id = $1', [id])).rows[0]);
+      // Serialize with replaceMeter / addReading on the parent meter before evaluating swap boundaries.
+      await c.query("SELECT 1 FROM meter WHERE id = $1 FOR UPDATE", [target.meterId]);
       const row = found(
         (
           await c.query<{ isSwapBoundary: boolean }>(

@@ -35,7 +35,8 @@ export const rentChargesJob: Job = {
   name: "rent-charges",
   async run(pool, now) {
     const month = monthOf(now);
-    const { total, orgs, failed } = await forEachOrganization(pool, async (id) => (await withTenant(pool, id, (c) => generateRentCharges(c, id, month))).length);
+    const bookingDate = todayInGermany(now);
+    const { total, orgs, failed } = await forEachOrganization(pool, async (id) => (await withTenant(pool, id, (c) => generateRentCharges(c, id, month, bookingDate))).length);
     return `${total} charges for ${month} in ${orgs} organizations${failed > 0 ? ` (${failed} failed)` : ""}`;
   },
 };

@@ -26,7 +26,8 @@ export function parseMoney(input: string): number | null {
 }
 
 export function formatMoney(cents: number, locale: Locale): string {
-  return new Intl.NumberFormat(FORMAT_LOCALE[locale], { style: "currency", currency: "EUR" }).format(cents / 100);
+  const normalized = cents === 0 ? 0 : cents;
+  return new Intl.NumberFormat(FORMAT_LOCALE[locale], { style: "currency", currency: "EUR" }).format(normalized / 100);
 }
 
 /** Cents as the user would type them, for prefilled inputs: 85000 → "850,00". */

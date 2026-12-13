@@ -221,6 +221,7 @@ export function settleHeatingCosts(input: HeatingCostInput): HeatingCostResult {
   for (const u of units) splitByOccupancy(0n, period, byUnit.get(u.id)!);
 
   // § 5 (1) CO2KostAufG uses annual emissions (kg CO2/m²/a); annualize for sub-year periods.
+  if (input.co2 && input.co2.totalCo2Grams < 0n) throw new RangeError("totalCo2Grams must not be negative");
   const annualizedCo2Grams =
     input.co2 && periodDays !== annualDays
       ? (input.co2.totalCo2Grams * BigInt(annualDays) * 2n + BigInt(periodDays)) / (BigInt(periodDays) * 2n)

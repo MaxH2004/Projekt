@@ -29,7 +29,13 @@ export class DocumentsController {
     const { info, bytes } = await this.documents.content(auth.tenantId, parseId(id));
     res.setHeader("Content-Type", info.contentType);
     res.setHeader("Content-Length", String(bytes.length));
-    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(info.fileName)}`);
+    const safeAscii =
+      info.fileName
+        .replace(/[^\x20-\x7E]/g, "_")
+        .replace(/["\\;]/g, "_")
+        .trim() || "document";
+    const encodedUtf8 = encodeURIComponent(info.fileName).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
+    res.setHeader("Content-Disposition", `attachment; filename="${safeAscii}"; filename*=UTF-8''${encodedUtf8}`);
     res.end(Buffer.from(bytes));
   }
 

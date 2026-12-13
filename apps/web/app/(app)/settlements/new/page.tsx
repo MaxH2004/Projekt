@@ -1,6 +1,5 @@
-import { ERROR_CODES, SETTLEMENT_KEYS, type ErrorCode, type SettlementDraft, type SettlementResult } from "@hv/contracts";
+import { ERROR_CODES, METER_KINDS, SETTLEMENT_KEYS, type ErrorCode, type SettlementDraft, type SettlementResult } from "@hv/contracts";
 import Link from "next/link";
-import { notFound } from "next/navigation";
 import { Field } from "../../../../components/field";
 import { Form } from "../../../../components/form";
 import { api, ApiFailure, apiGet } from "../../../../lib/api";
@@ -12,9 +11,16 @@ import { finalizeSettlement } from "../../../actions/settlement";
 
 export default async function NewSettlementPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
-  const period = periodFromQuery(params);
-  if (!period) notFound();
   const { locale, t } = await getTranslate();
+  const period = periodFromQuery(params);
+  if (!period) {
+    return (
+      <section className="card">
+        <p className="form-error">{t("error.validation_failed")}</p>
+        <Link href="/settlements">{t("settlements.back")}</Link>
+      </section>
+    );
+  }
   const money = (cents: number) => formatMoney(cents, locale);
 
   let draft: SettlementDraft;
@@ -24,9 +30,10 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
     );
   } catch (err) {
     if (err instanceof ApiFailure && err.code !== "unauthenticated") {
+      const safeCode: ErrorCode = (ERROR_CODES as readonly string[]).includes(err.code) ? err.code : "conflict";
       return (
         <section className="card">
-          <p className="form-error">{t(`error.${err.code}`)}</p>
+          <p className="form-error">{t(`error.${safeCode}`)}</p>
           <Link href="/settlements">{t("settlements.back")}</Link>
         </section>
       );
@@ -86,6 +93,7 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                   <th className="num">{t("field.amount")}</th>
                   <th>{t("field.allocationKey")}</th>
                   <th>{t("settlements.directUnit")}</th>
+                  <th>{t("settlements.meterKind")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -113,6 +121,21 @@ export default async function NewSettlementPage({ searchParams }: { searchParams
                         {draft.units.map((u) => (
                           <option key={u.id} value={u.id}>
                             {u.label}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        name={`meter_${c.category}`}
+                        defaultValue={(params[`meter_${c.category}`] as string | undefined) ?? ""}
+                        aria-label={t("settlements.meterKind")}
+                        aria-invalid={invalid.has(`keys.${c.category}.meterKind`) || undefined}
+                      >
+                        <option value="">{t("settlements.meterKindAuto")}</option>
+                        {METER_KINDS.map((mk) => (
+                          <option key={mk} value={mk}>
+                            {t(`meter.kind.${mk}`)}
                           </option>
                         ))}
                       </select>

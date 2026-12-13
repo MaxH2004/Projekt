@@ -7,6 +7,7 @@ import {
   registerRequestSchema,
   secondFactorConfirmSchema,
   totpEnableRequestSchema,
+  totpSetupRequestSchema,
   type MeResponse,
   type RecoveryCodesResponse,
   type TotpSetupResponse,
@@ -42,10 +43,10 @@ export class IdentityController {
   @Post("password")
   @HttpCode(204)
   @UseGuards(SessionGuard)
-  async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
+  async changePassword(@Req() req: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.limiter.hit("credentials", clientOf(req));
-    const input = parseBody(passwordChangeSchema, body);
-    await this.identity.changePassword(req.auth!, req.sessionToken!, input.currentPassword, input.newPassword);
+    const { currentPassword, newPassword, ...factor } = parseBody(passwordChangeSchema, body);
+    this.setCookie(res, await this.identity.changePassword(req.auth!, currentPassword, newPassword, factor));
   }
 
   @Post("email")
@@ -53,8 +54,8 @@ export class IdentityController {
   @UseGuards(SessionGuard)
   async changeEmail(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<void> {
     await this.limiter.hit("credentials", clientOf(req));
-    const input = parseBody(emailChangeSchema, body);
-    await this.identity.changeEmail(req.auth!, input.password, input.email);
+    const { password, email, ...factor } = parseBody(emailChangeSchema, body);
+    await this.identity.changeEmail(req.auth!, req.sessionToken!, password, email, factor);
   }
 
   @Post("logout")
@@ -81,8 +82,9 @@ export class IdentityController {
   @Post("totp/setup")
   @HttpCode(200)
   @UseGuards(SessionGuard)
-  setupTotp(@Auth() auth: AuthContext): Promise<TotpSetupResponse> {
-    return this.identity.setupTotp(auth);
+  async setupTotp(@Req() req: AuthenticatedRequest, @Body() body: unknown): Promise<TotpSetupResponse> {
+    await this.limiter.hit("credentials", clientOf(req));
+    return this.identity.setupTotp(req.auth!, parseBody(totpSetupRequestSchema, body).password);
   }
 
   /** Returns the recovery codes; they are shown only this once. */

@@ -180,6 +180,9 @@ export class TaxService {
              )
            GROUP BY p.id, p.journal_entry_id, p.received_on, ch.id, ch.period_month, ch.kind, u.usage, b.property_id
            HAVING sum(a.amount_cents) > 0
+               OR coalesce(sum(a.amount_cents) FILTER (
+                    WHERE a.journal_entry_id IS NULL OR extract(year FROM je.booking_date) = extract(year FROM p.received_on)
+                  ), 0) > 0
            ORDER BY p.received_on, p.id, ch.id`,
           [
             RECURRING_KINDS,
@@ -199,8 +202,8 @@ export class TaxService {
       for (const row of toyRows) {
         const netAmount = Number(BigInt(row.amount));
         const incomeYearAmount = Number(BigInt(row.incomeYearAmount));
-        const inReceiptIncome = Math.min(netAmount, Math.max(0, incomeYearAmount));
-        const inReceiptCredit = netAmount - inReceiptIncome;
+        const inReceiptIncome = Math.max(0, incomeYearAmount);
+        const inReceiptCredit = Math.max(0, netAmount - inReceiptIncome);
         const shiftIn = row.periodMonth.startsWith(`${year}-`);
         const effectiveDate = row.periodMonth.endsWith("-01-01") ? row.periodMonth : `${row.periodMonth.slice(0, 4)}-12-31`;
         const pushShift = (code: string, lineKey: AnlageVLineKey, amount: number) => {

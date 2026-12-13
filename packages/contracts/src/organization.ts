@@ -52,7 +52,7 @@ export function formatIban(iban: string): string {
 
 export const auditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
-  before: z.coerce.number().int().min(1).optional(),
+  before: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional(),
 });
 
 /** One change to financial data. */
@@ -79,7 +79,10 @@ export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const documentUploadQuerySchema = z
   .object({
     kind: z.enum(DOCUMENT_KINDS),
-    fileName: z.string().trim().min(1).max(255),
+    fileName: z
+      .string()
+      .transform((v) => v.replace(/[\u0000-\u001F\u007F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "").trim())
+      .pipe(z.string().min(1).max(255)),
     propertyId: z.uuid().optional(),
     tenancyId: z.uuid().optional(),
     expenseId: z.uuid().optional(),

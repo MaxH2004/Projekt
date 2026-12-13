@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import type { BankTransaction } from "./port.js";
 
@@ -41,8 +42,11 @@ const parser = new XMLParser({
 });
 
 const IBAN_FORMAT = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
+const MAX_AMOUNT_CENTS = 100_000_000_000n;
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export function parseCamt053(xml: string): CamtStatement[] {
+  if (xml.includes("\0")) throw new CamtFormatError("NUL bytes are not accepted");
   // Statements need no DTD; refusing one rules out entity expansion attacks.
   if (/<!DOCTYPE/i.test(xml)) throw new CamtFormatError("document type declarations are not accepted");
   const valid = XMLValidator.validate(xml);
@@ -106,15 +110,15 @@ function buildStatement(iban: string, entries: readonly Node[]): CamtStatement {
     }
     let id: string;
     if (r.bankRef && refCount.get(r.bankRef) === 1) {
-      id = `ref:${r.bankRef}`;
+      id = Buffer.byteLength(r.bankRef) > 200 ? `ref:sha256:${sha256(r.bankRef)}` : `ref:${r.bankRef}`;
     } else {
-      // No usable reference: the content of the entry plus its position among
-      // identical ones, so the same statement imported twice gives the same ids.
+      // No usable reference: hash content plus position among identical entries,
+      // bounding external_id safely below PostgreSQL's B-tree tuple limit.
       const t = r.transaction;
       const key = [t.bookingDate, t.amountCents, r.endToEndId ?? "", t.counterpartyIban ?? "", t.remittanceInfo].join("|");
       const n = (keyCount.get(key) ?? 0) + 1;
       keyCount.set(key, n);
-      id = `key:${key}#${n}`;
+      id = `key:sha256:${sha256(key)}#${n}`;
     }
     transactions.push({ ...r.transaction, providerTransactionId: id });
   }
@@ -192,7 +196,8 @@ function buildItem(
 ): ReadItem {
   const party = path(details, "RltdPties", incoming ? "Dbtr" : "Cdtr") as Node | undefined;
   const counterpartyName = text(path(party, "Pty", "Nm")) ?? text(path(party, "Nm"));
-  const counterpartyIban = text(path(details, "RltdPties", incoming ? "DbtrAcct" : "CdtrAcct", "Id", "IBAN"))?.replace(/\s+/g, "").toUpperCase() ?? null;
+  const rawIban = text(path(details, "RltdPties", incoming ? "DbtrAcct" : "CdtrAcct", "Id", "IBAN"))?.replace(/\s+/g, "").toUpperCase() ?? null;
+  const counterpartyIban = rawIban && IBAN_FORMAT.test(rawIban) ? rawIban : null;
   const unstructured = ((path(details, "RmtInf", "Ustrd") as unknown[] | undefined) ?? []).map(text).filter(Boolean).join(" ");
   const remittanceInfo = unstructured || addtlInfo || "";
 
@@ -274,5 +279,7 @@ function date(node: unknown): string | null {
 function cents(value: string | null): bigint {
   const m = value === null ? null : /^(\d{1,15})(?:\.(\d{1,2}))?$/.exec(value);
   if (!m) throw new CamtFormatError(`invalid amount ${value}`);
-  return BigInt(m[1]!) * 100n + BigInt((m[2] ?? "").padEnd(2, "0"));
+  const parsed = BigInt(m[1]!) * 100n + BigInt((m[2] ?? "").padEnd(2, "0"));
+  if (parsed > MAX_AMOUNT_CENTS) throw new CamtFormatError(`amount exceeds maximum ${value}`);
+  return parsed;
 }

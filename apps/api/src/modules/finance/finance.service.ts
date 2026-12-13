@@ -151,8 +151,8 @@ export class FinanceService {
       const locked = (await c.query<{ reversed: boolean }>("SELECT reversal_entry_id IS NOT NULL AS reversed FROM payment WHERE id = $1 FOR UPDATE", [id])).rows[0]!;
       if (locked.reversed) throw new ApiError("conflict");
       if (bookingDate < payment.receivedOn) throw new ApiError("validation_failed", ["bookingDate"]);
-      // Lock the covered charges as recordPayment does, so both see the same open amounts.
-      await c.query("SELECT 1 FROM rent_charge WHERE id IN (SELECT charge_id FROM payment_allocation WHERE payment_id = $1) FOR UPDATE", [id]);
+      // Lock the covered charges in canonical ID order as recordPayment does, so both see the same open amounts.
+      await c.query("SELECT 1 FROM rent_charge WHERE id IN (SELECT charge_id FROM payment_allocation WHERE payment_id = $1) ORDER BY id FOR UPDATE", [id]);
       // Credit of this payment applied later was booked separately; those entries are reversed too.
       const applications = (
         await c.query<{ entryId: string; bookingDate: string }>(

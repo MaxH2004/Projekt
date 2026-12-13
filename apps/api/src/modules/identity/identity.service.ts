@@ -176,13 +176,13 @@ export class IdentityService {
     };
   }
 
-  /** Stores a new TOTP secret. It only takes effect once confirmed by `enableTotp`. */
-  async setupTotp(auth: AuthContext): Promise<TotpSetupResponse> {
+  /** Stores a new TOTP secret after confirming the password. It only takes effect once confirmed by `enableTotp`. */
+  async setupTotp(auth: AuthContext, password: string): Promise<TotpSetupResponse> {
     const secret = generateTotpSecret();
-    const email = await withIdentity(this.pool, async (c) => {
-      const user = (await c.query<{ email: string; enabled: boolean }>("SELECT email, totp_enabled_at IS NOT NULL AS enabled FROM app_user WHERE id = $1 FOR UPDATE", [auth.userId])).rows[0]!;
+    const email = await this.confirmed(auth, password, {}, "never", async (c) => {
+      const user = (await c.query<{ email: string; enabled: boolean }>("SELECT email, totp_enabled_at IS NOT NULL AS enabled FROM app_user WHERE id = $1", [auth.userId])).rows[0]!;
       if (user.enabled) return null;
-      await c.query("UPDATE app_user SET totp_secret = $2 WHERE id = $1", [auth.userId, this.box.seal(secret)]);
+      await c.query("UPDATE app_user SET totp_secret = $2 WHERE id = $1", [auth.userId, this.box.seal(secret, auth.userId)]);
       return user.email;
     });
     if (email === null) throw new ApiError("totp_already_enabled");
@@ -192,12 +192,24 @@ export class IdentityService {
   /** Turns two-factor authentication on and returns the recovery codes, shown once. */
   async enableTotp(auth: AuthContext, code: string): Promise<RecoveryCodesResponse> {
     const result = await withIdentity(this.pool, async (c): Promise<ErrorCode | RecoveryCodesResponse> => {
-      const user = (await c.query<{ totp_secret: string | null; enabled: boolean }>("SELECT totp_secret, totp_enabled_at IS NOT NULL AS enabled FROM app_user WHERE id = $1 FOR UPDATE", [auth.userId])).rows[0]!;
+      const user = (
+        await c.query<{ totp_secret: string | null; enabled: boolean; locked: boolean }>(
+          "SELECT totp_secret, totp_enabled_at IS NOT NULL AS enabled, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1 FOR UPDATE",
+          [auth.userId],
+        )
+      ).rows[0]!;
+      if (user.locked) return "account_locked";
       if (user.enabled) return "totp_already_enabled";
       if (!user.totp_secret) return "totp_not_set_up";
-      const step = verifyTotp(this.box.open(user.totp_secret), code, this.now(), null);
-      if (step === null) return "invalid_totp";
-      await c.query("UPDATE app_user SET totp_enabled_at = now(), totp_last_step = $2 WHERE id = $1", [auth.userId, step]);
+      const step = verifyTotp(this.box.open(user.totp_secret, auth.userId), code, this.now(), null);
+      if (step === null) {
+        await this.recordFailure(c, auth.userId);
+        return "invalid_totp";
+      }
+      await c.query("UPDATE app_user SET totp_enabled_at = now(), totp_last_step = $2, failed_logins = 0, locked_until = NULL WHERE id = $1", [
+        auth.userId,
+        step,
+      ]);
       return { codes: await this.replaceRecoveryCodes(c, auth.userId) };
     });
     if (typeof result === "string") throw new ApiError(result);
@@ -206,31 +218,33 @@ export class IdentityService {
 
   /** New recovery codes; the old ones stop working. Needs the password and a second factor. */
   async regenerateRecoveryCodes(auth: AuthContext, password: string, factor: SecondFactor): Promise<RecoveryCodesResponse> {
-    return this.confirmed(auth, password, factor, true, async (c) => ({ codes: await this.replaceRecoveryCodes(c, auth.userId) }));
+    return this.confirmed(auth, password, factor, "always", async (c) => ({ codes: await this.replaceRecoveryCodes(c, auth.userId) }));
   }
 
   /** Turns two-factor authentication off. Needs the password and a second factor. */
   async disableTotp(auth: AuthContext, password: string, factor: SecondFactor): Promise<void> {
-    await this.confirmed(auth, password, factor, true, async (c) => {
+    await this.confirmed(auth, password, factor, "always", async (c) => {
       await c.query("UPDATE app_user SET totp_enabled_at = NULL, totp_secret = NULL, totp_last_step = NULL WHERE id = $1", [auth.userId]);
       await c.query("DELETE FROM recovery_code WHERE user_id = $1", [auth.userId]);
     });
   }
 
-  /** Sets a new password and ends every other session of the user. */
-  async changePassword(auth: AuthContext, currentToken: string, currentPassword: string, newPassword: string): Promise<void> {
+  /** Sets a new password, revokes every existing session, and returns a rotated session. */
+  async changePassword(auth: AuthContext, currentPassword: string, newPassword: string, factor: SecondFactor = {}): Promise<NewSession> {
     const hash = await hashPassword(newPassword);
-    await this.confirmed(auth, currentPassword, {}, false, async (c) => {
+    return this.confirmed(auth, currentPassword, factor, "if_enabled", async (c) => {
       await c.query("UPDATE app_user SET password_hash = $2 WHERE id = $1", [auth.userId, hash]);
-      await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
+      await c.query("DELETE FROM session WHERE user_id = $1", [auth.userId]);
+      return this.createSession(c, auth.userId, auth.tenantId);
     });
   }
 
-  /** Changes the login e-mail. Not verified by a mail yet, see docs/BACKLOG.md. */
-  async changeEmail(auth: AuthContext, password: string, email: string): Promise<void> {
+  /** Changes the login e-mail and ends every other session of the user. Not verified by mail yet. */
+  async changeEmail(auth: AuthContext, currentToken: string, password: string, email: string, factor: SecondFactor = {}): Promise<void> {
     try {
-      await this.confirmed(auth, password, {}, false, async (c) => {
+      await this.confirmed(auth, password, factor, "if_enabled", async (c) => {
         await c.query("UPDATE app_user SET email = $2 WHERE id = $1", [auth.userId, email]);
+        await c.query("DELETE FROM session WHERE user_id = $1 AND token_hash <> $2", [auth.userId, hashToken(currentToken)]);
       });
     } catch (err) {
       if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("email_taken");
@@ -253,7 +267,13 @@ export class IdentityService {
    * two-factor authentication is on, a code. Wrong answers count as failed
    * logins, so these checks cannot be used to guess the password.
    */
-  private async confirmed<T>(auth: AuthContext, password: string, factor: SecondFactor, needsSecondFactor: boolean, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  private async confirmed<T>(
+    auth: AuthContext,
+    password: string,
+    factor: SecondFactor,
+    secondFactorMode: "never" | "if_enabled" | "always",
+    fn: (c: pg.PoolClient) => Promise<T>,
+  ): Promise<T> {
     const pre = (
       await withIdentity(this.pool, (c) =>
         c.query<{ password_hash: string; locked: boolean }>(
@@ -280,8 +300,9 @@ export class IdentityService {
         await this.recordFailure(c, user.id);
         return "invalid_credentials";
       }
-      if (needsSecondFactor) {
+      if (secondFactorMode === "always" || (secondFactorMode === "if_enabled" && user.totp_enabled_at)) {
         if (!user.totp_enabled_at) return "totp_not_set_up";
+        if (!factor.totpCode && !factor.recoveryCode) return "totp_required";
         if (!(await this.checkSecondFactor(c, user, factor))) {
           await this.recordFailure(c, user.id);
           return "invalid_totp";
@@ -298,7 +319,7 @@ export class IdentityService {
   private async checkSecondFactor(c: pg.PoolClient, user: { id: string; totp_secret: string | null; totp_last_step: string | null }, factor: SecondFactor): Promise<boolean> {
     if (factor.totpCode && user.totp_secret) {
       const lastStep = user.totp_last_step === null ? null : Number(user.totp_last_step);
-      const step = verifyTotp(this.box.open(user.totp_secret), factor.totpCode, this.now(), lastStep);
+      const step = verifyTotp(this.box.open(user.totp_secret, user.id), factor.totpCode, this.now(), lastStep);
       if (step === null) return false;
       await c.query("UPDATE app_user SET totp_last_step = $2 WHERE id = $1", [user.id, step]);
       return true;

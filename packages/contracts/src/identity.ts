@@ -29,6 +29,9 @@ export const loginRequestSchema = z.object({
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
+export const totpSetupRequestSchema = z.object({ password: z.string().min(1).max(200) });
+export type TotpSetupRequest = z.infer<typeof totpSetupRequestSchema>;
+
 export const totpEnableRequestSchema = z.object({ code: totpCodeSchema });
 export type TotpEnableRequest = z.infer<typeof totpEnableRequestSchema>;
 
@@ -48,8 +51,23 @@ export interface TotpSetupResponse {
   readonly uri: string;
 }
 
-export const passwordChangeSchema = z.object({ currentPassword: z.string().min(1).max(200), newPassword: passwordSchema });
-export const emailChangeSchema = z.object({ password: z.string().min(1).max(200), email: emailSchema });
+export const passwordChangeSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(200),
+    newPassword: passwordSchema,
+    totpCode: totpCodeSchema.optional(),
+    recoveryCode: recoveryCodeSchema.optional(),
+  })
+  .refine((v) => !(v.totpCode && v.recoveryCode), { path: ["totpCode"] });
+
+export const emailChangeSchema = z
+  .object({
+    password: z.string().min(1).max(200),
+    email: emailSchema,
+    totpCode: totpCodeSchema.optional(),
+    recoveryCode: recoveryCodeSchema.optional(),
+  })
+  .refine((v) => !(v.totpCode && v.recoveryCode), { path: ["totpCode"] });
 
 /** Confirms a sensitive change with the password and, when two-factor authentication is on, a code. */
 export const secondFactorConfirmSchema = z

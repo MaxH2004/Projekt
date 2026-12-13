@@ -1,8 +1,27 @@
+import { isIP } from "node:net";
 import { Inject, Injectable } from "@nestjs/common";
 import { withIdentity } from "@hv/db";
 import type pg from "pg";
 import { ApiError } from "./api-error.js";
 import { PG_POOL } from "./tokens.js";
+
+/** Normalizes client IPs so IPv4-mapped IPv6 and /64 IPv6 interface rotation share one bucket. */
+export function normalizeClientKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "unknown";
+  const unmapped = trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+  if (isIP(unmapped) === 6) {
+    const zoneIdx = unmapped.indexOf("%");
+    const addr = zoneIdx >= 0 ? unmapped.slice(0, zoneIdx) : unmapped;
+    const [head, tail] = addr.split("::");
+    const left = head ? head.split(":") : [];
+    const right = tail ? tail.split(":") : [];
+    const missing = Math.max(0, 8 - left.length - right.length);
+    const full = [...left, ...Array<string>(missing).fill("0"), ...right].slice(0, 8);
+    return `${full.slice(0, 4).map((g) => g.padStart(4, "0")).join(":")}::/64`;
+  }
+  return unmapped.slice(0, 100) || "unknown";
+}
 
 /** Attempts allowed per client address and window. */
 export interface Limit {
@@ -35,6 +54,7 @@ export class RateLimiter {
     const limit = this.limits[bucket];
     const now = new Date(this.now());
     const resetAt = new Date(now.getTime() + limit.windowMs);
+    const key = normalizeClientKey(client);
     // One statement: a new or ended window starts at 1, a running one counts up.
     const count = await withIdentity(this.pool, async (c) =>
       (
@@ -44,7 +64,7 @@ export class RateLimiter {
              count    = CASE WHEN rate_limit_window.reset_at <= $3 THEN 1 ELSE rate_limit_window.count + 1 END,
              reset_at = CASE WHEN rate_limit_window.reset_at <= $3 THEN $4 ELSE rate_limit_window.reset_at END
            RETURNING count`,
-          [bucket, client.slice(0, 100) || "unknown", now, resetAt],
+          [bucket, key, now, resetAt],
         )
       ).rows[0]!.count,
     );

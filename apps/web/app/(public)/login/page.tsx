@@ -17,7 +17,7 @@ export default async function LoginPage() {
           <input name="password" type="password" autoComplete="current-password" required />
         </Field>
         <Field label={t("field.totpCode")} hint={t("login.totpHint")}>
-          <input name="totpCode" autoComplete="one-time-code" maxLength={14} />
+          <input name="totpCode" autoComplete="one-time-code" maxLength={24} data-field="totpCode recoveryCode" />
         </Field>
       </Form>
       <p className="muted">

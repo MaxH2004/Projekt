@@ -80,7 +80,9 @@ describe("camt.053", () => {
   it("gives identical entries without bank reference stable, distinct ids", () => {
     const same = entry(`<Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt><AcctSvcrRef>NONREF</AcctSvcrRef>`);
     const ids = () => parseCamt053(statement("02", same + same))[0]!.transactions.map((t) => t.providerTransactionId);
-    expect(ids()).toEqual(["key:2026-03-05|1000|||#1", "key:2026-03-05|1000|||#2"]);
+    expect(ids()[0]).toMatch(/^key:sha256:[0-9a-f]{64}#1$/);
+    expect(ids()[1]).toMatch(/^key:sha256:[0-9a-f]{64}#2$/);
+    expect(ids()[0]!.slice(0, -2)).toBe(ids()[1]!.slice(0, -2));
     expect(ids()).toEqual(ids());
   });
 
@@ -88,7 +90,9 @@ describe("camt.053", () => {
     const withRef = (amount: string) =>
       entry(`<Amt Ccy="EUR">${amount}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt><AcctSvcrRef>X</AcctSvcrRef>`);
     const ids = parseCamt053(statement("02", withRef("1.00") + withRef("2.00")))[0]!.transactions.map((t) => t.providerTransactionId);
-    expect(ids).toEqual(["key:2026-03-05|100|||#1", "key:2026-03-05|200|||#1"]);
+    expect(ids[0]).toMatch(/^key:sha256:[0-9a-f]{64}#1$/);
+    expect(ids[1]).toMatch(/^key:sha256:[0-9a-f]{64}#1$/);
+    expect(ids[0]).not.toBe(ids[1]);
   });
 
   it("splits batch bookings when each transaction detail carries a EUR amount", () => {
@@ -171,5 +175,20 @@ describe("camt.053", () => {
     expect(stmt!.skipped).toEqual([{ reason: "zero_amount", bookingDate: "2026-03-05" }]);
     expect(stmt!.transactions).toHaveLength(1);
     expect(stmt!.transactions[0]).toMatchObject({ providerTransactionId: "ref:BATCH-FEE", amountCents: 150000n });
+  });
+
+  it("bounds external IDs, drops invalid counterparty IBANs, and rejects NUL or oversized amounts", () => {
+    const huge = entry(
+      `<Amt Ccy="EUR">10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt>` +
+        `<AcctSvcrRef>${"R".repeat(300)}</AcctSvcrRef>` +
+        `<NtryDtls><TxDtls><RltdPties><DbtrAcct><Id><IBAN>NOT-AN-IBAN-${"X".repeat(300)}</IBAN></Id></DbtrAcct></RltdPties>` +
+        `<RmtInf><Ustrd>${"word ".repeat(1000)}</Ustrd></RmtInf></TxDtls></NtryDtls>`,
+    );
+    const [tx] = parseCamt053(statement("02", huge))[0]!.transactions;
+    expect(tx!.providerTransactionId).toMatch(/^ref:sha256:[0-9a-f]{64}$/);
+    expect(tx!.counterpartyIban).toBeNull();
+    expect(() => parseCamt053(statement("02", rentV2) + "\0")).toThrow(/NUL/);
+    const tooBig = entry(`<Amt Ccy="EUR">9999999999.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-03-05</Dt></BookgDt>`);
+    expect(() => parseCamt053(statement("02", tooBig))).toThrow(/maximum/);
   });
 });

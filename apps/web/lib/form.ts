@@ -1,10 +1,16 @@
-import { ERROR_CODES, type ErrorCode } from "@hv/contracts";
+import { ERROR_CODES, idSchema, type ErrorCode } from "@hv/contracts";
 import type { FormState } from "@hv/ui";
 import { ApiFailure } from "./api";
 import { getTranslate } from "./locale";
 import { parseMoney } from "./money";
 
 export type { FormState };
+
+/** Validates a UUID route/form identifier before interpolating it into an internal API path. */
+export function assertId(value: string, field = "id"): string {
+  if (!idSchema.safeParse(value).success) throw new InvalidInput([field]);
+  return value;
+}
 
 /** Input the interface itself rejects before calling the API. */
 export class InvalidInput extends Error {

@@ -33,7 +33,7 @@ describe("CSV bank statement parser", () => {
       },
     });
 
-    expect(parsed).toEqual({
+    expect(parsed).toMatchObject({
       iban: "DE89370400440532013000",
       skipped: [
         { reason: "not_eur", bookingDate: "2026-03-06" },
@@ -41,7 +41,6 @@ describe("CSV bank statement parser", () => {
       ],
       transactions: [
         {
-          providerTransactionId: 'csv:2026-03-02|125000|DE02120300000000202051|Müller, Erika|Überweisung Miete März "EG links"#1',
           bookingDate: "2026-03-02",
           valueDate: "2026-03-02",
           amountCents: 125000n,
@@ -51,7 +50,6 @@ describe("CSV bank statement parser", () => {
           remittanceInfo: 'Überweisung Miete März "EG links"',
         },
         {
-          providerTransactionId: "csv:2026-03-05|-4250|DE75512108001245126199|Stadtwerke GmbH|Lastschrift Wasser Abschlag#1",
           bookingDate: "2026-03-05",
           valueDate: "2026-03-05",
           amountCents: -4250n,
@@ -62,6 +60,8 @@ describe("CSV bank statement parser", () => {
         },
       ],
     });
+    expect(parsed.transactions[0]!.providerTransactionId).toMatch(/^csv:sha256:[0-9a-f]{64}#1$/);
+    expect(parsed.transactions[1]!.providerTransactionId).toMatch(/^csv:sha256:[0-9a-f]{64}#1$/);
   });
 
   it("supports headerless comma CSV with column indices, ISO dates and separate Soll/Haben column", () => {
@@ -85,11 +85,9 @@ describe("CSV bank statement parser", () => {
       },
     });
 
-    expect(parsed.transactions.map((t) => [t.providerTransactionId, t.amountCents])).toEqual([
-      ["csv:2026-03-01|85000||Erika Sample|Rent#1", 85000n],
-      ["csv:2026-03-02|-12050||Waste Ltd|Bin#1", -12050n],
-      ["csv:2026-03-02|-12050||Waste Ltd|Bin#2", -12050n],
-    ]);
+    expect(parsed.transactions.map((t) => t.amountCents)).toEqual([85000n, -12050n, -12050n]);
+    expect(parsed.transactions[1]!.providerTransactionId.slice(0, -2)).toBe(parsed.transactions[2]!.providerTransactionId.slice(0, -2));
+    expect(parsed.transactions[1]!.providerTransactionId).not.toBe(parsed.transactions[2]!.providerTransactionId);
   });
 
   it("rejects malformed dates, amounts, missing columns and unclosed quotes", () => {
@@ -130,5 +128,21 @@ describe("CSV bank statement parser", () => {
       { reason: "zero_amount", bookingDate: "2026-03-03" },
       { reason: "not_booked", bookingDate: "2026-03-04" },
     ]);
+  });
+
+  it("rejects out-of-range years, NUL bytes, and oversized amounts, and bounds synthetic IDs", () => {
+    const base = {
+      delimiter: ";" as const,
+      decimalSeparator: "," as const,
+      dateFormat: "iso" as const,
+      hasHeader: true,
+      columns: { bookingDate: "Datum", amount: "Betrag", remittanceInfo: "Text" },
+    };
+    expect(() => parseBankCsv("Datum;Betrag;Text\n9999-12-31;10,00;x", OWN_IBAN, base)).toThrow(CsvFormatError);
+    expect(() => parseBankCsv("Datum;Betrag;Text\n1899-12-31;10,00;x", OWN_IBAN, base)).toThrow(CsvFormatError);
+    expect(() => parseBankCsv("Datum;Betrag;Text\n2026-03-01;10,00;bad\0text", OWN_IBAN, base)).toThrow(/NUL/);
+    expect(() => parseBankCsv("Datum;Betrag;Text\n2026-03-01;9999999999,00;big", OWN_IBAN, base)).toThrow(/maximum/);
+    const longRow = parseBankCsv(`Datum;Betrag;Text\n2026-03-01;10,00;${"a".repeat(5000)}`, OWN_IBAN, base);
+    expect(longRow.transactions[0]!.providerTransactionId.length).toBeLessThan(100);
   });
 });

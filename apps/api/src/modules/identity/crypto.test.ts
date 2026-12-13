@@ -79,4 +79,16 @@ describe("SecretBox", () => {
     expect(() => new SecretBox(randomBytes(32).toString("base64")).open(sealed)).toThrow();
     expect(() => new SecretBox(randomBytes(16).toString("base64"))).toThrow(/32 bytes/);
   });
+
+  it("binds ciphertext to associated data (v2) while still opening legacy v1 tokens", () => {
+    const sealed = box.seal("JBSWY3DPEHPK3PXP", "user-1");
+    expect(sealed).toMatch(/^v2\./);
+    expect(box.open(sealed, "user-1")).toBe("JBSWY3DPEHPK3PXP");
+    expect(() => box.open(sealed, "user-2")).toThrow();
+    expect(() => box.open(sealed)).toThrow();
+    // Legacy v1 without AAD still decrypts when an AAD is passed by the caller.
+    const legacy = box.seal("JBSWY3DPEHPK3PXP");
+    expect(legacy).toMatch(/^v1\./);
+    expect(box.open(legacy, "user-1")).toBe("JBSWY3DPEHPK3PXP");
+  });
 });

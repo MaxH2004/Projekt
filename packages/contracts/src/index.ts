@@ -11,6 +11,7 @@ export {
   loginRequestSchema,
   passwordSchema,
   registerRequestSchema,
+  totpSetupRequestSchema,
   totpEnableRequestSchema,
   passwordChangeSchema,
   emailChangeSchema,

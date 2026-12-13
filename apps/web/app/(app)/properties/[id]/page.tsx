@@ -106,7 +106,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
                               <input name="validFrom" type="date" required />
                             </Field>
                           </Form>
-                          <Form action={renameUnit.bind(null, u.id, id)} submit={t("units.rename")} className="form compact">
+                          <Form action={renameUnit.bind(null, u.id, id)} submit={t("units.rename")} className="form compact" resetOnSuccess={false}>
                             <Field label={t("field.unitLabel")}>
                               <input name="label" required maxLength={200} defaultValue={u.label} />
                             </Field>
@@ -145,7 +145,7 @@ export default async function PropertyPage({ params }: { params: Promise<{ id: s
           ) : null}
           <details>
             <summary>{t("buildings.edit")}</summary>
-            <Form action={updateBuilding.bind(null, b.id, id)} submit={t("action.save")} className="form inline">
+            <Form action={updateBuilding.bind(null, b.id, id)} submit={t("action.save")} className="form inline" resetOnSuccess={false}>
               <Field label={t("field.street")}>
                 <input name="street" required maxLength={200} defaultValue={b.street} />
               </Field>

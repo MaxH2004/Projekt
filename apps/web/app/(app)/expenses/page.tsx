@@ -14,7 +14,8 @@ import { recordExpense, reverseExpense } from "../../actions/finance";
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
   const { locale, t } = await getTranslate();
   const requested = (await searchParams).year;
-  const year = requested && /^\d{4}$/.test(requested) ? requested : today().slice(0, 4);
+  const parsedYear = requested && /^\d{4}$/.test(requested) ? Number(requested) : NaN;
+  const year = Number.isInteger(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100 ? String(parsedYear) : today().slice(0, 4);
   const [portfolio, accounts, expenses, receipts, inbox] = await Promise.all([
     loadPortfolio(),
     apiGet<Account[]>("/accounts"),
@@ -188,7 +189,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                   <td className="actions">
                     <details className="receipts">
                       <summary>{t("documents.receipts", { count: receipts.filter((r) => r.expenseId === e.id).length })}</summary>
-                      <Documents documents={receipts.filter((r) => r.expenseId === e.id)} target={{ expenseId: e.id, path: "/expenses" }} kinds={["receipt"]} locale={locale} t={t} />
+                      <Documents documents={receipts.filter((r) => r.expenseId === e.id)} target={{ expenseId: e.id, path: "/expenses" }} kinds={["receipt"]} locale={locale} t={t} readOnly={e.reversed} />
                     </details>
                     {e.reversed ? (
                       t("expenses.reversed")

@@ -13,5 +13,5 @@ set -euo pipefail
 target="${1:?usage: backup.sh <directory>}"
 mkdir -p "$target"
 file="$target/hv-$(date -u +%Y%m%dT%H%M%SZ).dump"
-pg_dump --format=custom --enable-row-security --no-password --file="$file" "$DATABASE_URL"
+PGDATABASE="$DATABASE_URL" pg_dump --format=custom --enable-row-security --no-password --file="$file"
 echo "$file"

@@ -129,6 +129,11 @@ export class DocumentsService {
     const key = await this.db.run(tenantId, async (c) =>
       found((await c.query<{ key: string }>("DELETE FROM document WHERE id = $1 RETURNING storage_key AS key", [id])).rows[0]).key,
     );
-    await storage.delete(key);
+    try {
+      await storage.delete(key);
+    } catch (err) {
+      // Metadata row is already removed; log the key so an operator can clean up orphaned objects.
+      console.error(JSON.stringify({ at: new Date().toISOString(), event: "storage_delete_failed", storageKey: key, error: err instanceof Error ? err.message : String(err) }));
+    }
   }
 }

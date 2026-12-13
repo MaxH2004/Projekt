@@ -203,9 +203,11 @@ export function settle(data: SettlementData, config: SettlementConfig): { input:
         let cr = s35Share(l.category, "craftsman");
         // Independent half-up rounding on household + craftsman cannot exceed the tenant's line share.
         if (shareCents >= 0 && hh + cr > shareCents) {
-          const overflow = hh + cr - shareCents;
-          if (cr >= overflow) cr -= overflow;
-          else hh = Math.max(0, hh - overflow);
+          let overflow = hh + cr - shareCents;
+          const cutCr = Math.min(cr, overflow);
+          cr -= cutCr;
+          overflow -= cutCr;
+          hh = Math.max(0, hh - overflow);
         }
         householdTotal += hh;
         craftsmanTotal += cr;

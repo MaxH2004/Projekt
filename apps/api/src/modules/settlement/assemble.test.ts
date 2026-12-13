@@ -110,4 +110,37 @@ describe("settle", () => {
     // Water 730.00 directly to unit A, whose tenant T1 lived there all year.
     expect(result.statements.find((s) => s.tenancyId === "T1")!.lines.find((l) => l.category === "water_supply")!.shareCents).toBe(73000);
   });
+
+  it("clamps § 35a household + craftsman across both fields when shareCents is smaller than their sum", () => {
+    const edgeData: SettlementData = {
+      from: "2026-01-01",
+      to: "2026-12-31",
+      units: [
+        { id: "U1", areaCentiSqm: 2350 },
+        { id: "U2", areaCentiSqm: 2350 },
+        { id: "U3", areaCentiSqm: 2350 },
+        { id: "U4", areaCentiSqm: 2350 },
+        { id: "U5", areaCentiSqm: 600 },
+      ],
+      tenancies: ["T1", "T2", "T3", "T4", "T5"].map((id, i) => ({
+        id,
+        unitId: `U${i + 1}`,
+        from: "2026-01-01",
+        to: null,
+        advancesPaidCents: 0n,
+      })),
+      costs: [{ category: "garden", amountCents: 12n, section35aHouseholdCents: 5n, section35aCraftsmanCents: 5n }],
+    };
+    const { result } = settle(edgeData, {
+      propertyId: "00000000-0000-4000-8000-000000000000",
+      from: "2026-01-01",
+      to: "2026-12-31",
+      keys: { garden: { key: "area" } },
+      personsByTenancy: {},
+      vacancyPersons: null,
+    });
+    const t5 = result.statements.find((s) => s.tenancyId === "T5")!;
+    const line = t5.lines[0]!;
+    expect((line.section35aHouseholdCents ?? 0) + (line.section35aCraftsmanCents ?? 0)).toBeLessThanOrEqual(line.shareCents);
+  });
 });

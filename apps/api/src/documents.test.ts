@@ -45,7 +45,7 @@ describe("documents", () => {
 
     const download = await fetch(`${base}/documents/${doc.id}/content`, { headers: { cookie: anna } });
     expect(download.headers.get("content-type")).toBe("application/pdf");
-    expect(download.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''Rechnung%20M%C3%A4rz.pdf");
+    expect(download.headers.get("content-disposition")).toBe('attachment; filename="Rechnung M_rz.pdf"; filename*=UTF-8\'\'Rechnung%20M%C3%A4rz.pdf');
     expect(new Uint8Array(await download.arrayBuffer())).toEqual(pdf);
   });
 

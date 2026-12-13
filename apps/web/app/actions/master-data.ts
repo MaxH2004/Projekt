@@ -4,7 +4,7 @@ import type { Building, Person, Property, Tenancy, Unit } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { api } from "../../lib/api";
-import { fields, formAction, InvalidInput, type FormState } from "../../lib/form";
+import { assertId, fields, formAction, InvalidInput, type FormState } from "../../lib/form";
 
 export async function createProperty(previous: FormState, data: FormData): Promise<FormState> {
   let created: Property | undefined;
@@ -17,16 +17,23 @@ export async function createProperty(previous: FormState, data: FormData): Promi
 
 export async function renameProperty(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("PATCH", `/properties/${id}`, { name: fields(data).text("name") });
-    revalidatePath(`/properties/${id}`);
+    const safeId = assertId(id);
+    await api("PATCH", `/properties/${safeId}`, { name: fields(data).text("name") });
+    revalidatePath(`/properties/${safeId}`);
   });
 }
 
 export async function createBuilding(propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safePropertyId = assertId(propertyId, "propertyId");
     const f = fields(data);
-    await api<Building>("POST", `/properties/${propertyId}/buildings`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city"), state: f.text("state") || null });
-    revalidatePath(`/properties/${propertyId}`);
+    await api<Building>("POST", `/properties/${safePropertyId}/buildings`, {
+      street: f.text("street"),
+      postalCode: f.text("postalCode"),
+      city: f.text("city"),
+      state: f.optionalText("state"),
+    });
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
@@ -49,10 +56,12 @@ function parseOptionalInt(raw: string | null, field: string): number | null {
 
 export async function createUnit(propertyId: string, buildingId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safePropertyId = assertId(propertyId, "propertyId");
+    const safeBuildingId = assertId(buildingId, "buildingId");
     const f = fields(data);
     const label = f.text("label");
     const area = f.optionalText("area");
-    const usage = f.text("usage") || "apartment";
+    const usage = f.optionalText("usage") || "apartment";
     const roomsTenths = parseRoomsTenths(f.optionalText("roomsTenths"));
     const coOwnershipNumerator = parseOptionalInt(f.optionalText("coOwnershipNumerator"), "coOwnershipNumerator");
     const coOwnershipDenominator = parseOptionalInt(f.optionalText("coOwnershipDenominator"), "coOwnershipDenominator");
@@ -63,8 +72,8 @@ export async function createUnit(propertyId: string, buildingId: string, previou
       // Required with an area: a default of today would leave earlier settlement periods without one.
       body.area = { areaCentiSqm: centiSqm, validFrom: f.text("areaValidFrom") };
     }
-    await api<Unit>("POST", `/buildings/${buildingId}/units`, body);
-    revalidatePath(`/properties/${propertyId}`);
+    await api<Unit>("POST", `/buildings/${safeBuildingId}/units`, body);
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
@@ -84,7 +93,7 @@ export async function createPerson(previous: FormState, data: FormData): Promise
 
 export async function deletePerson(id: string, previous: FormState): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("DELETE", `/persons/${id}`);
+    await api("DELETE", `/persons/${assertId(id)}`);
     revalidatePath("/persons");
   });
 }
@@ -100,7 +109,7 @@ export async function createTenancy(previous: FormState, data: FormData): Promis
       startDate: f.text("startDate"),
       endDate: f.optionalText("endDate"),
       rentType: f.text("rentType"),
-      proration: f.text("proration") || "calendar_days",
+      proration: f.optionalText("proration") || "calendar_days",
       personIds,
       baseRentCents: f.money("baseRentCents"),
       operatingCostAdvanceCents: f.optionalMoney("operatingCostAdvanceCents"),
@@ -113,98 +122,117 @@ export async function createTenancy(previous: FormState, data: FormData): Promis
 
 export async function endTenancy(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("POST", `/tenancies/${id}/end`, { endDate: fields(data).text("endDate") });
-    revalidatePath(`/tenancies/${id}`);
+    const safeId = assertId(id);
+    await api("POST", `/tenancies/${safeId}/end`, { endDate: fields(data).text("endDate") });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function changeRent(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(id);
     const f = fields(data);
     const mode = f.optionalText("mode") ?? "correction";
-    await api("PUT", `/tenancies/${id}/rent`, {
+    await api("PUT", `/tenancies/${safeId}/rent`, {
       kind: f.text("kind"),
       amountCents: f.money("amountCents"),
       validFrom: f.text("validFrom"),
       mode,
     });
-    revalidatePath(`/tenancies/${id}`);
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function recordDepositInterest(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(tenancyId, "tenancyId");
     const f = fields(data);
-    await api("POST", `/tenancies/${tenancyId}/deposit-interest`, {
+    await api("POST", `/tenancies/${safeId}/deposit-interest`, {
       creditedOn: f.text("creditedOn"),
       amountCents: f.money("amountCents"),
       note: f.optionalText("note"),
     });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function reverseDepositInterest(id: string, tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("POST", `/deposit-interest/${id}/reverse`, { bookingDate: fields(data).text("bookingDate") });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    const safeId = assertId(id);
+    const safeTenancyId = assertId(tenancyId, "tenancyId");
+    await api("POST", `/deposit-interest/${safeId}/reverse`, { bookingDate: fields(data).text("bookingDate") });
+    revalidatePath(`/tenancies/${safeTenancyId}`);
   });
 }
 
 export async function setIndexBase(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(tenancyId, "tenancyId");
     const f = fields(data);
     const baseCpi = f.text("baseCpi").replace(/\s/g, "").replace(",", ".");
-    await api("PUT", `/tenancies/${tenancyId}/index-base`, { baseCpi, baseDate: f.text("baseDate") });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    await api("PUT", `/tenancies/${safeId}/index-base`, { baseCpi, baseDate: f.text("baseDate") });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function applyIndexedRent(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(tenancyId, "tenancyId");
     const f = fields(data);
     const currentCpi = f.text("currentCpi").replace(/\s/g, "").replace(",", ".");
-    await api("POST", `/tenancies/${tenancyId}/index-adjustment`, { currentCpi, effectiveDate: f.text("effectiveDate"), apply: true });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    await api("POST", `/tenancies/${safeId}/index-adjustment`, { currentCpi, effectiveDate: f.text("effectiveDate"), apply: true });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function setUnitArea(unitId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeUnitId = assertId(unitId, "unitId");
+    const safePropertyId = assertId(propertyId, "propertyId");
     const f = fields(data);
-    await api("PUT", `/units/${unitId}/area`, { areaCentiSqm: f.money("area"), validFrom: f.text("validFrom") });
-    revalidatePath(`/properties/${propertyId}`);
+    await api("PUT", `/units/${safeUnitId}/area`, { areaCentiSqm: f.money("area"), validFrom: f.text("validFrom") });
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
 export async function renameUnit(unitId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeUnitId = assertId(unitId, "unitId");
+    const safePropertyId = assertId(propertyId, "propertyId");
     const f = fields(data);
     const roomsTenths = parseRoomsTenths(f.optionalText("roomsTenths"));
     const coOwnershipNumerator = parseOptionalInt(f.optionalText("coOwnershipNumerator"), "coOwnershipNumerator");
     const coOwnershipDenominator = parseOptionalInt(f.optionalText("coOwnershipDenominator"), "coOwnershipDenominator");
-    await api("PATCH", `/units/${unitId}`, {
+    await api("PATCH", `/units/${safeUnitId}`, {
       label: f.text("label"),
-      usage: f.text("usage") || undefined,
+      usage: f.optionalText("usage") || undefined,
       roomsTenths,
       coOwnershipNumerator,
       coOwnershipDenominator,
     });
-    revalidatePath(`/properties/${propertyId}`);
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
 export async function updateBuilding(buildingId: string, propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeBuildingId = assertId(buildingId, "buildingId");
+    const safePropertyId = assertId(propertyId, "propertyId");
     const f = fields(data);
-    await api("PATCH", `/buildings/${buildingId}`, { street: f.text("street"), postalCode: f.text("postalCode"), city: f.text("city"), state: f.text("state") || null });
-    revalidatePath(`/properties/${propertyId}`);
+    await api("PATCH", `/buildings/${safeBuildingId}`, {
+      street: f.text("street"),
+      postalCode: f.text("postalCode"),
+      city: f.text("city"),
+      state: f.optionalText("state"),
+    });
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
 /** A meter of a unit (`unit:<id>`) or of a whole building (`building:<id>`). */
 export async function createMeter(propertyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safePropertyId = assertId(propertyId, "propertyId");
     const f = fields(data);
     const [scope, id] = f.text("target").split(":");
     await api("POST", "/meters", {
@@ -213,42 +241,48 @@ export async function createMeter(propertyId: string, previous: FormState, data:
       measure: f.text("measure"),
       serialNumber: f.text("serialNumber"),
     });
-    revalidatePath(`/properties/${propertyId}`);
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
 export async function deleteMeter(meterId: string, propertyId: string, previous: FormState): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("DELETE", `/meters/${meterId}`);
-    revalidatePath(`/properties/${propertyId}`);
+    const safeMeterId = assertId(meterId, "meterId");
+    const safePropertyId = assertId(propertyId, "propertyId");
+    await api("DELETE", `/meters/${safeMeterId}`);
+    revalidatePath(`/properties/${safePropertyId}`);
   });
 }
 
 /** Readings are typed with a comma or a dot; the API takes a dot and up to three decimals. */
 export async function addReading(meterId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeMeterId = assertId(meterId, "meterId");
     const f = fields(data);
     const value = f.text("value").replace(/\s/g, "").replace(",", ".");
     if (!/^\d{1,11}(\.\d{1,3})?$/.test(value)) throw new InvalidInput(["value"]);
-    await api("POST", `/meters/${meterId}/readings`, { readingDate: f.text("readingDate"), value });
-    revalidatePath(`/meters/${meterId}`);
+    await api("POST", `/meters/${safeMeterId}/readings`, { readingDate: f.text("readingDate"), value });
+    revalidatePath(`/meters/${safeMeterId}`);
   });
 }
 
 export async function deleteReading(readingId: string, meterId: string, previous: FormState): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("DELETE", `/meter-readings/${readingId}`);
-    revalidatePath(`/meters/${meterId}`);
+    const safeReadingId = assertId(readingId, "readingId");
+    const safeMeterId = assertId(meterId, "meterId");
+    await api("DELETE", `/meter-readings/${safeReadingId}`);
+    revalidatePath(`/meters/${safeMeterId}`);
   });
 }
 
 export async function replaceMeter(meterId: string, previous: FormState, data: FormData): Promise<FormState> {
   let replacementId: string | undefined;
   const state = await formAction(previous, async () => {
+    const safeMeterId = assertId(meterId, "meterId");
     const f = fields(data);
     const finalReading = f.text("finalReading").replace(/\s/g, "").replace(",", ".");
     const initialReading = (f.optionalText("initialReading") ?? "0").replace(/\s/g, "").replace(",", ".");
-    const created = await api<{ id: string }>("POST", `/meters/${meterId}/replace`, {
+    const created = await api<{ id: string }>("POST", `/meters/${safeMeterId}/replace`, {
       serialNumber: f.text("serialNumber"),
       replacedOn: f.text("replacedOn"),
       finalReading,
@@ -262,6 +296,7 @@ export async function replaceMeter(meterId: string, previous: FormState, data: F
 
 export async function updatePerson(id: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(id);
     const f = fields(data);
     const kind = f.text("kind");
     const contact = { email: f.optionalText("email"), phone: f.optionalText("phone") };
@@ -269,7 +304,7 @@ export async function updatePerson(id: string, previous: FormState, data: FormDa
       kind === "legal"
         ? { kind, companyName: f.text("companyName"), ...contact }
         : { kind: "natural", givenName: f.optionalText("givenName"), familyName: f.text("familyName"), ...contact };
-    await api("PUT", `/persons/${id}`, body);
+    await api("PUT", `/persons/${safeId}`, body);
     revalidatePath("/persons");
   });
 }
@@ -277,33 +312,36 @@ export async function updatePerson(id: string, previous: FormState, data: FormDa
 /** Changes how partial months are charged; the API corrects charges already created. */
 export async function setProration(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
-    await api("PUT", `/tenancies/${tenancyId}/proration`, { proration: fields(data).text("proration") });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    const safeId = assertId(tenancyId, "tenancyId");
+    await api("PUT", `/tenancies/${safeId}/proration`, { proration: fields(data).text("proration") });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function setDeposit(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(tenancyId, "tenancyId");
     const f = fields(data);
     const amount = f.optionalText("depositCents");
-    await api("PUT", `/tenancies/${tenancyId}/deposit`, { depositCents: amount ? f.money("depositCents") : null, depositHeld: f.optionalText("depositHeld") });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    await api("PUT", `/tenancies/${safeId}/deposit`, { depositCents: amount ? f.money("depositCents") : null, depositHeld: f.optionalText("depositHeld") });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function setOccupants(tenancyId: string, previous: FormState, data: FormData): Promise<FormState> {
   return formAction(previous, async () => {
+    const safeId = assertId(tenancyId, "tenancyId");
     const f = fields(data);
     const persons = Number(f.text("persons"));
     if (!Number.isInteger(persons) || persons < 0 || persons > 99) throw new InvalidInput(["persons"]);
-    await api("PUT", `/tenancies/${tenancyId}/occupants`, { persons, validFrom: f.text("validFrom") });
-    revalidatePath(`/tenancies/${tenancyId}`);
+    await api("PUT", `/tenancies/${safeId}/occupants`, { persons, validFrom: f.text("validFrom") });
+    revalidatePath(`/tenancies/${safeId}`);
   });
 }
 
 export async function deleteTenancy(tenancyId: string, previous: FormState): Promise<FormState> {
   const state = await formAction(previous, async () => {
-    await api("DELETE", `/tenancies/${tenancyId}`);
+    await api("DELETE", `/tenancies/${assertId(tenancyId, "tenancyId")}`);
   });
   if (state.error) return state;
   redirect("/tenancies");

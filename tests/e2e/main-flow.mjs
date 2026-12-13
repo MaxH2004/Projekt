@@ -19,14 +19,18 @@ import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");
 
 const base = process.env.BASE_URL ?? "http://127.0.0.1:3000";
-const year = new Date().getUTCFullYear();
-const month = new Date().toISOString().slice(0, 7);
-const previousMonth = (() => {
-  const d = new Date();
-  d.setUTCDate(1);
-  d.setUTCMonth(d.getUTCMonth() - 1);
-  return d.toISOString().slice(0, 7);
-})();
+const berlinParts = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Berlin",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).formatToParts(new Date());
+const year = Number(berlinParts.find((p) => p.type === "year").value);
+const monthNum = Number(berlinParts.find((p) => p.type === "month").value);
+const month = `${year}-${String(monthNum).padStart(2, "0")}`;
+const prevYear = monthNum === 1 ? year - 1 : year;
+const prevMonthNum = monthNum === 1 ? 12 : monthNum - 1;
+const previousMonth = `${prevYear}-${String(prevMonthNum).padStart(2, "0")}`;
 
 const statement = `<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt>
@@ -96,7 +100,7 @@ try {
 
   await page.goto(`${base}/tenancies`);
   await page.getByLabel("Einheit").selectOption({ label: "Lindenstraße 5 · EG links" });
-  await page.getByLabel("Beginn").fill(`${year}-01-01`);
+  await page.getByLabel("Beginn").fill(`${previousMonth}-01`);
   await page.getByLabel("Nettokaltmiete").fill("700");
   await page.getByLabel("Vorauszahlung Betriebskosten").fill("150,00");
   await page.getByLabel("Erika Müller").check();
@@ -106,7 +110,7 @@ try {
   // Invalid input is marked and kept; an overlapping tenancy is refused.
   await page.goto(`${base}/tenancies`);
   await page.getByLabel("Einheit").selectOption({ label: "Lindenstraße 5 · EG links" });
-  await page.getByLabel("Beginn").fill(`${year}-06-01`);
+  await page.getByLabel("Beginn").fill(`${month}-01`);
   await page.getByLabel("Nettokaltmiete").fill("abc");
   await page.getByLabel("Max Beispiel").check();
   await submit(page, "Anlegen");
@@ -287,7 +291,7 @@ try {
   await submit(meterForm, "Anlegen");
   await page.getByRole("link", { name: "Kaltwasser · WZ-4711" }).click();
   await page.waitForURL(/\/meters\//);
-  for (const [date, value] of [[`${year}-01-01`, "100,5"], [`${month}-01`, "112,25"]]) {
+  for (const [date, value] of [[`${previousMonth}-01`, "100,5"], [`${month}-01`, "112,25"]]) {
     await page.getByLabel("Ablesedatum").fill(date);
     await page.getByLabel("Zählerstand").fill(value);
     await submit(page, "Speichern");
@@ -296,7 +300,7 @@ try {
   }
   // 112.25 - 100.5 = 11.75 m³
   await page.getByRole("cell", { name: "11,75" }).waitFor();
-  await page.getByLabel("Ablesedatum").fill(`${year}-02-01`);
+  await page.getByLabel("Ablesedatum").fill(`${previousMonth}-15`);
   await page.getByLabel("Zählerstand").fill("99");
   await submit(page, "Speichern");
   await page.getByText("Der Zählerstand passt nicht zu den Ablesungen davor und danach.").waitFor();

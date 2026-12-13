@@ -157,7 +157,7 @@ export class PropertyService {
           ])
         ).rows[0],
       );
-      await refreshDueDates(c);
+      await refreshDueDates(c, id);
       return building;
     });
   }

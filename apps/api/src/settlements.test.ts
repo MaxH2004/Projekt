@@ -342,4 +342,135 @@ describe("audit regression guards", () => {
       { settlementId: s2.id, from: "2026-01-01", to: "2026-12-31", tenancyId: ten, householdCents: 18400, craftsmanCents: 10000 },
     ]);
   });
+
+  it("clamps prorated § 35a labour shares when service_period rounding causes household + craftsman > amount", async () => {
+    const p3 = (await ok(anna, "POST", "/properties", { name: "Clamp Lane 3" })).id;
+    const b3 = (await ok(anna, "POST", `/properties/${p3}/buildings`, { street: "Clamp Lane 3", postalCode: "12345", city: "Sampletown" })).id;
+    const u3 = (await ok(anna, "POST", `/buildings/${b3}/units`, { label: "1", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Clamp" })).id;
+    await ok(anna, "POST", "/tenancies", { unitId: u3, startDate: "2026-01-01", personIds: [pers], baseRentCents: 50000, operatingCostAdvanceCents: 0 });
+
+    // 184/365 of 10000 = 5041, while 184/365 of 5000 = 2521 each (2521 + 2521 = 5042 > 5041).
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-12-01",
+      paidFrom: "bank",
+      lines: [
+        {
+          accountCode: "630300",
+          propertyId: p3,
+          amountCents: 10000,
+          operatingCostCategory: "garden",
+          section35aHouseholdCents: 5000,
+          section35aCraftsmanCents: 5000,
+          servicePeriodFrom: "2026-07-01",
+          servicePeriodTo: "2027-06-30",
+        },
+      ],
+    });
+
+    const prev = await ok(anna, "POST", "/settlements/preview", {
+      propertyId: p3,
+      ...period,
+      costBasis: "service_period",
+      keys: { garden: { key: "area" as const } },
+    });
+    expect(prev.statements[0].totalCents).toBe(5041);
+    expect(prev.statements[0].section35a).toEqual({ householdCents: 2521, craftsmanCents: 2520 });
+  });
+
+  it("preserves removed-tenancy refund credit across multi-step correction chains (s1 -> s2 -> s3)", async () => {
+    const p4 = (await ok(anna, "POST", "/properties", { name: "Chain Lane 4" })).id;
+    const b4 = (await ok(anna, "POST", `/properties/${p4}/buildings`, { street: "Chain Lane 4", postalCode: "12345", city: "Sampletown" })).id;
+    const u4 = (await ok(anna, "POST", `/buildings/${b4}/units`, { label: "1", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const u4b = (await ok(anna, "POST", `/buildings/${b4}/units`, { label: "2", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Chain" })).id;
+    const pers2 = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Stay" })).id;
+    const ten = (await ok(anna, "POST", "/tenancies", { unitId: u4, startDate: "2026-01-01", personIds: [pers], baseRentCents: 50000, operatingCostAdvanceCents: 0 })).id;
+    const ten2 = (await ok(anna, "POST", "/tenancies", { unitId: u4b, startDate: "2026-01-01", personIds: [pers2], baseRentCents: 50000, operatingCostAdvanceCents: 0 })).id;
+
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-09-01",
+      paidFrom: "bank",
+      lines: [{ accountCode: "630300", propertyId: p4, amountCents: 10000, operatingCostCategory: "garden" }],
+    });
+
+    const halfYear = { from: "2026-07-01", to: "2026-12-31" };
+    const s1 = await ok(anna, "POST", "/settlements", {
+      propertyId: p4,
+      ...halfYear,
+      keys: { garden: { key: "area" as const } },
+      dueDate: "2027-02-01",
+    });
+    // Tenant pays s1's 5000 settlement balance.
+    await ok(anna, "POST", "/payments", { tenancyId: ten, receivedOn: "2027-02-05", amountCents: 5000 });
+
+    // End the first tenancy before the settlement period so it disappears from s2 and s3 while ten2 remains.
+    await ok(anna, "POST", `/tenancies/${ten}/end`, { endDate: "2026-06-30" });
+
+    const s2 = await ok(anna, "POST", `/settlements/${s1.id}/correct`, {
+      propertyId: p4,
+      ...halfYear,
+      keys: { garden: { key: "area" as const } },
+      dueDate: "2027-02-10",
+    });
+    expect(s2.result.correction.lines).toEqual(
+      expect.arrayContaining([
+        { tenancyId: ten, previousBalanceCents: 5000, correctedBalanceCents: 0, deltaBalanceCents: -5000 },
+        { tenancyId: ten2, previousBalanceCents: 5000, correctedBalanceCents: 5000, deltaBalanceCents: 5000 },
+      ]),
+    );
+
+    // A second correction s3 (without refunding yet) must still carry forward the -5000 refund credit for ten.
+    const s3 = await ok(anna, "POST", `/settlements/${s2.id}/correct`, {
+      propertyId: p4,
+      ...halfYear,
+      keys: { garden: { key: "area" as const } },
+      dueDate: "2027-02-20",
+    });
+    expect(s3.result.correction.lines).toEqual(
+      expect.arrayContaining([
+        { tenancyId: ten, previousBalanceCents: 0, correctedBalanceCents: 0, deltaBalanceCents: -5000 },
+      ]),
+    );
+
+    // Refunding against s3 succeeds for the full 5000.
+    const refund = await ok(anna, "POST", `/tenancies/${ten}/refunds`, {
+      paidOn: "2027-02-25",
+      reason: "settlement",
+      settlementId: s3.id,
+    });
+    expect(refund.amountCents).toBe(5000);
+  });
+
+  it("rejects consumption settlement when an active meter in a swap chain has fewer than two readings", async () => {
+    const p5 = (await ok(anna, "POST", "/properties", { name: "Swap Lane 5" })).id;
+    const b5 = (await ok(anna, "POST", `/properties/${p5}/buildings`, { street: "Swap Lane 5", postalCode: "12345", city: "Sampletown" })).id;
+    const u5 = (await ok(anna, "POST", `/buildings/${b5}/units`, { label: "1", area: { areaCentiSqm: 5000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Swap" })).id;
+    await ok(anna, "POST", "/tenancies", { unitId: u5, startDate: "2026-01-01", personIds: [pers], baseRentCents: 50000, operatingCostAdvanceCents: 0 });
+
+    const m1 = (await ok(anna, "POST", "/meters", { unitId: u5, kind: "water_cold", measure: "m3", serialNumber: "W-1" })).id;
+    await ok(anna, "POST", `/meters/${m1}/readings`, { readingDate: "2025-12-31", value: "100" });
+    await ok(anna, "POST", `/meters/${m1}/replace`, {
+      serialNumber: "W-2",
+      replacedOn: "2026-06-30",
+      finalReading: "150",
+      initialReading: "0",
+    });
+
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-10-01",
+      paidFrom: "bank",
+      lines: [{ accountCode: "632800", propertyId: p5, amountCents: 10000, operatingCostCategory: "water_supply" }],
+    });
+
+    // M2 has only its initial reading on 2026-06-30, so unit u5's water consumption is incomplete.
+    const bad = await call(anna, "POST", "/settlements/preview", {
+      propertyId: p5,
+      ...period,
+      keys: { water_supply: { key: "consumption" as const, meterKind: "water_cold" as const } },
+    });
+    expect(bad.status).toBe(422);
+    expect(bad.body).toMatchObject({ code: "settlement_key_missing" });
+  });
 });

@@ -19,12 +19,14 @@ export function Documents({
   kinds = DOCUMENT_KINDS,
   locale,
   t,
+  readOnly = false,
 }: {
   documents: readonly DocumentInfo[];
   target: DocumentTarget;
   kinds?: readonly DocumentKind[];
   locale: Locale;
   t: Translate;
+  readOnly?: boolean;
 }) {
   return (
     <div className="documents">
@@ -43,24 +45,26 @@ export function Documents({
           ))}
         </ul>
       )}
-      <Form action={uploadDocument.bind(null, target)} submit={t("documents.upload")} className="form inline">
-        <Field label={t("documents.file")} hint={t("documents.fileHint")}>
-          <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" />
-        </Field>
-        {kinds.length > 1 ? (
-          <Field label={t("documents.kind")}>
-            <select name="kind" defaultValue={kinds[0]}>
-              {kinds.map((k) => (
-                <option key={k} value={k}>
-                  {t(`documentKind.${k}`)}
-                </option>
-              ))}
-            </select>
+      {readOnly ? null : (
+        <Form action={uploadDocument.bind(null, target)} submit={t("documents.upload")} className="form inline">
+          <Field label={t("documents.file")} hint={t("documents.fileHint")}>
+            <input name="file" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" />
           </Field>
-        ) : (
-          <input type="hidden" name="kind" value={kinds[0]} />
-        )}
-      </Form>
+          {kinds.length > 1 ? (
+            <Field label={t("documents.kind")}>
+              <select name="kind" defaultValue={kinds[0]}>
+                {kinds.map((k) => (
+                  <option key={k} value={k}>
+                    {t(`documentKind.${k}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <input type="hidden" name="kind" value={kinds[0]} />
+          )}
+        </Form>
+      )}
     </div>
   );
 }

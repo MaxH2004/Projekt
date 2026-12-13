@@ -58,7 +58,9 @@ try {
 
   // Two-factor setup: the codes are shown once, until confirmed.
   await page.goto(`${base}/account`);
-  await page.getByRole("button", { name: "Einrichten" }).click();
+  const totpSection = page.locator("section", { hasText: "Zwei-Faktor-Anmeldung" });
+  await totpSection.getByLabel("Passwort", { exact: true }).fill(password);
+  await submit(totpSection, "Einrichten");
   await page.locator(".qr svg").waitFor();
   const secret = (await page.locator("code.secret").first().innerText()).replace(/\s+/g, "");
   await page.getByLabel("Code aus der Authenticator-App oder Wiederherstellungscode").fill(totp(secret));
@@ -77,15 +79,17 @@ try {
   await loginWith(password, codes[0]);
   await page.waitForURL(`${base}/`);
 
-  // Password change.
+  // Password change (requires second factor while 2FA is active).
   await page.goto(`${base}/account`);
   const passwordForm = page.locator("section", { hasText: "Passwort ändern" });
   await passwordForm.getByLabel("Aktuelles Passwort").fill("falsches Passwort 123");
   await passwordForm.getByLabel("Neues Passwort").fill("ein anderes langes Passwort");
+  await passwordForm.getByLabel("Code aus der App oder Wiederherstellungscode").fill(codes[1]);
   await submit(passwordForm, "Speichern");
   await passwordForm.getByText("E-Mail-Adresse oder Passwort ist falsch.").waitFor();
   await passwordForm.getByLabel("Aktuelles Passwort").fill(password);
   await passwordForm.getByLabel("Neues Passwort").fill("ein anderes langes Passwort");
+  await passwordForm.getByLabel("Code aus der App oder Wiederherstellungscode").fill(codes[1]);
   await submit(passwordForm, "Speichern");
   await passwordForm.getByText("Passwort geändert.").waitFor();
   password = "ein anderes langes Passwort";
@@ -94,7 +98,7 @@ try {
   await page.getByText("Zwei-Faktor-Anmeldung ausschalten").first().click();
   const disable = page.locator("details[open]", { hasText: "Zwei-Faktor-Anmeldung ausschalten" });
   await disable.getByLabel("Passwort", { exact: true }).fill(password);
-  await disable.getByLabel("Code aus der App oder Wiederherstellungscode").fill(codes[1]);
+  await disable.getByLabel("Code aus der App oder Wiederherstellungscode").fill(codes[2]);
   await submit(disable, "Zwei-Faktor-Anmeldung ausschalten");
   await page.getByRole("button", { name: "Einrichten" }).waitFor();
 

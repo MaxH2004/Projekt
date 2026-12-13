@@ -6,12 +6,6 @@ import { config } from "./config";
 /** Cookie of the interface that carries the API session token. */
 export const SESSION_COOKIE = "session";
 
-/** Holds the two-factor secret between the two setup steps; never in the URL. */
-export const TOTP_SETUP_COOKIE = "totp_setup";
-
-/** Holds freshly created recovery codes until the user confirms having noted them. */
-export const RECOVERY_CODES_COOKIE = "recovery_codes";
-
 /** An error answer of the API. */
 export class ApiFailure extends Error {
   constructor(

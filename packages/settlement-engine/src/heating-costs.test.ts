@@ -215,4 +215,18 @@ describe("correction statement diff", () => {
       landlordDeltaCents: 1000n,
     });
   });
+
+  it("rejects small negative CO2 grams even under sub-year annualization", () => {
+    expect(() =>
+      settleHeatingCosts({
+        period: { from: "2026-01-01", to: "2026-11-30" },
+        units: [{ id: "U1", areaCentiSqm: 5000n }],
+        occupancies: [{ id: "T1", unitId: "U1", from: "2026-01-01", to: "2026-11-30", advancesPaidCents: 0n }],
+        heatingCostCents: 100000n,
+        heatingConsumptionSharePercent: 70,
+        heatingConsumptionByUnit: { U1: 1000n },
+        co2: { co2CostCents: 1000n, totalCo2Grams: -1n },
+      }),
+    ).toThrow(RangeError);
+  });
 });

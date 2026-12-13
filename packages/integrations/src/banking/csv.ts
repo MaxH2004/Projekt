@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { CamtStatement } from "./camt.js";
 import type { BankTransaction } from "./port.js";
 
@@ -33,6 +34,8 @@ export class CsvFormatError extends Error {
 }
 
 const IBAN_FORMAT = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
+const MAX_AMOUNT_CENTS = 100_000_000_000n;
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const PENDING_STATUS = /\b(vorgemerkt\w*|pending|pdng|ungebucht|nicht gebucht|storniert|abgelehnt|open)\b/i;
 const DEBIT_INDICATOR = /^(s|soll|d|dbit|debit|-)$/i;
 const CREDIT_INDICATOR = /^(h|haben|c|crdt|credit|\+)$/i;
@@ -42,6 +45,7 @@ const CREDIT_INDICATOR = /^(h|haben|c|crdt|credit|\+)$/i;
  * mapping. Amounts are parsed into exact bigint cents without floating point.
  */
 export function parseBankCsv(content: string, iban: string, mapping: CsvBankMapping): CamtStatement {
+  if (content.includes("\0")) throw new CsvFormatError("NUL bytes are not accepted");
   const normalizedIban = iban.replace(/\s+/g, "").toUpperCase();
   if (!normalizedIban || !IBAN_FORMAT.test(normalizedIban)) throw new CsvFormatError("missing or invalid IBAN");
 
@@ -140,7 +144,8 @@ export function parseBankCsv(content: string, iban: string, mapping: CsvBankMapp
     const rawValueDate = cell(row, valueCol);
     const valueDate = rawValueDate ? parseDate(rawValueDate, mapping.dateFormat, i + 1) : null;
     const counterpartyName = cell(row, nameCol) || null;
-    const counterpartyIban = cell(row, ibanCol).replace(/\s+/g, "").toUpperCase() || null;
+    const rawIban = cell(row, ibanCol).replace(/\s+/g, "").toUpperCase();
+    const counterpartyIban = rawIban && IBAN_FORMAT.test(rawIban) ? rawIban : null;
     const remittanceInfo = remittanceCols
       .map((col) => cell(row, col))
       .filter(Boolean)
@@ -153,7 +158,7 @@ export function parseBankCsv(content: string, iban: string, mapping: CsvBankMapp
     keyCount.set(key, n);
 
     transactions.push({
-      providerTransactionId: `csv:${key}#${n}`,
+      providerTransactionId: `csv:sha256:${sha256(key)}#${n}`,
       bookingDate,
       valueDate,
       amountCents,
@@ -282,7 +287,7 @@ function parseDate(value: string, format: "de" | "iso", rowNum: number): string 
     day = Number(m[3]);
   }
   const check = new Date(Date.UTC(year, month - 1, day));
-  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
+  if (year < 1900 || year > 2199 || check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) {
     throw new CsvFormatError(`invalid calendar date "${value}" on row ${rowNum}`);
   }
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -324,5 +329,7 @@ function parseAmountCents(raw: string, decimalSeparator: "," | ".", rowNum: numb
   if (!/^\d{1,15}$/.test(intDigits) || (fracRaw !== undefined && !/^\d{1,2}$/.test(fracRaw))) {
     throw new CsvFormatError(`invalid amount "${raw}" on row ${rowNum}`);
   }
-  return sign * (BigInt(intDigits) * 100n + BigInt((fracRaw ?? "").padEnd(2, "0")));
+  const magnitude = BigInt(intDigits) * 100n + BigInt((fracRaw ?? "").padEnd(2, "0"));
+  if (magnitude > MAX_AMOUNT_CENTS) throw new CsvFormatError(`amount exceeds maximum "${raw}" on row ${rowNum}`);
+  return sign * magnitude;
 }

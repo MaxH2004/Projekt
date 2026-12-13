@@ -2,7 +2,7 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { adoptSession, ApiFailure, apiRequest, readError, RECOVERY_CODES_COOKIE, SESSION_COOKIE, TOTP_SETUP_COOKIE } from "../../lib/api";
+import { adoptSession, ApiFailure, apiRequest, readError, SESSION_COOKIE } from "../../lib/api";
 import { fields, formAction, type FormState } from "../../lib/form";
 import type { MeResponse } from "@hv/contracts";
 import { getLocale, LOCALE_COOKIE } from "../../lib/locale";
@@ -52,9 +52,6 @@ export async function register(previous: FormState, data: FormData): Promise<For
 
 export async function logout(): Promise<void> {
   await apiRequest("POST", "/auth/logout");
-  const jar = await cookies();
-  jar.delete(SESSION_COOKIE);
-  jar.delete({ name: TOTP_SETUP_COOKIE, path: "/account" });
-  jar.delete({ name: RECOVERY_CODES_COOKIE, path: "/account" });
+  (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
 }

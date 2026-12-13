@@ -11,7 +11,8 @@ export async function GET(request: Request): Promise<Response> {
   const query = new URLSearchParams({ year, ...(propertyId ? { propertyId } : {}) });
   const apiPath = format === "csv" ? `/tax/anlage-v/csv?${query}` : `/tax/anlage-v?${query}`;
   const res = await apiRequest("GET", apiPath);
-  if (!res.ok) return new Response(null, { status: res.status === 400 || res.status === 401 || res.status === 404 ? res.status : 500 });
+  if (res.status === 401) return Response.redirect(new URL("/login", request.url), 307);
+  if (!res.ok) return new Response(null, { status: res.status === 400 || res.status === 404 ? res.status : 500 });
   return new Response(res.body, {
     headers: {
       "content-type": format === "csv" ? "text/csv; charset=utf-8" : "application/json; charset=utf-8",

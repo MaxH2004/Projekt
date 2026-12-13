@@ -13,15 +13,22 @@ set -euo pipefail
 dump="${1:?usage: restore-check.sh <dump file>}"
 scratch="hv_restore_check_$(date -u +%s)"
 scratch_url="${ADMIN_URL%/*}/$scratch"
+restore_dbname="$scratch_url"
+if [[ "$scratch_url" =~ ^([^:]+://[^/:@]+):([^@]+)@(.+)$ ]]; then
+  # Pass the password through PGPASSWORD instead of /proc/<pid>/cmdline.
+  export PGPASSWORD="$(printf '%b' "${BASH_REMATCH[2]//%/\\x}")"
+  restore_dbname="${BASH_REMATCH[1]}@${BASH_REMATCH[3]}"
+fi
 
-psql "$ADMIN_URL" -qc "CREATE DATABASE $scratch"
-trap 'psql "$ADMIN_URL" -qc "DROP DATABASE IF EXISTS $scratch"' EXIT
+PGDATABASE="$ADMIN_URL" psql -qc "CREATE DATABASE $scratch"
+trap 'PGDATABASE="$ADMIN_URL" psql -qc "DROP DATABASE IF EXISTS $scratch"' EXIT
 
-pg_restore --dbname="$scratch_url" --disable-triggers --exit-on-error "$dump"
+pg_restore --dbname="$restore_dbname" --disable-triggers --exit-on-error "$dump"
+unset PGPASSWORD
 
 check() {
   local name="$1" sql="$2" result
-  result="$(psql "$scratch_url" -Atc "$sql")"
+  result="$(PGDATABASE="$scratch_url" psql -Atc "$sql")"
   if [ "$result" != "0" ]; then
     echo "FAILED: $name ($result)" >&2
     exit 1
@@ -39,5 +46,5 @@ check "row-level security forced on every table" \
 check "triggers enabled again" \
   "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal AND t.tgenabled = 'D'"
 
-psql "$scratch_url" -At -c "SELECT 'organizations: ' || count(*) FROM organization" -c "SELECT 'journal entries: ' || count(*) FROM journal_entry" -c "SELECT 'audit entries: ' || count(*) FROM audit_log"
+PGDATABASE="$scratch_url" psql -At -c "SELECT 'organizations: ' || count(*) FROM organization" -c "SELECT 'journal entries: ' || count(*) FROM journal_entry" -c "SELECT 'audit entries: ' || count(*) FROM audit_log"
 echo "restore check passed"

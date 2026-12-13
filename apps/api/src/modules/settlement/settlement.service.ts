@@ -423,6 +423,20 @@ export class SettlementService {
           deltaBalanceCents: effectiveDelta,
         };
       });
+      // Carry forward removed chain tenancies with unsettled net cash (e.g. s1 -> s2 -> s3).
+      for (const tenancyId of new Set([...paidByTenancy.keys(), ...refundedByTenancy.keys()])) {
+        if (effectiveDeltaByTenancy.has(tenancyId)) continue;
+        const netCashSettled = (paidByTenancy.get(tenancyId) ?? 0) - (refundedByTenancy.get(tenancyId) ?? 0);
+        if (netCashSettled === 0) continue;
+        const effectiveDelta = -netCashSettled;
+        effectiveDeltaByTenancy.set(tenancyId, effectiveDelta);
+        correctionLines.push({
+          tenancyId,
+          previousBalanceCents: 0,
+          correctedBalanceCents: 0,
+          deltaBalanceCents: effectiveDelta,
+        });
+      }
 
       const result: SettlementResult = {
         ...rawResult,
@@ -442,7 +456,7 @@ export class SettlementService {
       ).rows[0]!.id;
 
       const statementByTenancy = new Map(result.statements.map((s) => [s.tenancyId, s]));
-      const allTenancyIds = [...new Set([...result.statements.map((s) => s.tenancyId), ...diff.lines.map((l) => l.occupancyId)])];
+      const allTenancyIds = [...new Set([...result.statements.map((s) => s.tenancyId), ...correctionLines.map((l) => l.tenancyId)])];
       for (const tenancyId of allTenancyIds) {
         const s = statementByTenancy.get(tenancyId);
         const totalCents = s?.totalCents ?? 0;
@@ -680,8 +694,15 @@ export class SettlementService {
     const byCat = new Map<OperatingCostCategoryKey, { amountCents: bigint; lineCount: number; hh: bigint; cr: bigint }>();
     for (const r of rawLines) {
       const amount = prorate(BigInt(r.amount), r.spFrom, r.spTo);
-      const hh = prorate(BigInt(r.hh), r.spFrom, r.spTo);
-      const cr = prorate(BigInt(r.cr), r.spFrom, r.spTo);
+      let hh = prorate(BigInt(r.hh), r.spFrom, r.spTo);
+      let cr = prorate(BigInt(r.cr), r.spFrom, r.spTo);
+      if (amount >= 0n && hh + cr > amount) {
+        let overflow = hh + cr - amount;
+        const cutCr = cr < overflow ? cr : overflow;
+        cr -= cutCr;
+        overflow -= cutCr;
+        hh = hh > overflow ? hh - overflow : 0n;
+      }
       const entry = byCat.get(r.category) ?? { amountCents: 0n, lineCount: 0, hh: 0n, cr: 0n };
       entry.amountCents += amount;
       entry.lineCount += 1;

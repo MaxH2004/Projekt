@@ -54,9 +54,13 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
     [t("field.proration"), t(`proration.${tenancy.proration}`)],
     [
       t("field.deposit"),
-      tenancy.depositCents === null
-        ? "–"
-        : `${money(tenancy.depositCents)}${tenancy.depositInterestCents ? ` (+ ${money(tenancy.depositInterestCents)} ${t("tenancies.depositInterestShort")})` : ""}${tenancy.depositHeld ? ` · ${tenancy.depositHeld}` : ""}`,
+      [
+        tenancy.depositCents === null ? null : money(tenancy.depositCents),
+        tenancy.depositInterestCents ? `+ ${money(tenancy.depositInterestCents)} ${t("tenancies.depositInterestShort")}` : null,
+        tenancy.depositHeld || null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "–",
     ],
     [t("field.occupants"), tenancy.occupants === null ? "–" : String(tenancy.occupants)],
     ...RENT_COMPONENT_KINDS.map((kind): [string, string] => [t(`rentComponent.${kind}`), tenancy.rent[kind] === undefined ? "–" : money(tenancy.rent[kind]!)]),
@@ -314,7 +318,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
           <details className="card">
             <summary>{t("tenancies.indexedRent")}</summary>
             <p className="muted small">{t("tenancies.indexedRentHint")}</p>
-            <Form action={setIndexBase.bind(null, id)} submit={t("action.save")}>
+            <Form action={setIndexBase.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
               <Field label={t("field.indexBaseCpi")}>
                 <input name="baseCpi" inputMode="decimal" required defaultValue={tenancy.indexBaseCpi ?? ""} placeholder="118.4" />
               </Field>
@@ -337,7 +341,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
         <details className="card">
           <summary>{t("tenancies.deposit")}</summary>
           <p className="muted small">{t("tenancies.depositHint")}</p>
-          <Form action={setDeposit.bind(null, id)} submit={t("action.save")}>
+          <Form action={setDeposit.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
             <Field label={t("field.deposit")}>
               <input name="depositCents" inputMode="decimal" defaultValue={tenancy.depositCents === null ? "" : moneyInput(tenancy.depositCents, locale)} />
             </Field>
@@ -382,7 +386,7 @@ export default async function TenancyPage({ params }: { params: Promise<{ id: st
         <details className="card">
           <summary>{t("field.proration")}</summary>
           <p className="muted small">{t("tenancies.prorationChangeHint")}</p>
-          <Form action={setProration.bind(null, id)} submit={t("action.save")}>
+          <Form action={setProration.bind(null, id)} submit={t("action.save")} resetOnSuccess={false}>
             <Field label={t("field.proration")}>
               <select name="proration" defaultValue={tenancy.proration}>
                 {PRORATION_METHODS.map((method) => (

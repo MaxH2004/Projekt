@@ -26,11 +26,11 @@ export class LocalFileStorage implements FileStorage {
     // Write next to the target, then link it into place: a reader never sees
     // half a file, and an existing file is never replaced (link fails).
     const temporary = `${target}.partial`;
-    await writeFile(temporary, bytes, { flag: "wx" });
     try {
+      await writeFile(temporary, bytes, { flag: "wx" });
       await link(temporary, target);
     } finally {
-      await unlink(temporary);
+      await unlink(temporary).catch(() => {});
     }
   }
 

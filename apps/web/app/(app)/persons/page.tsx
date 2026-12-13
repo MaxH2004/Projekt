@@ -36,7 +36,7 @@ export default async function PersonsPage() {
                   <td className="actions">
                     <details>
                       <summary>{t("persons.edit")}</summary>
-                      <Form action={updatePerson.bind(null, p.id)} submit={t("action.save")} className="form compact">
+                      <Form action={updatePerson.bind(null, p.id)} submit={t("action.save")} className="form compact" resetOnSuccess={false}>
                         <Field label={t("field.personKind")}>
                           <select name="kind" defaultValue={p.kind}>
                             <option value="natural">{t("persons.kind.natural")}</option>
