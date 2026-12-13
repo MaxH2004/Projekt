@@ -78,6 +78,7 @@ CMD ["node", "dist/cli.js"]
 FROM runtime AS web
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone /app
 COPY --from=build --chown=node:node /app/apps/web/.next/static /app/apps/web/.next/static
+COPY --from=build --chown=node:node /app/apps/web/public /app/apps/web/public
 WORKDIR /app/apps/web
 EXPOSE 3000
 ENV HOSTNAME=0.0.0.0 PORT=3000
