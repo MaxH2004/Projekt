@@ -13,5 +13,11 @@ set -euo pipefail
 target="${1:?usage: backup.sh <directory>}"
 mkdir -p "$target"
 file="$target/hv-$(date -u +%Y%m%dT%H%M%SZ).dump"
-PGDATABASE="$DATABASE_URL" pg_dump --format=custom --enable-row-security --no-password --file="$file"
+dump_dbname="$DATABASE_URL"
+if [[ "$DATABASE_URL" =~ ^([^:]+://[^/:@]+):([^@]+)@(.+)$ ]]; then
+  # Pass the password through PGPASSWORD instead of /proc/<pid>/cmdline.
+  export PGPASSWORD="$(printf '%b' "${BASH_REMATCH[2]//%/\\x}")"
+  dump_dbname="${BASH_REMATCH[1]}@${BASH_REMATCH[3]}"
+fi
+pg_dump --dbname="$dump_dbname" --format=custom --enable-row-security --no-password --file="$file"
 echo "$file"
