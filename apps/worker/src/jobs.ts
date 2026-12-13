@@ -11,9 +11,15 @@ export interface Job {
 export const monthOf = (now: Date) => todayInGermany(now).slice(0, 7);
 
 /** Runs a per-organization callback, isolating failures so one broken tenant never starves the rest. */
-async function forEachOrganization(pool: Pool, fn: (id: string) => Promise<number>): Promise<{ total: number; orgs: number; failed: number }> {
+async function forEachOrganization(
+  pool: Pool,
+  fn: (id: string) => Promise<number>,
+  whereClause = "",
+): Promise<{ total: number; orgs: number; failed: number }> {
   // Only the identity role may list organizations; tenant data needs one transaction each.
-  const organizations = (await withIdentity(pool, (c) => c.query<{ id: string }>("SELECT id FROM organization ORDER BY created_at"))).rows;
+  const organizations = (
+    await withIdentity(pool, (c) => c.query<{ id: string }>(`SELECT id FROM organization ${whereClause} ORDER BY created_at`))
+  ).rows;
   let total = 0;
   let failed = 0;
   for (const { id } of organizations) {
@@ -36,7 +42,11 @@ export const rentChargesJob: Job = {
   async run(pool, now) {
     const month = monthOf(now);
     const bookingDate = todayInGermany(now);
-    const { total, orgs, failed } = await forEachOrganization(pool, async (id) => (await withTenant(pool, id, (c) => generateRentCharges(c, id, month, bookingDate))).length);
+    const { total, orgs, failed } = await forEachOrganization(
+      pool,
+      async (id) => (await withTenant(pool, id, (c) => generateRentCharges(c, id, month, bookingDate))).length,
+      "WHERE auto_generate_charges = true",
+    );
     return `${total} charges for ${month} in ${orgs} organizations${failed > 0 ? ` (${failed} failed)` : ""}`;
   },
 };
@@ -57,11 +67,12 @@ export const dueDatesJob: Job = {
 export const sessionCleanupJob: Job = {
   name: "session-cleanup",
   async run(pool) {
-    const [sessions, windows] = await withIdentity(pool, async (c) => [
+    const [sessions, windows, oauthStates] = await withIdentity(pool, async (c) => [
       (await c.query("DELETE FROM session WHERE expires_at <= now()")).rowCount ?? 0,
       (await c.query("DELETE FROM rate_limit_window WHERE reset_at <= now()")).rowCount ?? 0,
+      (await c.query("DELETE FROM oauth_state WHERE expires_at <= now()")).rowCount ?? 0,
     ]);
-    return `${sessions} expired sessions and ${windows} ended rate-limit windows deleted`;
+    return `${sessions} expired sessions, ${windows} ended rate-limit windows, and ${oauthStates} expired OAuth states deleted`;
   },
 };
 

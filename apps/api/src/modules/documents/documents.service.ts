@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
-import { DOCUMENT_MAX_BYTES, type DocumentInfo, type DocumentKind } from "@hv/contracts";
-import { detectFileType, type FileStorage } from "@hv/integrations";
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import { DOCUMENT_MAX_BYTES, type DocumentExtractionResult, type DocumentInfo, type DocumentKind } from "@hv/contracts";
+import { detectFileType, IntegrationNotConnectedError, type DocumentExtractor, type FileStorage } from "@hv/integrations";
 import { ApiError } from "../../common/api-error.js";
 import { found, TenantDb } from "../../common/tenant-db.js";
 
 export const FILE_STORAGE = Symbol("FILE_STORAGE");
+export const DOCUMENT_EXTRACTOR = Symbol("DOCUMENT_EXTRACTOR");
 
 export interface DocumentLinks {
   propertyId?: string;
@@ -26,6 +27,7 @@ export class DocumentsService {
   constructor(
     private readonly db: TenantDb,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage | null,
+    @Optional() @Inject(DOCUMENT_EXTRACTOR) private readonly extractor: DocumentExtractor | null = null,
   ) {}
 
   private requireStorage(): FileStorage {
@@ -121,6 +123,36 @@ export class DocumentsService {
     if (!bytes) throw new ApiError("not_found");
     const { key: _key, ...info } = row;
     return { info, bytes };
+  }
+
+  /** Runs the configured invoice/receipt extractor on a stored document; result is a suggestion for user confirmation. */
+  async extract(tenantId: string, id: string): Promise<DocumentExtractionResult> {
+    if (!this.extractor) throw new ApiError("document_extraction_unavailable");
+    const { info, bytes } = await this.content(tenantId, id);
+    try {
+      const extracted = await this.extractor.extractInvoice({
+        filename: info.fileName,
+        contentType: info.contentType,
+        content: bytes,
+      });
+      return {
+        documentId: info.id,
+        provider: this.extractor.kind,
+        invoiceDate: extracted.invoiceDate,
+        invoiceNumber: extracted.invoiceNumber,
+        supplierName: extracted.supplierName,
+        totalCents: {
+          value: extracted.totalCents.value === null ? null : Number(extracted.totalCents.value),
+          confidence: extracted.totalCents.confidence,
+        },
+        servicePeriodFrom: extracted.servicePeriodFrom,
+        servicePeriodTo: extracted.servicePeriodTo,
+        costTypeHint: extracted.costTypeHint,
+      };
+    } catch (err) {
+      if (err instanceof IntegrationNotConnectedError) throw new ApiError("document_extraction_unavailable");
+      throw err;
+    }
   }
 
   /** Receipts of expenses cannot be deleted; the database refuses it. */

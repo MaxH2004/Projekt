@@ -115,6 +115,7 @@ export async function saveOrganizationDetails(previous: FormState, data: FormDat
       city: f.optionalText("city"),
       accountHolder: f.optionalText("accountHolder"),
       iban: f.optionalText("iban"),
+      autoGenerateCharges: data.get("autoGenerateCharges") === "true",
     });
     revalidatePath("/account");
   });

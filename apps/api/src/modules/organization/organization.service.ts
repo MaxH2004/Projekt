@@ -11,7 +11,7 @@ export const EXPORT_TABLES = [
   "organization_details", "account", "owner", "property", "building", "unit", "unit_area", "person", "tenancy", "tenancy_party",
   "rent_component", "tenancy_occupants", "meter", "meter_reading", "journal_entry", "journal_line", "rent_charge",
   "bank_account", "bank_transaction", "payment", "payment_allocation", "expense", "expense_line", "settlement",
-  "settlement_statement", "credit_refund", "bank_booking", "deposit_interest", "document",
+  "settlement_statement", "credit_refund", "bank_booking", "deposit_interest", "payment_reminder", "document",
 ] as const;
 
 /** Explicit ORDER BY ensuring parents precede self-referencing children and composite PKs stay deterministic. */
@@ -26,7 +26,8 @@ const EXPORT_ORDER: Partial<Record<(typeof EXPORT_TABLES)[number], string>> = {
 
 export type OrganizationDetailsInput = Omit<{ [K in keyof OrganizationDetails]?: OrganizationDetails[K] | null }, "name">;
 
-const SELECT = `SELECT o.name, d.street, d.postal_code AS "postalCode", d.city, d.account_holder AS "accountHolder", d.iban
+const SELECT = `SELECT o.name, d.street, d.postal_code AS "postalCode", d.city, d.account_holder AS "accountHolder", d.iban,
+    o.auto_generate_charges AS "autoGenerateCharges"
   FROM organization o LEFT JOIN organization_details d ON d.tenant_id = o.id`;
 
 @Injectable()
@@ -46,6 +47,9 @@ export class OrganizationService {
          ON CONFLICT (tenant_id) DO UPDATE SET street = $2, postal_code = $3, city = $4, account_holder = $5, iban = $6, updated_at = now()`,
         [tenantId, input.street ?? null, input.postalCode ?? null, input.city ?? null, input.accountHolder ?? null, input.iban ?? null],
       );
+      if (input.autoGenerateCharges !== undefined && input.autoGenerateCharges !== null) {
+        await c.query("UPDATE organization SET auto_generate_charges = $2 WHERE id = $1", [tenantId, input.autoGenerateCharges]);
+      }
       return found((await c.query<OrganizationDetails>(SELECT)).rows[0]);
     });
   }
@@ -72,12 +76,11 @@ export class OrganizationService {
   }
 
   /**
-   * All data of the organization, read in one transaction. Each table is read
-   * with its own snapshot (read committed); a change made during the export
-   * can show in later tables but not in earlier ones.
+   * All data of the organization, read in one atomic REPEATABLE READ READ ONLY
+   * snapshot transaction so every exported table reflects the exact same point in time.
    */
   export(tenantId: string): Promise<DataExport> {
-    return this.db.run(tenantId, async (c) => {
+    return this.db.runReadOnlySnapshot(tenantId, async (c) => {
       const organization = found((await c.query<{ id: string; name: string }>("SELECT id, name FROM organization WHERE id = $1", [tenantId])).rows[0]);
       const tables: Record<string, Record<string, unknown>[]> = {};
       for (const table of EXPORT_TABLES) {

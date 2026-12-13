@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res, UseGuards } from "@nestjs/common";
-import { documentAttachSchema, documentListQuerySchema, documentUploadQuerySchema, type DocumentInfo } from "@hv/contracts";
+import { documentAttachSchema, documentListQuerySchema, documentUploadQuerySchema, type DocumentExtractionResult, type DocumentInfo } from "@hv/contracts";
 import type { Response } from "express";
 import { ApiError, parseBody } from "../../common/api-error.js";
 import { parseId } from "../../common/tenant-db.js";
@@ -43,6 +43,12 @@ export class DocumentsController {
   @HttpCode(200)
   attach(@Auth() auth: AuthContext, @Param("id") id: string, @Body() body: unknown): Promise<DocumentInfo> {
     return this.documents.attach(auth.tenantId, parseId(id), parseBody(documentAttachSchema, body).expenseId);
+  }
+
+  @Post(":id/extract")
+  @HttpCode(200)
+  extract(@Auth() auth: AuthContext, @Param("id") id: string): Promise<DocumentExtractionResult> {
+    return this.documents.extract(auth.tenantId, parseId(id));
   }
 
   @Delete(":id")

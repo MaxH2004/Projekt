@@ -3,12 +3,13 @@ import { Documents } from "../../../components/documents";
 import { ExpenseLines } from "../../../components/expense-lines";
 import { Field } from "../../../components/field";
 import { ActionButton, Form } from "../../../components/form";
+import { ReceiptExtractor } from "../../../components/receipt-extractor";
 import { apiGet } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
 import { accountName } from "../../../lib/messages";
 import { formatDate, formatMoney, today } from "../../../lib/money";
 import { loadPortfolio } from "../../../lib/portfolio";
-import { attachReceipt, deleteDocument, uploadDocument } from "../../actions/documents";
+import { attachReceipt, deleteDocument, extractReceipt, uploadDocument } from "../../actions/documents";
 import { recordDepreciation, recordExpense, recordLoanRepayment, reverseDepreciation, reverseExpense, reverseLoanRepayment } from "../../actions/finance";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ year?: string }> }) {
@@ -124,6 +125,36 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                       </select>
                     </Field>
                   </Form>
+                ) : null}
+                {portfolio.properties.length > 0 ? (
+                  <ReceiptExtractor
+                    documentId={d.id}
+                    extractAction={extractReceipt.bind(null, d.id)}
+                    recordAction={recordExpense}
+                    accounts={accounts.filter((a) => a.forExpenses).map((a) => ({ value: a.code, label: `${a.code} ${accountName(t, a)}` }))}
+                    properties={portfolio.properties.map((p) => ({ value: p.id, label: p.name }))}
+                    categories={[{ value: "", label: t("category.none") }, ...OPERATING_COST_CATEGORY_KEYS.map((c) => ({ value: c, label: t(`category.${c}`) }))]}
+                    defaultDate={today()}
+                    labels={{
+                      extract: t("expenses.extract"),
+                      extracting: t("expenses.extracting"),
+                      confirmTitle: t("expenses.extractConfirmTitle"),
+                      confirmHint: t("expenses.extractConfirmHint"),
+                      confirmSubmit: t("expenses.extractConfirmSubmit"),
+                      paidOn: t("field.paidOn"),
+                      paidFrom: t("field.paidFrom"),
+                      bank: t("paidFrom.bank"),
+                      private: t("paidFrom.private"),
+                      vendor: t("field.vendor"),
+                      description: t("field.description"),
+                      account: t("field.account"),
+                      property: t("field.property"),
+                      amount: t("field.amount"),
+                      category: t("field.operatingCostCategory"),
+                      chooseAccount: t("expenses.chooseAccount"),
+                      costHint: t("expenses.extractCostHint"),
+                    }}
+                  />
                 ) : null}
                 <ActionButton action={deleteDocument.bind(null, d.id, "/expenses")} label={t("action.delete")} className="link-button" confirm={t("documents.deleteConfirm")} />
               </li>

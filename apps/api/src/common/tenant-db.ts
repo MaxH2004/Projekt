@@ -17,8 +17,17 @@ export class TenantDb {
    * everything else that the database refuses is `conflict`.
    */
   async run<T>(tenantId: string, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.execute(tenantId, fn, false);
+  }
+
+  /** Runs `fn` in an atomic REPEATABLE READ READ ONLY snapshot for the tenant (used for consistent exports). */
+  async runReadOnlySnapshot<T>(tenantId: string, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.execute(tenantId, fn, true);
+  }
+
+  private async execute<T>(tenantId: string, fn: (client: pg.PoolClient) => Promise<T>, readOnlySnapshot: boolean): Promise<T> {
     try {
-      return await withTenant(this.pool, tenantId, fn, currentRequest()?.userId);
+      return await withTenant(this.pool, tenantId, fn, currentRequest()?.userId, readOnlySnapshot ? { readOnlySnapshot: true } : undefined);
     } catch (err) {
       const code = typeof err === "object" && err !== null ? (err as { code?: string }).code : undefined;
       const detail = String((err as { detail?: string }).detail ?? "");

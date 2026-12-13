@@ -86,6 +86,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
           <Field label={t("field.iban")} hint={t("account.ibanHint")}>
             <input name="iban" maxLength={42} autoComplete="off" spellCheck={false} defaultValue={details.iban ? formatIban(details.iban) : ""} />
           </Field>
+          <Field label={t("account.autoGenerateCharges")} hint={t("account.autoGenerateChargesHint")}>
+            <select name="autoGenerateCharges" defaultValue={details.autoGenerateCharges ? "true" : "false"}>
+              <option value="true">{t("common.yes")}</option>
+              <option value="false">{t("common.no")}</option>
+            </select>
+          </Field>
         </Form>
       </section>
       <section className="card">

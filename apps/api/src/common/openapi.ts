@@ -85,6 +85,7 @@ interface OperationSpec {
   readonly params?: readonly ParameterSpec[];
   readonly bodySchema?: string;
   readonly bodyContentType?: string;
+  readonly responseSchema?: string;
   readonly responses: Readonly<Record<string, string>>;
 }
 
@@ -168,7 +169,7 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "post", path: "/auth/register", tag: "identity", summary: "Register a user and organization", public: true, bodySchema: "RegisterRequest", responses: { "201": "Session cookie set", "400": "Validation error", "409": "Email taken", "429": "Rate limited" } },
   { method: "post", path: "/auth/login", tag: "identity", summary: "Authenticate with password and optional second factor", public: true, bodySchema: "LoginRequest", responses: { "204": "Session cookie set", "400": "Validation error", "401": "Invalid credentials or TOTP required", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/logout", tag: "identity", summary: "End the current session", responses: { "204": "Logged out", "401": "Unauthenticated" } },
-  { method: "get", path: "/auth/me", tag: "identity", summary: "Current authenticated user and organization", responses: { "200": "User details", "401": "Unauthenticated" } },
+  { method: "get", path: "/auth/me", tag: "identity", summary: "Current authenticated user and organization", responseSchema: "MeResponse", responses: { "200": "User details", "401": "Unauthenticated" } },
   { method: "post", path: "/auth/password", tag: "identity", summary: "Change password and end other sessions", bodySchema: "PasswordChangeRequest", responses: { "204": "Password updated", "401": "Invalid credentials", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/email", tag: "identity", summary: "Change email address", bodySchema: "EmailChangeRequest", responses: { "204": "Email updated", "401": "Invalid credentials", "409": "Email taken", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/locale", tag: "identity", summary: "Persist interface language", bodySchema: "LocaleChangeRequest", responses: { "204": "Locale updated" } },
@@ -182,8 +183,8 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "delete", path: "/auth/oauth/{provider}", tag: "identity", summary: "Unlink an OAuth quick-login provider", params: [{ name: "provider", in: "path", required: true, schema: { type: "string", enum: ["google", "apple", "microsoft"] } }], responses: { "204": "Provider unlinked", "404": "Not linked", "409": "Cannot unlink last sign-in method" } },
 
   // Organization
-  { method: "get", path: "/organization/details", tag: "organization", summary: "Sender address and bank details", responses: { "200": "Organization details" } },
-  { method: "put", path: "/organization/details", tag: "organization", summary: "Update sender address and bank details", bodySchema: "OrganizationDetailsInput", responses: { "200": "Updated organization details" } },
+  { method: "get", path: "/organization/details", tag: "organization", summary: "Sender address, bank details and settings", responseSchema: "OrganizationDetails", responses: { "200": "Organization details" } },
+  { method: "put", path: "/organization/details", tag: "organization", summary: "Update sender address, bank details and settings", bodySchema: "OrganizationDetailsInput", responseSchema: "OrganizationDetails", responses: { "200": "Updated organization details" } },
   { method: "put", path: "/organization/name", tag: "organization", summary: "Rename the organization", bodySchema: "OrganizationNameInput", responses: { "200": "Updated organization details" } },
   { method: "get", path: "/organization/audit-log", tag: "organization", summary: "Append-only financial audit log", params: [queryStr("limit"), queryStr("before")], responses: { "200": "Audit log entries" } },
   { method: "get", path: "/organization/export", tag: "organization", summary: "Full JSON export of organization tables", responses: { "200": "Organization data export" } },
@@ -281,7 +282,8 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "post", path: "/documents/upload", tag: "documents", summary: "Upload a document or receipt (including unassigned inbox receipts) as raw bytes", params: [queryStr("kind", true), queryStr("fileName", true), queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId")], bodyContentType: "application/octet-stream", responses: { "201": "Uploaded document info", "413": "File too large", "415": "File type not accepted", "503": "Storage unavailable" } },
   { method: "get", path: "/documents", tag: "documents", summary: "List documents by property, tenancy, expense, receipts or inbox", params: [queryStr("propertyId"), queryStr("tenancyId"), queryStr("expenseId"), queryStr("receipts"), queryStr("inbox")], responses: { "200": "Document list" } },
   { method: "get", path: "/documents/{id}/content", tag: "documents", summary: "Download document bytes", params: [uuidParam()], responses: { "200": "Raw file download", "404": "Not found" } },
-  { method: "post", path: "/documents/{id}/attach", tag: "documents", summary: "Attach an unassigned inbox receipt to an expense", params: [uuidParam()], bodySchema: "DocumentAttachInput", responses: { "200": "Attached document info", "404": "Document or expense not found", "409": "Document already attached or not a receipt" } },
+  { method: "post", path: "/documents/{id}/attach", tag: "documents", summary: "Attach an unassigned inbox receipt to an expense", params: [uuidParam()], bodySchema: "DocumentAttachInput", responseSchema: "DocumentInfo", responses: { "200": "Attached document info", "404": "Document or expense not found", "409": "Document already attached or not a receipt" } },
+  { method: "post", path: "/documents/{id}/extract", tag: "documents", summary: "Extract invoice/receipt fields for user confirmation", params: [uuidParam()], responseSchema: "DocumentExtractionResult", responses: { "200": "Extracted invoice suggestion fields", "404": "Document not found", "503": "Extraction provider unavailable" } },
   { method: "delete", path: "/documents/{id}", tag: "documents", summary: "Delete a non-receipt document or unassigned inbox receipt", params: [uuidParam()], responses: { "204": "Deleted", "404": "Not found", "409": "Attached receipts cannot be deleted" } },
 
   // Settlements
@@ -312,6 +314,64 @@ export function buildOpenApiDocument(): OpenApiDocument {
       properties: {
         code: { type: "string", enum: [...ERROR_CODES] },
         fields: { type: "array", items: { type: "string" } },
+      },
+    },
+    MeResponse: {
+      type: "object",
+      required: ["userId", "email", "locale", "organizationId", "organizationName", "totpEnabled", "hasPassword", "oauthProviders"],
+      properties: {
+        userId: { type: "string", format: "uuid" },
+        email: { type: "string", format: "email" },
+        locale: { type: "string" },
+        organizationId: { type: "string", format: "uuid" },
+        organizationName: { type: "string" },
+        totpEnabled: { type: "boolean" },
+        hasPassword: { type: "boolean" },
+        oauthProviders: { type: "array", items: { type: "object" } },
+      },
+    },
+    OrganizationDetails: {
+      type: "object",
+      required: ["name", "street", "postalCode", "city", "accountHolder", "iban", "autoGenerateCharges"],
+      properties: {
+        name: { type: "string" },
+        street: { type: ["string", "null"] },
+        postalCode: { type: ["string", "null"] },
+        city: { type: ["string", "null"] },
+        accountHolder: { type: ["string", "null"] },
+        iban: { type: ["string", "null"] },
+        autoGenerateCharges: { type: "boolean" },
+      },
+    },
+    DocumentInfo: {
+      type: "object",
+      required: ["id", "kind", "fileName", "contentType", "sizeBytes", "uploadedAt", "deletable"],
+      properties: {
+        id: { type: "string", format: "uuid" },
+        kind: { type: "string" },
+        fileName: { type: "string" },
+        contentType: { type: "string" },
+        sizeBytes: { type: "integer" },
+        uploadedAt: { type: "string" },
+        propertyId: { type: ["string", "null"] },
+        tenancyId: { type: ["string", "null"] },
+        expenseId: { type: ["string", "null"] },
+        deletable: { type: "boolean" },
+      },
+    },
+    DocumentExtractionResult: {
+      type: "object",
+      required: ["documentId", "provider", "invoiceDate", "invoiceNumber", "supplierName", "totalCents", "servicePeriodFrom", "servicePeriodTo", "costTypeHint"],
+      properties: {
+        documentId: { type: "string", format: "uuid" },
+        provider: { type: "string" },
+        invoiceDate: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
+        invoiceNumber: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
+        supplierName: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
+        totalCents: { type: "object", properties: { value: { type: ["integer", "null"] }, confidence: { type: "number" } } },
+        servicePeriodFrom: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
+        servicePeriodTo: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
+        costTypeHint: { type: "object", properties: { value: { type: ["string", "null"] }, confidence: { type: "number" } } },
       },
     },
   };
@@ -347,7 +407,9 @@ export function buildOpenApiDocument(): OpenApiDocument {
           status,
           Number(status) >= 400
             ? { description, content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
-            : { description },
+            : op.responseSchema && (status === "200" || status === "201")
+              ? { description, content: { "application/json": { schema: { $ref: `#/components/schemas/${op.responseSchema}` } } } }
+              : { description },
         ]),
       ),
     };

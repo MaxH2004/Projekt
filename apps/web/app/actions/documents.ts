@@ -1,6 +1,6 @@
 "use server";
 
-import { DOCUMENT_MAX_BYTES, type DocumentInfo, type DocumentKind } from "@hv/contracts";
+import { DOCUMENT_MAX_BYTES, type DocumentExtractionResult, type DocumentInfo, type DocumentKind } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
 import { api, ApiFailure, apiUpload } from "../../lib/api";
 import { assertId, fields, formAction, InvalidInput, type FormState } from "../../lib/form";
@@ -54,4 +54,16 @@ export async function attachReceipt(id: string, path: string, previous: FormStat
     await api("POST", `/documents/${safeId}/attach`, { expenseId: assertId(fields(data).text("expenseId"), "expenseId") });
     revalidatePath(safePath);
   });
+}
+
+export interface ReceiptExtractionState extends FormState {
+  readonly extraction?: DocumentExtractionResult;
+}
+
+export async function extractReceipt(id: string, previous: ReceiptExtractionState): Promise<ReceiptExtractionState> {
+  let extraction: DocumentExtractionResult | undefined;
+  const state = await formAction(previous, async () => {
+    extraction = await api<DocumentExtractionResult>("POST", `/documents/${assertId(id)}/extract`);
+  });
+  return extraction ? { ...state, extraction } : state;
 }

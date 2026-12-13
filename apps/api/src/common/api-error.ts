@@ -20,6 +20,7 @@ const STATUS: Record<ErrorCode, number> = {
   reading_not_plausible: 422,
   file_too_large: 413,
   file_storage_unavailable: 503,
+  document_extraction_unavailable: 503,
   allocation_exceeds_open_amount: 409,
   bank_statement_unreadable: 400,
   bank_transaction_not_bookable: 409,

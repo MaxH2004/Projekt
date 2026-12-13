@@ -34,6 +34,8 @@ export interface AppConfig {
   readonly totpIssuer: string;
   /** Where uploaded files go: none, local (FILE_STORAGE_DIR), fake (tests), s3 (S3_* settings). */
   readonly fileStorage: FileStorageSettings;
+  /** Receipt/invoice OCR provider: none, fake (tests/dev), external. */
+  readonly documentExtractionProvider?: string;
   /** Configured OAuth 2.0 / OIDC quick-login providers (Google, Apple, Microsoft). */
   readonly oauth?: OAuthConfig;
 }
@@ -84,6 +86,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         forcePathStyle: env.S3_FORCE_PATH_STYLE === "true",
       },
     },
+    documentExtractionProvider: env.DOCUMENT_EXTRACTION_PROVIDER ?? "none",
     oauth: { google, apple, microsoft },
   };
 }

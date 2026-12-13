@@ -20,6 +20,7 @@ export const ERROR_CODES = [
   "reading_not_plausible",
   "file_too_large",
   "file_storage_unavailable",
+  "document_extraction_unavailable",
   "allocation_exceeds_open_amount",
   "bank_statement_unreadable",
   "bank_transaction_not_bookable",
