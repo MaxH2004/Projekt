@@ -77,6 +77,7 @@ export class IdentityController {
     const session = await this.identity.changeEmail(req.auth!, password, email, factor, originOf(req));
     if (!session) return { pendingConfirmation: true };
     this.setCookie(res, session);
+    res.status(204);
   }
 
   @Post("email/verify")
