@@ -4,29 +4,28 @@ import { Field } from "../../../components/field";
 import { ActionButton, Form } from "../../../components/form";
 import { TotpPanel } from "../../../components/totp-panel";
 import { apiGet, apiRequest } from "../../../lib/api";
-import { BACKGROUND_PRESETS, backgroundImagePath, getBackgroundPreset } from "../../../lib/background";
 import { getTranslate } from "../../../lib/locale";
-import { setBackground } from "../../actions/set-background";
 import {
   changeEmail,
   changePassword,
   disableTotp,
   enableTotp,
+  linkOAuthProvider,
   regenerateRecoveryCodes,
   renameOrganization,
   saveOrganizationDetails,
   startTotpSetup,
   unlinkOAuthProvider,
 } from "../../actions/account";
+import { resendVerification } from "../../actions/auth";
 
 export default async function AccountPage({ searchParams }: { searchParams: Promise<{ oauth?: string; oauthError?: string }> }) {
-  const [{ t }, me, details, oauthRes, query, activeBg] = await Promise.all([
+  const [{ t }, me, details, oauthRes, query] = await Promise.all([
     getTranslate(),
     apiGet<MeResponse>("/auth/me"),
     apiGet<OrganizationDetails>("/organization/details"),
     apiRequest("GET", "/auth/oauth/providers"),
     searchParams,
-    getBackgroundPreset(),
   ]);
   const availableProviders = oauthRes.ok ? ((await oauthRes.json()) as OAuthProvidersResponse).providers : [];
   const linkedByProvider = new Map(me.oauthProviders.map((o) => [o.provider, o]));
@@ -42,8 +41,23 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         <dl className="facts">
           <div className="fact">
             <dt>{t("field.email")}</dt>
-            <dd>{me.email}</dd>
+            <dd>
+              {me.email}{" "}
+              <span className={me.emailVerified ? "ok small" : "muted small"}>
+                · {me.emailVerified ? t("account.emailVerified") : t("account.emailUnverified")}
+              </span>
+            </dd>
           </div>
+          {!me.emailVerified ? (
+            <div className="fact">
+              <dt>{t("verifyEmail.title")}</dt>
+              <dd>
+                <Form action={resendVerification} submit={t("account.resendVerification")} success={t("account.verificationResent")}>
+                  {null}
+                </Form>
+              </dd>
+            </div>
+          ) : null}
           <div className="fact">
             <dt>{t("field.organizationName")}</dt>
             <dd>{me.organizationName}</dd>
@@ -93,30 +107,6 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
             </select>
           </Field>
         </Form>
-      </section>
-      <section className="card">
-        <h2>{t("account.background.title")}</h2>
-        <p className="muted">{t("account.background.hint")}</p>
-        <div className="bg-preset-grid">
-          {BACKGROUND_PRESETS.map((preset) => {
-            const img = backgroundImagePath(preset);
-            const active = activeBg.id === preset;
-            return (
-              <form key={preset} action={setBackground}>
-                <input type="hidden" name="background" value={preset} />
-                <button type="submit" className={active ? "bg-preset-card active" : "bg-preset-card"}>
-                  <span className="bg-preset-thumb" style={img ? { backgroundImage: `url('${img}')` } : undefined}>
-                    {img ? null : t("account.background.noneShort")}
-                  </span>
-                  <span className="bg-preset-meta">
-                    <span className="bg-preset-name">{t(`account.background.${preset}`)}</span>
-                    <span className="bg-preset-sub">{active ? t("account.background.active") : t("account.background.choose")}</span>
-                  </span>
-                </button>
-              </form>
-            );
-          })}
-        </div>
       </section>
       <TotpPanel
         totpEnabled={me.totpEnabled}
@@ -175,9 +165,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                       <span className="muted small">{t("account.oauthLastMethod")}</span>
                     )
                   ) : (
-                    <a className="button" href={`/auth/oauth/${provider}?mode=link`}>
-                      {t("account.oauthLink")}
-                    </a>
+                    <form action={linkOAuthProvider.bind(null, provider)}>
+                      <button type="submit" className="button">
+                        {t("account.oauthLink")}
+                      </button>
+                    </form>
                   )}
                 </li>
               );

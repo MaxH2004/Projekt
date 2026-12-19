@@ -68,9 +68,6 @@ export async function OverviewDashboard() {
         <Link href="/properties" className="vp-kpi">
           <div className="vp-kpi-top">
             <span className="vp-kpi-label">{t("overview.kpi.occupancy")}</span>
-            <span className="vp-kpi-icon vp-kpi-icon-accent">
-              <Icon name="building" size={16} />
-            </span>
           </div>
           <div className="vp-kpi-value">{occupancyPct} %</div>
           {totalUnits > 0 ? <ProgressBar value={occupancyPct} label={t("overview.units")} /> : null}
@@ -84,49 +81,32 @@ export async function OverviewDashboard() {
         <Link href="/tenancies" className="vp-kpi">
           <div className="vp-kpi-top">
             <span className="vp-kpi-label">{t("overview.monthlyTarget")}</span>
-            <span className="vp-kpi-icon vp-kpi-icon-ok">
-              <Icon name="wallet" size={16} />
-            </span>
           </div>
           <div className="vp-kpi-value">{formatMoney(monthlyTargetCents, locale)}</div>
           <div className="vp-kpi-foot">
-            <span className="vp-pill vp-pill-ok">
-              {running.length} {t("overview.runningTenancies")}
-            </span>
+            {running.length} {t("overview.runningTenancies")}
           </div>
         </Link>
 
         <Link href="/rent" className={overdueTotal > 0 ? "vp-kpi vp-kpi-warn" : "vp-kpi vp-kpi-ok"}>
           <div className="vp-kpi-top">
             <span className="vp-kpi-label">{t("overview.overdue")}</span>
-            <span className={overdueTotal > 0 ? "vp-kpi-icon vp-kpi-icon-warn" : "vp-kpi-icon vp-kpi-icon-ok"}>
-              <Icon name={overdueTotal > 0 ? "alert" : "check"} size={16} />
-            </span>
           </div>
-          <div className="vp-kpi-value">{formatMoney(overdueTotal, locale)}</div>
+          <div className={overdueTotal > 0 ? "vp-kpi-value vp-kpi-value-warn" : "vp-kpi-value"}>
+            {formatMoney(overdueTotal, locale)}
+          </div>
           <div className="vp-kpi-foot">
-            {overdueTotal > 0 ? (
-              <span className="vp-pill vp-pill-warn">{t("overview.kpi.overdueCount", { count: overdue.length })}</span>
-            ) : (
-              <span className="vp-pill vp-pill-ok">{t("overview.allSettled")}</span>
-            )}
+            {overdueTotal > 0 ? t("overview.kpi.overdueCount", { count: overdue.length }) : t("overview.allSettled")}
           </div>
         </Link>
 
         <Link href="/bank" className={bank.length > 0 ? "vp-kpi vp-kpi-accent" : "vp-kpi"}>
           <div className="vp-kpi-top">
             <span className="vp-kpi-label">{t("overview.openTransactions")}</span>
-            <span className={bank.length > 0 ? "vp-kpi-icon vp-kpi-icon-accent" : "vp-kpi-icon vp-kpi-icon-ok"}>
-              <Icon name="bank" size={16} />
-            </span>
           </div>
           <div className="vp-kpi-value">{bank.length}</div>
           <div className="vp-kpi-foot">
-            {bank.length > 0 ? (
-              <span className="vp-pill vp-pill-accent">{t("overview.kpi.bankReady")}</span>
-            ) : (
-              <span className="vp-pill vp-pill-ok">{t("overview.allBooked")}</span>
-            )}
+            {bank.length > 0 ? t("overview.kpi.bankReady") : t("overview.allBooked")}
           </div>
         </Link>
       </div>
@@ -199,9 +179,6 @@ export async function OverviewDashboard() {
                   return (
                     <Link key={prop.id} href={`/properties/${prop.id}`} className="vp-property-row">
                       <div className="vp-property-main">
-                        <span className="vp-property-icon">
-                          <Icon name="building" size={16} />
-                        </span>
                         <div className="vp-property-copy">
                           <strong>{prop.name}</strong>
                           <span className="muted small">
@@ -213,10 +190,7 @@ export async function OverviewDashboard() {
                         <div className="vp-property-bar">
                           <ProgressBar value={propPct} label={prop.name} />
                         </div>
-                        <Badge
-                          label={`${propPct} %`}
-                          tone={propUnits.length > 0 && propRented === propUnits.length ? "ok" : "default"}
-                        />
+                        <span className="num small muted">{propPct} %</span>
                       </div>
                     </Link>
                   );

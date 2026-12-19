@@ -1,7 +1,6 @@
 import { ERROR_CODES, type ErrorCode, type OAuthProvidersResponse } from "@hv/contracts";
 import Link from "next/link";
-import { Field } from "../../../components/field";
-import { Form } from "../../../components/form";
+import { LoginForm } from "../../../components/login-form";
 import { OAuthButtons } from "../../../components/oauth-buttons";
 import { apiRequest } from "../../../lib/api";
 import { getTranslate } from "../../../lib/locale";
@@ -39,17 +38,21 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           microsoft: t("oauth.continueWith", { provider: t("oauth.provider.microsoft") }),
         }}
       />
-      <Form action={login} submit={t("login.submit")}>
-        <Field label={t("field.email")}>
-          <input name="email" type="email" autoComplete="username" required />
-        </Field>
-        <Field label={t("field.password")}>
-          <input name="password" type="password" autoComplete="current-password" required />
-        </Field>
-        <Field label={t("field.totpCode")} hint={t("login.totpHint")}>
-          <input name="totpCode" autoComplete="one-time-code" maxLength={24} data-field="totpCode recoveryCode" />
-        </Field>
-      </Form>
+      <LoginForm
+        action={login}
+        labels={{
+          email: t("field.email"),
+          password: t("field.password"),
+          totpCode: t("field.totpCode"),
+          totpStepHint: t("login.totpStepHint"),
+          submit: t("login.submit"),
+          verify: t("login.verify"),
+          back: t("login.back"),
+        }}
+      />
+      <p className="muted">
+        <Link href="/forgot-password">{t("passwordReset.forgotLink")}</Link>
+      </p>
       <p className="muted">
         {t("login.noAccount")} <Link href="/register">{t("register.title")}</Link>
       </p>

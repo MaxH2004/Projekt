@@ -49,6 +49,16 @@ describe("rent charges job", () => {
     // December in full.
     expect(await rentChargesJob.run(pool, new Date("2026-12-01T03:00:00Z"))).toBe("2 charges for 2026-12 in 1 organizations");
   });
+
+  it("skips organizations that disabled auto_generate_charges", async () => {
+    await admin.query("UPDATE organization SET auto_generate_charges = false");
+    try {
+      expect(await rentChargesJob.run(pool, new Date("2027-02-01T03:00:00Z"))).toBe("0 charges for 2027-02 in 0 organizations");
+      expect((await admin.query("SELECT 1 FROM rent_charge WHERE period_month = '2027-02-01'")).rowCount).toBe(0);
+    } finally {
+      await admin.query("UPDATE organization SET auto_generate_charges = true");
+    }
+  });
 });
 
 describe("due dates job", () => {
@@ -76,9 +86,15 @@ describe("session cleanup job", () => {
          ('\\x01', $1, $2, now() - interval '1 minute'), ('\\x02', $1, $2, now() + interval '1 day')`,
       [user, org],
     );
-    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions, 1 ended rate-limit windows, and 0 expired OAuth states deleted");
+    await admin.query(
+      `INSERT INTO oauth_state (state_hash, provider, code_verifier, nonce, redirect_uri, locale, expires_at) VALUES
+         ('\\x11', 'google', 'v1', 'n1', 'https://app.example/auth/oauth/google/callback', 'de', now() - interval '1 minute'),
+         ('\\x12', 'google', 'v2', 'n2', 'https://app.example/auth/oauth/google/callback', 'de', now() + interval '5 minutes')`,
+    );
+    expect(await sessionCleanupJob.run(pool, new Date())).toBe("1 expired sessions, 1 ended rate-limit windows, and 1 expired OAuth states deleted");
     expect((await admin.query("SELECT 1 FROM session")).rowCount).toBe(1);
     expect((await admin.query("SELECT client FROM rate_limit_window")).rows).toEqual([{ client: "192.0.2.2" }]);
+    expect((await admin.query("SELECT 1 FROM oauth_state")).rowCount).toBe(1);
   });
 });
 

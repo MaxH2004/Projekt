@@ -1,4 +1,5 @@
 import { IntegrationNotConnectedError } from "../not-connected.js";
+import { BrevoEmailSender, type BrevoEmailConfig } from "./brevo.js";
 import type { EmailSender, IncomingEmail, IncomingEmailParser, OutgoingEmail } from "./port.js";
 
 /** Placeholder for the e-mail provider still to be chosen. Sends nothing. */
@@ -30,18 +31,27 @@ export class FakeEmailSender implements EmailSender {
   }
 }
 
-export type EmailProviderKind = "none" | "fake" | "external";
+export type EmailProviderKind = "none" | "fake" | "external" | "brevo";
+
+export interface EmailSettings {
+  readonly kind: string;
+  readonly brevo?: BrevoEmailConfig;
+}
 
 /** Picks the sender by configuration (EMAIL_PROVIDER). `none` = the product sends no mail. */
-export function createEmailSender(kind: string): EmailSender | null {
-  switch (kind) {
+export function createEmailSender(kindOrSettings: string | EmailSettings): EmailSender | null {
+  const settings: EmailSettings = typeof kindOrSettings === "string" ? { kind: kindOrSettings } : kindOrSettings;
+  switch (settings.kind) {
     case "none":
       return null;
     case "fake":
       return new FakeEmailSender();
     case "external":
       return new ExternalEmailSender();
+    case "brevo":
+      if (!settings.brevo) throw new Error("Brevo settings (BREVO_API_KEY, EMAIL_FROM) are required when EMAIL_PROVIDER=brevo");
+      return new BrevoEmailSender(settings.brevo);
     default:
-      throw new RangeError(`Unknown EMAIL_PROVIDER: ${kind}`);
+      throw new RangeError(`Unknown EMAIL_PROVIDER: ${settings.kind}`);
   }
 }

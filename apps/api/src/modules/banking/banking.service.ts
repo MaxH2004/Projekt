@@ -252,7 +252,8 @@ export class BankingService {
     input: { propertyId: string; interestCents: number; principalCents: number; description?: string | null },
   ): Promise<BankTransactionView> {
     return this.db.run(tenantId, async (c) => {
-      const tx = found((await this.read(c, "t.id = $1 FOR UPDATE OF t", [id]))[0]);
+      found((await c.query("SELECT 1 FROM bank_transaction WHERE id = $1 FOR UPDATE", [id])).rows[0]);
+      const tx = found((await this.read(c, "t.id = $1", [id]))[0]);
       const amount = BigInt(tx.amountCents);
       if (tx.status !== "open" || amount >= 0n) throw new ApiError("bank_transaction_not_bookable");
       const interest = BigInt(input.interestCents);

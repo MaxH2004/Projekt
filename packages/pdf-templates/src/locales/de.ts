@@ -71,6 +71,8 @@ export const de = {
   "statement.heatingSection.reduction": "Kürzungsrecht (§ 12 HeizkostenV)",
   "statement.heatingSection.subtotal": "Summe Heiz- und Warmwasserkosten",
   "statement.heatingSection.co2": "CO2-Kostenaufteilung (CO2KostAufG): Stufe {tier} ({emission} kg/m²), Vermieteranteil {landlordPercent} % ({landlordAmount}), Mieteranteil {tenantPercent} % ({tenantAmount}).",
+  "statement.heatingSection.co2NonResidential": "CO2-Kostenaufteilung (§ 8 CO2KostAufG, Nichtwohngebäude): Vermieteranteil {landlordPercent} % ({landlordAmount}), Mieteranteil {tenantPercent} % ({tenantAmount}).",
+  "statement.summaryTitle": "Gesamtabrechnung",
   "statement.section35a.title": "Bescheinigung nach § 35a EStG",
   "statement.section35a.intro": "In den abgerechneten Betriebskosten sind folgende anteilige Lohnkosten enthalten:",
   "statement.section35a.household": "Haushaltsnahe Dienstleistungen (§ 35a Abs. 2 EStG)",

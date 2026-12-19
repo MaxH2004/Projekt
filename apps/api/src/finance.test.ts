@@ -396,3 +396,61 @@ describe("due dates (§ 556b BGB)", () => {
     expect(await due()).toEqual(["2027-01-06"]);
   });
 });
+
+describe("payment reminders", () => {
+  it("records dunning levels 1 to 3 with overdue snapshots, enforces tenant isolation, and deletes reminders", async () => {
+    const building = await ok(anna, "POST", `/properties/${property}/buildings`, {
+      street: "Linden Street 15",
+      postalCode: "12345",
+      city: "Sampletown",
+      state: "NW",
+    });
+    const unit = await ok(anna, "POST", `/buildings/${building.id}/units`, { label: "First floor" });
+    const person = await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Overdue" });
+    const t = (
+      await ok(anna, "POST", "/tenancies", {
+        unitId: unit.id,
+        startDate: "2026-01-01",
+        personIds: [person.id],
+        baseRentCents: 60000,
+        operatingCostAdvanceCents: 10000,
+      })
+    ).id;
+    await ok(anna, "POST", "/charges/generate", { month: "2026-01" });
+
+    // No charge is overdue yet on 2026-01-02; payUntil before issuedOn is rejected.
+    expect((await call(anna, "POST", `/tenancies/${t}/reminders`, { level: 1, issuedOn: "2026-01-02", payUntil: "2026-01-16", feeCents: 0 })).status).toBe(409);
+    expect((await call(anna, "POST", `/tenancies/${t}/reminders`, { level: 1, issuedOn: "2026-02-01", payUntil: "2026-01-31", feeCents: 0 })).body).toEqual({
+      code: "validation_failed",
+      fields: ["payUntil"],
+    });
+
+    const r1 = await ok(anna, "POST", `/tenancies/${t}/reminders`, { level: 1, issuedOn: "2026-02-01", payUntil: "2026-02-15", feeCents: 0 });
+    const r2 = await ok(anna, "POST", `/tenancies/${t}/reminders`, {
+      level: 2,
+      issuedOn: "2026-02-16",
+      payUntil: "2026-03-02",
+      feeCents: 500,
+      note: "Second notice",
+    });
+    const r3 = await ok(anna, "POST", `/tenancies/${t}/reminders`, { level: 3, issuedOn: "2026-03-03", payUntil: "2026-03-17", feeCents: 1000 });
+
+    expect(r1).toMatchObject({ tenancyId: t, level: 1, totalOpenCents: 70000, feeCents: 0, note: null });
+    expect(r1.items).toHaveLength(2);
+    expect(r2).toMatchObject({ tenancyId: t, level: 2, totalOpenCents: 70000, feeCents: 500, note: "Second notice" });
+    expect(r3).toMatchObject({ tenancyId: t, level: 3, totalOpenCents: 70000, feeCents: 1000 });
+
+    const list = await ok(anna, "GET", `/tenancies/${t}/reminders`);
+    expect(list.map((r: { level: number }) => r.level)).toEqual([3, 2, 1]);
+    expect(await ok(anna, "GET", `/reminders/${r2.id}`)).toEqual(r2);
+
+    // Tenant isolation.
+    expect((await call(ben, "GET", `/tenancies/${t}/reminders`)).status).toBe(404);
+    expect((await call(ben, "GET", `/reminders/${r2.id}`)).status).toBe(404);
+    expect((await call(ben, "DELETE", `/reminders/${r2.id}`)).status).toBe(404);
+
+    // Deletion.
+    expect((await call(anna, "DELETE", `/reminders/${r2.id}`)).status).toBe(204);
+    expect((await call(anna, "GET", `/reminders/${r2.id}`)).status).toBe(404);
+  });
+});

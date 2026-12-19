@@ -40,6 +40,11 @@ services:
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set in .env}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set in .env}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-none}
+      BREVO_API_KEY: ${BREVO_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-UnitWerk}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     volumes:
       - ./db-ca.pem:/etc/hv/db-ca.pem:ro
     depends_on:
@@ -61,6 +66,7 @@ services:
     environment:
       API_URL: http://api:3001
       COOKIE_SECURE: "true"
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     depends_on:
       api: { condition: service_healthy }
     restart: unless-stopped

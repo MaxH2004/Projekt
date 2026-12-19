@@ -1,10 +1,14 @@
 "use server";
 
-import type { OAuthProvider, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
+import type { OAuthProvider, OAuthStartResponse, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 import { adoptSession, api, ApiFailure, apiRequest, readError } from "../../lib/api";
 import { fields, formAction, type FormState } from "../../lib/form";
+import { getLocale } from "../../lib/locale";
+import { resolvePublicOrigin } from "../../lib/origin";
 
 export interface TotpSetupResult extends FormState {
   readonly setup?: TotpSetupResponse & { readonly qrSvg: string };
@@ -80,6 +84,22 @@ export async function changePassword(previous: FormState, data: FormData): Promi
     await adoptSession(res);
     revalidatePath("/account");
   });
+}
+
+export async function linkOAuthProvider(provider: OAuthProvider): Promise<void> {
+  const origin = resolvePublicOrigin(await headers());
+  const redirectUri = `${origin}/auth/oauth/${provider}/callback`;
+  const res = await apiRequest("POST", `/auth/oauth/${provider}/start`, {
+    redirectUri,
+    locale: await getLocale(),
+    link: true,
+  });
+  if (!res.ok) {
+    const error = await readError(res);
+    redirect(`/account?oauthError=${encodeURIComponent(error.code)}`);
+  }
+  const { authorizationUrl } = (await res.json()) as OAuthStartResponse;
+  redirect(authorizationUrl);
 }
 
 export async function unlinkOAuthProvider(provider: OAuthProvider, previous: FormState): Promise<FormState> {

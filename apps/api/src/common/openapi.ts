@@ -171,7 +171,11 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "post", path: "/auth/logout", tag: "identity", summary: "End the current session", responses: { "204": "Logged out", "401": "Unauthenticated" } },
   { method: "get", path: "/auth/me", tag: "identity", summary: "Current authenticated user and organization", responseSchema: "MeResponse", responses: { "200": "User details", "401": "Unauthenticated" } },
   { method: "post", path: "/auth/password", tag: "identity", summary: "Change password and end other sessions", bodySchema: "PasswordChangeRequest", responses: { "204": "Password updated", "401": "Invalid credentials", "429": "Account locked or rate limited" } },
-  { method: "post", path: "/auth/email", tag: "identity", summary: "Change email address", bodySchema: "EmailChangeRequest", responses: { "204": "Email updated", "401": "Invalid credentials", "409": "Email taken", "429": "Account locked or rate limited" } },
+  { method: "post", path: "/auth/email", tag: "identity", summary: "Change email address (sends confirmation mail when configured)", bodySchema: "EmailChangeRequest", responses: { "200": "Email updated or pending confirmation", "401": "Invalid credentials", "409": "Email taken", "429": "Account locked or rate limited" } },
+  { method: "post", path: "/auth/email/verify", tag: "identity", summary: "Verify email address or confirm email change via one-time token", responses: { "200": "Verification status", "400": "Invalid or expired token", "409": "Email taken", "429": "Rate limited" } },
+  { method: "post", path: "/auth/email/resend-verification", tag: "identity", summary: "Re-send the email verification message", responses: { "204": "Sent if applicable", "429": "Rate limited" } },
+  { method: "post", path: "/auth/password-reset/request", tag: "identity", summary: "Request a password reset email (always succeeds silently)", responses: { "204": "Accepted", "429": "Rate limited" } },
+  { method: "post", path: "/auth/password-reset/confirm", tag: "identity", summary: "Reset password using a one-time token and revoke all sessions", responses: { "204": "Password reset", "400": "Invalid or expired token", "429": "Rate limited" } },
   { method: "post", path: "/auth/locale", tag: "identity", summary: "Persist interface language", bodySchema: "LocaleChangeRequest", responses: { "204": "Locale updated" } },
   { method: "post", path: "/auth/totp/setup", tag: "identity", summary: "Generate a TOTP secret and otpauth URI", bodySchema: "TotpSetupRequest", responses: { "200": "TOTP setup details", "401": "Invalid credentials", "409": "TOTP already enabled", "429": "Account locked or rate limited" } },
   { method: "post", path: "/auth/totp/enable", tag: "identity", summary: "Verify TOTP code and receive recovery codes", bodySchema: "TotpEnableRequest", responses: { "200": "Recovery codes", "401": "Invalid code", "409": "TOTP not set up or already enabled", "429": "Rate limited" } },
@@ -258,10 +262,10 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "get", path: "/expenses", tag: "finance", summary: "List expenses", params: [queryStr("propertyId"), queryStr("from"), queryStr("to")], responses: { "200": "Expenses" } },
   { method: "post", path: "/expenses", tag: "finance", summary: "Record an expense split over lines", bodySchema: "ExpenseInput", responses: { "201": "Recorded expense" } },
   { method: "post", path: "/expenses/{id}/reverse", tag: "finance", summary: "Reverse an expense", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "200": "Reversed expense" } },
-  { method: "get", path: "/depreciation", tag: "finance", summary: "List building depreciation (AfA, 622100) entries", responses: { "200": "Depreciation entries" } },
+  { method: "get", path: "/depreciation", tag: "finance", summary: "List building depreciation (AfA, 622100) entries", params: [queryStr("from"), queryStr("to")], responses: { "200": "Depreciation entries" } },
   { method: "post", path: "/depreciation", tag: "finance", summary: "Record non-cash building depreciation (AfA, 622100)", bodySchema: "DepreciationInput", responses: { "201": "Recorded depreciation entry" } },
   { method: "post", path: "/depreciation/{id}/reverse", tag: "finance", summary: "Reverse a depreciation entry", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "204": "Reversed" } },
-  { method: "get", path: "/loan-repayments", tag: "finance", summary: "List loan repayment entries split into interest and principal", responses: { "200": "Loan repayment entries" } },
+  { method: "get", path: "/loan-repayments", tag: "finance", summary: "List loan repayment entries split into interest and principal", params: [queryStr("from"), queryStr("to")], responses: { "200": "Loan repayment entries" } },
   { method: "post", path: "/loan-repayments", tag: "finance", summary: "Record a loan repayment split into deductible interest (730000) and principal (350000)", bodySchema: "LoanRepaymentInput", responses: { "201": "Recorded loan repayment" } },
   { method: "post", path: "/loan-repayments/{id}/reverse", tag: "finance", summary: "Reverse a loan repayment entry", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "204": "Reversed" } },
   { method: "get", path: "/reports/income-statement", tag: "finance", summary: "Cash-basis income and expenses per property", params: [queryStr("from", true), queryStr("to", true)], responses: { "200": "Income statement" } },
@@ -419,9 +423,9 @@ export function buildOpenApiDocument(): OpenApiDocument {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Flataro API",
+      title: "UnitWerk API",
       version: "1.0.0",
-      description: "Internal REST API for Flataro rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
+      description: "Internal REST API for UnitWerk rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
     },
     components: {
       securitySchemes: {

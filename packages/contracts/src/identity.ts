@@ -73,6 +73,7 @@ export interface OAuthCallbackResponse {
 export interface MeResponse {
   readonly userId: string;
   readonly email: string;
+  readonly emailVerified: boolean;
   readonly locale: Locale;
   readonly organizationId: string;
   readonly organizationName: string;
@@ -117,3 +118,20 @@ export interface RecoveryCodesResponse {
 }
 
 export const localeChangeSchema = z.object({ locale: z.enum(SUPPORTED_LOCALES) });
+
+export const emailTokenSchema = z.object({ token: z.string().trim().min(20).max(200) });
+export type EmailTokenRequest = z.infer<typeof emailTokenSchema>;
+
+export const passwordResetRequestSchema = z.object({ email: emailSchema });
+export type PasswordResetRequest = z.infer<typeof passwordResetRequestSchema>;
+
+export const passwordResetConfirmSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  newPassword: passwordSchema,
+});
+export type PasswordResetConfirmRequest = z.infer<typeof passwordResetConfirmSchema>;
+
+export interface EmailActionResponse {
+  readonly verificationSent?: boolean;
+  readonly pendingConfirmation?: boolean;
+}

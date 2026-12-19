@@ -2,20 +2,14 @@ import { BrandMark } from "@hv/ui";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { BrandWordmark } from "../../components/brand-wordmark";
-import { getBackgroundPreset } from "../../lib/background";
 import { getTranslate } from "../../lib/locale";
 import { LanguageSwitcher } from "../language-switcher";
 
 export default async function PublicLayout({ children }: { children: ReactNode }) {
-  const [{ locale, t }, bg] = await Promise.all([getTranslate(), getBackgroundPreset()]);
-  const bgStyle = bg.imagePath
-    ? {
-        backgroundImage: `linear-gradient(rgba(248, 250, 252, 0.46), rgba(248, 250, 252, 0.46)), url('${bg.imagePath}')`,
-      }
-    : undefined;
+  const { locale, t } = await getTranslate();
 
   return (
-    <div className="public" style={bgStyle}>
+    <div className="public">
       <header className="public-header">
         <div className="public-header-left">
           <Link href="/" className="public-back">

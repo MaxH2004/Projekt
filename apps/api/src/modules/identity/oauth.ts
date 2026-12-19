@@ -35,6 +35,25 @@ interface JwksCacheEntry {
 const JWKS_TTL_MS = 60 * 60 * 1000;
 const jwksCache = new Map<string, JwksCacheEntry>();
 
+/** Validates that an OAuth callback redirectUri uses http(s), matches the provider callback path, and matches PUBLIC_ORIGIN when configured. */
+export function validateOAuthRedirectUri(provider: OAuthProvider, redirectUri: string, allowedOrigin?: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(redirectUri);
+  } catch {
+    throw new ApiError("validation_failed", ["redirectUri"]);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new ApiError("validation_failed", ["redirectUri"]);
+  }
+  if (parsed.pathname !== `/auth/oauth/${provider}/callback` || parsed.search !== "" || parsed.hash !== "") {
+    throw new ApiError("validation_failed", ["redirectUri"]);
+  }
+  if (allowedOrigin && parsed.origin !== allowedOrigin) {
+    throw new ApiError("validation_failed", ["redirectUri"]);
+  }
+}
+
 /** Generates a 256-bit base64url PKCE code_verifier and its S256 code_challenge. */
 export function generatePkce(): { readonly verifier: string; readonly challenge: string } {
   const verifier = randomBytes(32).toString("base64url");

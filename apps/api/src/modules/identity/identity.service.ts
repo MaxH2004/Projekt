@@ -1,7 +1,8 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { Inject, Injectable } from "@nestjs/common";
+import { Inject, Injectable, Optional } from "@nestjs/common";
 import type {
   ErrorCode,
+  Locale,
   LoginRequest,
   MeResponse,
   OAuthCallbackRequest,
@@ -13,11 +14,20 @@ import type {
   TotpSetupResponse,
 } from "@hv/contracts";
 import { enterTenant, seedChartOfAccounts, SKR04_RENTAL_2026, withIdentity } from "@hv/db";
+import type { EmailSender } from "@hv/integrations";
 import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { APP_CONFIG, type AppConfig } from "../../common/config.js";
-import { PG_POOL } from "../../common/tokens.js";
-import { buildAuthorizationUrl, configuredOAuthProviders, exchangeOAuthCode, generatePkce, type OAuthExchangeFn } from "./oauth.js";
+import { EMAIL_SENDER, PG_POOL } from "../../common/tokens.js";
+import { emailChangeEmail, existingAccountEmail, passwordResetEmail, verificationEmail } from "./auth-emails.js";
+import {
+  buildAuthorizationUrl,
+  configuredOAuthProviders,
+  exchangeOAuthCode,
+  generatePkce,
+  validateOAuthRedirectUri,
+  type OAuthExchangeFn,
+} from "./oauth.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./password.js";
 import { SecretBox } from "./secret-box.js";
 import { base32Encode, generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
@@ -60,34 +70,76 @@ export class IdentityService {
   constructor(
     @Inject(PG_POOL) private readonly pool: pg.Pool,
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    @Optional() @Inject(EMAIL_SENDER) private readonly emailSender: EmailSender | null = null,
   ) {
     this.box = new SecretBox(config.authSecretKey);
     this.oauthExchange = (input) => exchangeOAuthCode(this.config.oauth, input);
   }
 
-  /** Creates the organization with its first user and chart of accounts, and logs the user in. */
-  async register(input: RegisterRequest): Promise<NewSession> {
+  /** Public base URL used inside verification and password-reset e-mail links. */
+  private appOrigin(fallbackOrigin?: string): string {
+    return this.config.publicOrigin ?? fallbackOrigin ?? "http://127.0.0.1:3000";
+  }
+
+  /** Creates a single-use token (only SHA-256 hash stored) and returns the raw token for e-mail links. */
+  private async issueEmailToken(
+    c: pg.PoolClient,
+    userId: string,
+    purpose: "verify_email" | "change_email" | "reset_password",
+    ttlMinutes: number,
+    targetEmail?: string,
+  ): Promise<string> {
+    const raw = randomBytes(32).toString("base64url");
+    await c.query("DELETE FROM email_token WHERE user_id = $1 AND purpose = $2 AND used_at IS NULL", [userId, purpose]);
+    await c.query(
+      `INSERT INTO email_token (user_id, purpose, target_email, token_hash, expires_at)
+       VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))`,
+      [userId, purpose, targetEmail ?? null, hashToken(raw), ttlMinutes],
+    );
+    return raw;
+  }
+
+  /**
+   * Creates the organization with its first user and chart of accounts, and logs the user in.
+   * When outgoing e-mail is configured, duplicate registrations return `null` instead of
+   * `email_taken` (preventing e-mail enumeration) and send a friendly notice to the owner.
+   */
+  async register(input: RegisterRequest, fallbackOrigin?: string): Promise<NewSession | null> {
     const passwordHash = await hashPassword(input.password);
     const tenantId = randomUUID();
+    const locale: Locale = input.locale ?? "de";
     try {
-      return await withIdentity(this.pool, async (c) => {
+      const { session, verifyToken } = await withIdentity(this.pool, async (c) => {
         await c.query("INSERT INTO organization (id, name) VALUES ($1, $2)", [tenantId, input.organizationName]);
         const userId = (
           await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, $2, $3) RETURNING id", [
             input.email,
             passwordHash,
-            input.locale ?? "de",
+            locale,
           ])
         ).rows[0]!.id;
         await c.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [userId, tenantId]);
         const session = await this.createSession(c, userId, tenantId);
+        const verifyToken = this.emailSender ? await this.issueEmailToken(c, userId, "verify_email", 60 * 24, input.email) : null;
         // From here on the transaction acts inside the new tenant.
         await enterTenant(c, tenantId);
         await seedChartOfAccounts(c, tenantId, SKR04_RENTAL_2026);
-        return session;
+        return { session, verifyToken };
       });
+      if (this.emailSender && verifyToken) {
+        const url = `${this.appOrigin(fallbackOrigin)}/verify-email?token=${encodeURIComponent(verifyToken)}`;
+        await this.emailSender.send(verificationEmail(input.email, locale, url));
+      }
+      return session;
     } catch (err) {
-      if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("email_taken");
+      if (isUniqueViolation(err, "app_user_email_key")) {
+        if (this.emailSender) {
+          const origin = this.appOrigin(fallbackOrigin);
+          await this.emailSender.send(existingAccountEmail(input.email, locale, `${origin}/login`, `${origin}/forgot-password`));
+          return null;
+        }
+        throw new ApiError("email_taken");
+      }
       throw err;
     }
   }
@@ -174,8 +226,16 @@ export class IdentityService {
   async me(auth: AuthContext): Promise<MeResponse> {
     const data = await withIdentity(this.pool, async (c) => {
       const row = (
-        await c.query<{ email: string; locale: MeResponse["locale"]; totp_enabled: boolean; has_password: boolean; name: string }>(
-          `SELECT u.email, u.locale, u.totp_enabled_at IS NOT NULL AS totp_enabled, u.password_hash IS NOT NULL AS has_password, o.name
+        await c.query<{
+          email: string;
+          email_verified: boolean;
+          locale: MeResponse["locale"];
+          totp_enabled: boolean;
+          has_password: boolean;
+          name: string;
+        }>(
+          `SELECT u.email, u.email_verified_at IS NOT NULL AS email_verified, u.locale,
+                  u.totp_enabled_at IS NOT NULL AS totp_enabled, u.password_hash IS NOT NULL AS has_password, o.name
            FROM app_user u, organization o WHERE u.id = $1 AND o.id = $2`,
           [auth.userId, auth.tenantId],
         )
@@ -193,6 +253,7 @@ export class IdentityService {
     return {
       userId: auth.userId,
       email: data.row.email,
+      emailVerified: data.row.email_verified,
       locale: data.row.locale,
       organizationId: auth.tenantId,
       organizationName: data.row.name,
@@ -213,6 +274,7 @@ export class IdentityService {
 
   /** Starts an OAuth 2.0 / OIDC login, registration, or account-linking flow with PKCE and state/nonce. */
   async startOAuth(provider: OAuthProvider, input: OAuthStartRequest, linkUserId?: string): Promise<OAuthStartResponse> {
+    validateOAuthRedirectUri(provider, input.redirectUri, this.config.publicOrigin);
     const state = randomBytes(32).toString("base64url");
     const nonce = randomBytes(32).toString("base64url");
     const pkce = generatePkce();
@@ -299,13 +361,14 @@ export class IdentityService {
 
       if (existingIdentity) {
         const user = (
-          await c.query<{ id: string; locked: boolean }>(
-            "SELECT id, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1 FOR UPDATE",
+          await c.query<{ id: string; locked: boolean; totp_enabled: boolean }>(
+            "SELECT id, coalesce(locked_until > now(), false) AS locked, totp_enabled_at IS NOT NULL AS totp_enabled FROM app_user WHERE id = $1 FOR UPDATE",
             [existingIdentity.user_id],
           )
         ).rows[0];
         if (!user) throw new ApiError("invalid_credentials");
         if (user.locked) throw new ApiError("account_locked");
+        if (user.totp_enabled) throw new ApiError("totp_required");
         await c.query("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
         await c.query("DELETE FROM session WHERE user_id = $1 AND expires_at <= now()", [user.id]);
         const membership = (
@@ -322,12 +385,18 @@ export class IdentityService {
       const tenantId = randomUUID();
       const orgName = (profile.name ?? profile.email.split("@")[0] ?? "Portfolio").slice(0, 200);
       await c.query("INSERT INTO organization (id, name) VALUES ($1, $2)", [tenantId, orgName]);
-      const userId = (
-        await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
-          profile.email,
-          stored.locale,
-        ])
-      ).rows[0]!.id;
+      let userId: string;
+      try {
+        userId = (
+          await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
+            profile.email,
+            stored.locale,
+          ])
+        ).rows[0]!.id;
+      } catch (err) {
+        if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("oauth_account_exists");
+        throw err;
+      }
       await c.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [userId, tenantId]);
       await c.query("INSERT INTO oauth_identity (user_id, provider, provider_subject, provider_email) VALUES ($1, $2, $3, $4)", [
         userId,
@@ -449,8 +518,30 @@ export class IdentityService {
     });
   }
 
-  /** Changes the login e-mail, revokes every existing session, and returns a rotated session. Not verified by mail yet. */
-  async changeEmail(auth: AuthContext, password: string, email: string, factor: SecondFactor = {}): Promise<NewSession> {
+  /**
+   * Changes the login e-mail. When outgoing e-mail is configured, sends a confirmation link
+   * to the new address before swapping (returns `null`). Without outgoing e-mail, swaps
+   * immediately and returns a rotated session.
+   */
+  async changeEmail(
+    auth: AuthContext,
+    password: string,
+    email: string,
+    factor: SecondFactor = {},
+    fallbackOrigin?: string,
+  ): Promise<NewSession | null> {
+    if (this.emailSender) {
+      const result = await this.confirmed(auth, password, factor, "if_enabled", async (c) => {
+        const user = (await c.query<{ locale: Locale }>("SELECT locale FROM app_user WHERE id = $1", [auth.userId])).rows[0]!;
+        const exists = (await c.query<{ id: string }>("SELECT id FROM app_user WHERE email = $1", [email])).rows[0];
+        if (exists) throw new ApiError("email_taken");
+        const token = await this.issueEmailToken(c, auth.userId, "change_email", 60 * 24, email);
+        return { locale: user.locale, token };
+      });
+      const url = `${this.appOrigin(fallbackOrigin)}/verify-email?token=${encodeURIComponent(result.token)}`;
+      await this.emailSender.send(emailChangeEmail(email, result.locale, url));
+      return null;
+    }
     try {
       return await this.confirmed(auth, password, factor, "if_enabled", async (c) => {
         await c.query("UPDATE app_user SET email = $2 WHERE id = $1", [auth.userId, email]);
@@ -463,15 +554,103 @@ export class IdentityService {
     }
   }
 
+  /** Re-sends the verification e-mail if the current account e-mail is not verified yet. */
+  async resendVerification(auth: AuthContext, fallbackOrigin?: string): Promise<void> {
+    if (!this.emailSender) return;
+    const issued = await withIdentity(this.pool, async (c) => {
+      const user = (
+        await c.query<{ email: string; locale: Locale; verified: boolean }>(
+          "SELECT email, locale, email_verified_at IS NOT NULL AS verified FROM app_user WHERE id = $1",
+          [auth.userId],
+        )
+      ).rows[0];
+      if (!user || user.verified) return null;
+      const token = await this.issueEmailToken(c, auth.userId, "verify_email", 60 * 24, user.email);
+      return { email: user.email, locale: user.locale, token };
+    });
+    if (!issued) return;
+    const url = `${this.appOrigin(fallbackOrigin)}/verify-email?token=${encodeURIComponent(issued.token)}`;
+    await this.emailSender.send(verificationEmail(issued.email, issued.locale, url));
+  }
+
+  /** Confirms either an initial e-mail verification or a pending e-mail address change. */
+  async verifyEmailToken(rawToken: string): Promise<"verified" | "changed"> {
+    try {
+      return await withIdentity(this.pool, async (c) => {
+        const row = (
+          await c.query<{ id: string; user_id: string; purpose: string; target_email: string | null }>(
+            `UPDATE email_token
+             SET used_at = now()
+             WHERE token_hash = $1
+               AND purpose IN ('verify_email', 'change_email')
+               AND used_at IS NULL
+               AND expires_at > now()
+             RETURNING id, user_id, purpose, target_email`,
+            [hashToken(rawToken)],
+          )
+        ).rows[0];
+        if (!row) throw new ApiError("email_token_invalid");
+        if (row.purpose === "change_email") {
+          if (!row.target_email) throw new ApiError("email_token_invalid");
+          await c.query("UPDATE app_user SET email = $2, email_verified_at = now() WHERE id = $1", [row.user_id, row.target_email]);
+          await c.query("DELETE FROM session WHERE user_id = $1", [row.user_id]);
+          return "changed";
+        }
+        await c.query("UPDATE app_user SET email_verified_at = coalesce(email_verified_at, now()) WHERE id = $1", [row.user_id]);
+        return "verified";
+      });
+    } catch (err) {
+      if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("email_taken");
+      throw err;
+    }
+  }
+
+  /** Sends a password reset link if the account exists. Always succeeds silently (no enumeration). */
+  async requestPasswordReset(email: string, fallbackOrigin?: string): Promise<void> {
+    if (!this.emailSender) return;
+    const issued = await withIdentity(this.pool, async (c) => {
+      const user = (await c.query<{ id: string; locale: Locale }>("SELECT id, locale FROM app_user WHERE email = $1", [email])).rows[0];
+      if (!user) return null;
+      const token = await this.issueEmailToken(c, user.id, "reset_password", 60);
+      return { locale: user.locale, token };
+    });
+    if (!issued) return;
+    const url = `${this.appOrigin(fallbackOrigin)}/reset-password?token=${encodeURIComponent(issued.token)}`;
+    await this.emailSender.send(passwordResetEmail(email, issued.locale, url));
+  }
+
+  /** Sets a new password using a valid one-time reset token and revokes every active session. */
+  async confirmPasswordReset(rawToken: string, newPassword: string): Promise<void> {
+    const hash = await hashPassword(newPassword);
+    await withIdentity(this.pool, async (c) => {
+      const row = (
+        await c.query<{ user_id: string }>(
+          `UPDATE email_token
+           SET used_at = now()
+           WHERE token_hash = $1
+             AND purpose = 'reset_password'
+             AND used_at IS NULL
+             AND expires_at > now()
+           RETURNING user_id`,
+          [hashToken(rawToken)],
+        )
+      ).rows[0];
+      if (!row) throw new ApiError("email_token_invalid");
+      await c.query("UPDATE app_user SET password_hash = $2, failed_logins = 0, locked_until = NULL WHERE id = $1", [row.user_id, hash]);
+      await c.query("DELETE FROM session WHERE user_id = $1", [row.user_id]);
+    });
+  }
+
   /** The language for the interface and, later, for documents and e-mails. */
   async setLocale(auth: AuthContext, locale: MeResponse["locale"]): Promise<void> {
     await withIdentity(this.pool, (c) => c.query("UPDATE app_user SET locale = $2 WHERE id = $1", [auth.userId, locale]));
   }
 
-  /** Deletes sessions and OAuth states that have expired. Returns how many sessions were deleted. */
+  /** Deletes sessions, OAuth states and email tokens that have expired. Returns how many sessions were deleted. */
   async deleteExpiredSessions(): Promise<number> {
     return withIdentity(this.pool, async (c) => {
       await c.query("DELETE FROM oauth_state WHERE expires_at <= now()");
+      await c.query("DELETE FROM email_token WHERE expires_at <= now() OR used_at < now() - interval '1 day'");
       return (await c.query("DELETE FROM session WHERE expires_at <= now()")).rowCount ?? 0;
     });
   }

@@ -35,6 +35,7 @@ export const ERROR_CODES = [
   "oauth_account_exists",
   "oauth_already_linked",
   "oauth_cannot_unlink_last",
+  "email_token_invalid",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

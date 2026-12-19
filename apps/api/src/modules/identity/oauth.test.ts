@@ -1,7 +1,14 @@
 import { createHash, generateKeyPairSync, sign, verify, type JsonWebKey } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { normalizeClientKey } from "../../common/rate-limit.js";
-import { buildAuthorizationUrl, configuredOAuthProviders, createAppleClientSecret, generatePkce, verifyOidcIdToken } from "./oauth.js";
+import {
+  buildAuthorizationUrl,
+  configuredOAuthProviders,
+  createAppleClientSecret,
+  generatePkce,
+  validateOAuthRedirectUri,
+  verifyOidcIdToken,
+} from "./oauth.js";
 
 function makeJwt(
   header: Record<string, unknown>,
@@ -161,5 +168,19 @@ describe("normalizeClientKey", () => {
     expect(normalizeClientKey("2001:DB8:0:1::ABCD")).toBe("2001:0db8:0000:0001::/64");
     expect(normalizeClientKey("2001:db8:0:1::1234")).toBe("2001:0db8:0000:0001::/64");
     expect(normalizeClientKey("fe80::1%eth0")).toBe("fe80:0000:0000:0000::/64");
+  });
+});
+
+describe("validateOAuthRedirectUri", () => {
+  it("accepts exact http(s) provider callback paths and enforces PUBLIC_ORIGIN when set", () => {
+    expect(() => validateOAuthRedirectUri("google", "https://app.example.com/auth/oauth/google/callback", "https://app.example.com")).not.toThrow();
+    expect(() => validateOAuthRedirectUri("apple", "http://127.0.0.1:3000/auth/oauth/apple/callback")).not.toThrow();
+
+    expect(() => validateOAuthRedirectUri("google", "https://evil.example/auth/oauth/google/callback", "https://app.example.com")).toThrow();
+    expect(() => validateOAuthRedirectUri("google", "https://app.example.com/auth/oauth/apple/callback", "https://app.example.com")).toThrow();
+    expect(() => validateOAuthRedirectUri("google", "https://app.example.com/auth/oauth/google/callback?next=https://evil.example")).toThrow();
+    expect(() => validateOAuthRedirectUri("google", "https://app.example.com/auth/oauth/google/callback#frag")).toThrow();
+    expect(() => validateOAuthRedirectUri("google", "javascript:alert(1)")).toThrow();
+    expect(() => validateOAuthRedirectUri("google", "not-a-url")).toThrow();
   });
 });

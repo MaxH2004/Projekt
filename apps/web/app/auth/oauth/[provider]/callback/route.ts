@@ -4,14 +4,7 @@ import { NextResponse } from "next/server";
 import { adoptSession, apiRequest, readError } from "../../../../../lib/api";
 import { config } from "../../../../../lib/config";
 import { LOCALE_COOKIE } from "../../../../../lib/locale";
-
-function publicOrigin(request: Request): string {
-  const url = new URL(request.url);
-  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
-  const host = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  if (proto && host) return `${proto}://${host}`;
-  return url.origin;
-}
+import { resolvePublicOrigin } from "../../../../../lib/origin";
 
 async function handleCallback(
   request: Request,
@@ -20,7 +13,7 @@ async function handleCallback(
   state: string | null,
   providerError: string | null,
 ): Promise<Response> {
-  const origin = publicOrigin(request);
+  const origin = resolvePublicOrigin(request.headers, request.url);
   const parsed = oauthProviderSchema.safeParse(rawProvider);
   if (!parsed.success) {
     return NextResponse.redirect(new URL("/login?oauthError=oauth_provider_not_configured", origin), 303);
@@ -59,7 +52,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ prov
 /** Handles OAuth POST form_post callbacks (Sign in with Apple). */
 export async function POST(request: Request, { params }: { params: Promise<{ provider: string }> }): Promise<Response> {
   const { provider } = await params;
-  const form = await request.formData();
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    const origin = resolvePublicOrigin(request.headers, request.url);
+    return NextResponse.redirect(new URL("/login?oauthError=oauth_exchange_failed", origin), 303);
+  }
   const str = (key: string) => {
     const v = form.get(key);
     return typeof v === "string" ? v : null;

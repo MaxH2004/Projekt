@@ -23,8 +23,8 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
     apiGet<Expense[]>(`/expenses?from=${year}-01-01&to=${year}-12-31`),
     apiGet<DocumentInfo[]>("/documents?receipts=true"),
     apiGet<DocumentInfo[]>("/documents?inbox=true"),
-    apiGet<DepreciationEntry[]>("/depreciation"),
-    apiGet<LoanRepaymentEntry[]>("/loan-repayments"),
+    apiGet<DepreciationEntry[]>(`/depreciation?from=${year}-01-01&to=${year}-12-31`),
+    apiGet<LoanRepaymentEntry[]>(`/loan-repayments?from=${year}-01-01&to=${year}-12-31`),
   ]);
   const accountByCode = new Map(accounts.map((a) => [a.code, a]));
   const property = (id: string) => portfolio.properties.find((p) => p.id === id)?.name ?? "–";
@@ -129,6 +129,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                 {portfolio.properties.length > 0 ? (
                   <ReceiptExtractor
                     documentId={d.id}
+                    locale={locale}
                     extractAction={extractReceipt.bind(null, d.id)}
                     recordAction={recordExpense}
                     accounts={accounts.filter((a) => a.forExpenses).map((a) => ({ value: a.code, label: `${a.code} ${accountName(t, a)}` }))}

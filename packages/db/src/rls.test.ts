@@ -11,7 +11,7 @@ let unitA: string;
 
 beforeAll(async () => {
   const seed = await resetDatabase(pool);
-  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql", "0017_rate_limit.sql", "0018_building_state.sql", "0019_unit_usage_and_proration.sql", "0020_charge_corrections.sql", "0021_rent_due_dates.sql", "0022_backup_reader.sql", "0023_tax_35a_labour_costs.sql", "0024_receipt_inbox.sql", "0025_job_queue.sql", "0026_master_data_extensions.sql", "0027_settlement_extensions.sql", "0028_audit_integrity_and_indexes.sql", "0029_oauth_quick_login.sql", "0030_payment_reminders.sql", "0031_org_auto_charges.sql"]);
+  expect(seed.applied).toEqual(["0001_init.sql", "0002_tenancy.sql", "0003_ledger.sql", "0004_identity.sql", "0005_metering.sql", "0006_receivables.sql", "0007_bank_import.sql", "0008_expenses.sql", "0009_settlements.sql", "0010_organization_details.sql", "0011_account_security.sql", "0012_audit_log.sql", "0013_documents.sql", "0014_credit_and_other_bookings.sql", "0015_tenancy_details.sql", "0016_organization_name.sql", "0017_rate_limit.sql", "0018_building_state.sql", "0019_unit_usage_and_proration.sql", "0020_charge_corrections.sql", "0021_rent_due_dates.sql", "0022_backup_reader.sql", "0023_tax_35a_labour_costs.sql", "0024_receipt_inbox.sql", "0025_job_queue.sql", "0026_master_data_extensions.sql", "0027_settlement_extensions.sql", "0028_audit_integrity_and_indexes.sql", "0029_oauth_quick_login.sql", "0030_payment_reminders.sql", "0031_org_auto_charges.sql", "0032_oauth_identity_update_grant.sql", "0033_audit_master_data.sql", "0034_email_verification_and_password_reset.sql"]);
   tenantA = seed.a.org;
   tenantB = seed.b.org;
   unitA = seed.a.unit;
@@ -171,6 +171,32 @@ describe("tenant isolation", () => {
     await expect(
       withTenant(pool, tenantA, (c) => c.query("INSERT INTO organization (name) VALUES ('new')")),
     ).rejects.toThrow(/permission denied/);
+  });
+
+  it("runs readOnlySnapshot inside a repeatable-read read-only transaction isolated to one tenant", async () => {
+    const result = await withTenant(
+      pool,
+      tenantA,
+      async (c) => {
+        const isolation = (await c.query<{ transaction_isolation: string }>("SHOW transaction_isolation")).rows[0]!.transaction_isolation;
+        const readOnly = (await c.query<{ transaction_read_only: string }>("SHOW transaction_read_only")).rows[0]!.transaction_read_only;
+        const names = (await c.query<{ name: string }>("SELECT name FROM property")).rows.map((r) => r.name);
+        return { isolation, readOnly, names };
+      },
+      undefined,
+      { readOnlySnapshot: true },
+    );
+    expect(result).toEqual({ isolation: "repeatable read", readOnly: "on", names: ["Property A"] });
+
+    await expect(
+      withTenant(
+        pool,
+        tenantA,
+        (c) => c.query("INSERT INTO property (tenant_id, name) VALUES ($1, 'Blocked')", [tenantA]),
+        undefined,
+        { readOnlySnapshot: true },
+      ),
+    ).rejects.toThrow(/read-only transaction/);
   });
 });
 

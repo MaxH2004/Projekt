@@ -159,13 +159,20 @@ export default async function SettlementPage({ params }: { params: Promise<{ id:
         </table>
         {result.heating?.co2 ? (
           <p className="muted small">
-            {t("settlements.co2Summary", {
-              tier: result.heating.co2.tier,
-              landlordPercent: result.heating.co2.landlordPercent,
-              landlordAmount: money(result.heating.co2.landlordShareCents),
-              tenantPercent: result.heating.co2.tenantPercent,
-              tenantAmount: money(result.heating.co2.tenantShareCents),
-            })}
+            {result.heating.co2.tier === 0
+              ? t("settlements.co2SummaryNonResidential", {
+                  landlordPercent: result.heating.co2.landlordPercent,
+                  landlordAmount: money(result.heating.co2.landlordShareCents),
+                  tenantPercent: result.heating.co2.tenantPercent,
+                  tenantAmount: money(result.heating.co2.tenantShareCents),
+                })
+              : t("settlements.co2Summary", {
+                  tier: result.heating.co2.tier,
+                  landlordPercent: result.heating.co2.landlordPercent,
+                  landlordAmount: money(result.heating.co2.landlordShareCents),
+                  tenantPercent: result.heating.co2.tenantPercent,
+                  tenantAmount: money(result.heating.co2.tenantShareCents),
+                })}
           </p>
         ) : null}
       </section>

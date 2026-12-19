@@ -1,3 +1,4 @@
+import { FakeDocumentExtractor, type DocumentExtractor } from "@hv/integrations";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestApp, sessionCookie, type TestApp } from "./test-support.js";
 
@@ -73,7 +74,9 @@ describe("documents", () => {
     expect((await call(anna, "DELETE", `/documents/${contract.id}`)).status).toBe(204);
     expect((await call(anna, "GET", `/documents?propertyId=${property}`)).body).toEqual([]);
 
-    const [receipt] = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body;
+    const receipt = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body.find(
+      (d: { fileName: string }) => d.fileName === "Rechnung März.pdf",
+    );
     expect(await call(anna, "DELETE", `/documents/${receipt.id}`)).toEqual({ status: 409, body: { code: "conflict" } });
   });
 
@@ -108,5 +111,48 @@ describe("documents", () => {
     // A non-receipt document cannot be attached to an expense.
     const propDoc = await (await upload(anna, { kind: "other", fileName: "note.pdf", propertyId: property }, pdf)).json();
     expect(await call(anna, "POST", `/documents/${propDoc.id}/attach`, { expenseId: expense })).toEqual({ status: 409, body: { code: "conflict" } });
+  });
+
+  it("extracts invoice suggestions when a provider is configured and enforces tenant isolation", async () => {
+    const receipt = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body.find(
+      (d: { fileName: string }) => d.fileName === "Rechnung März.pdf",
+    );
+    expect(await call(anna, "POST", `/documents/${receipt.id}/extract`)).toEqual({
+      status: 503,
+      body: { code: "document_extraction_unavailable" },
+    });
+
+    const { DocumentsService } = await import("./modules/documents/index.js");
+    const service = api.app.get(DocumentsService) as unknown as { extractor: DocumentExtractor | null };
+    const previous = service.extractor;
+    service.extractor = new FakeDocumentExtractor({
+      "Rechnung März.pdf": {
+        invoiceDate: { value: "2026-03-01", confidence: 0.9 },
+        invoiceNumber: { value: "INV-2026-01", confidence: 0.85 },
+        supplierName: { value: "Insurance Ltd", confidence: 0.92 },
+        totalCents: { value: 12345n, confidence: 0.95 },
+        servicePeriodFrom: { value: "2026-01-01", confidence: 0.8 },
+        servicePeriodTo: { value: "2026-12-31", confidence: 0.8 },
+        costTypeHint: { value: "insurance", confidence: 0.7 },
+      },
+    });
+    try {
+      const extracted = await call(anna, "POST", `/documents/${receipt.id}/extract`);
+      expect(extracted.status).toBe(200);
+      expect(extracted.body).toEqual({
+        documentId: receipt.id,
+        provider: "fake",
+        invoiceDate: { value: "2026-03-01", confidence: 0.9 },
+        invoiceNumber: { value: "INV-2026-01", confidence: 0.85 },
+        supplierName: { value: "Insurance Ltd", confidence: 0.92 },
+        totalCents: { value: 12345, confidence: 0.95 },
+        servicePeriodFrom: { value: "2026-01-01", confidence: 0.8 },
+        servicePeriodTo: { value: "2026-12-31", confidence: 0.8 },
+        costTypeHint: { value: "insurance", confidence: 0.7 },
+      });
+      expect((await call(ben, "POST", `/documents/${receipt.id}/extract`)).status).toBe(404);
+    } finally {
+      service.extractor = previous;
+    }
   });
 });

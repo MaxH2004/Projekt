@@ -47,8 +47,11 @@ export class ExpenseController {
   }
 
   @Get("depreciation")
-  listDepreciation(@Auth() auth: AuthContext): Promise<DepreciationEntry[]> {
-    return this.expenses.listDepreciation(auth.tenantId);
+  listDepreciation(@Auth() auth: AuthContext, @Query("from") from?: string, @Query("to") to?: string): Promise<DepreciationEntry[]> {
+    for (const [name, value] of [["from", from], ["to", to]] as const) {
+      if (value !== undefined && !isoDateSchema.safeParse(value).success) throw new ApiError("validation_failed", [name]);
+    }
+    return this.expenses.listDepreciation(auth.tenantId, { from, to });
   }
 
   @Post("depreciation")
@@ -63,8 +66,11 @@ export class ExpenseController {
   }
 
   @Get("loan-repayments")
-  listLoanRepayments(@Auth() auth: AuthContext): Promise<LoanRepaymentEntry[]> {
-    return this.expenses.listLoanRepayments(auth.tenantId);
+  listLoanRepayments(@Auth() auth: AuthContext, @Query("from") from?: string, @Query("to") to?: string): Promise<LoanRepaymentEntry[]> {
+    for (const [name, value] of [["from", from], ["to", to]] as const) {
+      if (value !== undefined && !isoDateSchema.safeParse(value).success) throw new ApiError("validation_failed", [name]);
+    }
+    return this.expenses.listLoanRepayments(auth.tenantId, { from, to });
   }
 
   @Post("loan-repayments")

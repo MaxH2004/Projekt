@@ -42,6 +42,16 @@ describe("organization details", () => {
   it("refuses an IBAN with wrong check digits", async () => {
     expect((await call(anna, "PUT", "/organization/details", { iban: "DE89370400440532013001" })).body).toEqual({ code: "validation_failed", fields: ["iban"] });
   });
+
+  it("persists the autoGenerateCharges toggle without affecting other organizations", async () => {
+    expect((await call(anna, "PUT", "/organization/details", { city: "Othertown", autoGenerateCharges: false })).body).toMatchObject({
+      city: "Othertown",
+      autoGenerateCharges: false,
+    });
+    expect((await call(anna, "GET", "/organization/details")).body.autoGenerateCharges).toBe(false);
+    expect((await call(ben, "GET", "/organization/details")).body.autoGenerateCharges).toBe(true);
+    expect((await call(anna, "PUT", "/organization/details", { city: "Othertown", autoGenerateCharges: true })).body.autoGenerateCharges).toBe(true);
+  });
 });
 
 describe("organization name, export and language", () => {

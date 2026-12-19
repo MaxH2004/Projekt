@@ -40,8 +40,8 @@ describe("audit log", () => {
     expect(log[0]!.newRow.reversal_entry_id).toEqual(expect.any(String));
     // Everything after registration was done by Anna; the chart created at registration has no user.
     const own = log.filter((e) => e.table !== "account");
-    // Expense, its line, its journal entry, the reversing entry, the expense marked as reversed.
-    expect(own.map((e) => `${e.table}:${e.action}`).sort()).toEqual(["expense:insert", "expense:update", "expense_line:insert", "journal_entry:insert", "journal_entry:insert"]);
+    // Property, expense, its line, its journal entry, the reversing entry, the expense marked as reversed.
+    expect(own.map((e) => `${e.table}:${e.action}`).sort()).toEqual(["expense:insert", "expense:update", "expense_line:insert", "journal_entry:insert", "journal_entry:insert", "property:insert"]);
     expect(own.every((e) => e.userId === me.userId)).toBe(true);
   });
 
