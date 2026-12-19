@@ -438,7 +438,7 @@ describe("oauth quick login", () => {
       const setup = await (await api.request("POST", "/auth/totp/setup", { cookie: olgaOAuthCookie, body: { password } })).json();
       const enable = await api.request("POST", "/auth/totp/enable", {
         cookie: olgaOAuthCookie,
-        body: { code: totpCode(setup.secret, timeStep(Date.now())) },
+        body: { code: totpCode(setup.secret, timeStep(identity.now())) },
       });
       expect(enable.status).toBe(200);
 

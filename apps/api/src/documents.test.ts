@@ -74,7 +74,9 @@ describe("documents", () => {
     expect((await call(anna, "DELETE", `/documents/${contract.id}`)).status).toBe(204);
     expect((await call(anna, "GET", `/documents?propertyId=${property}`)).body).toEqual([]);
 
-    const [receipt] = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body;
+    const receipt = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body.find(
+      (d: { fileName: string }) => d.fileName === "Rechnung März.pdf",
+    );
     expect(await call(anna, "DELETE", `/documents/${receipt.id}`)).toEqual({ status: 409, body: { code: "conflict" } });
   });
 
@@ -112,7 +114,9 @@ describe("documents", () => {
   });
 
   it("extracts invoice suggestions when a provider is configured and enforces tenant isolation", async () => {
-    const [receipt] = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body;
+    const receipt = (await call(anna, "GET", `/documents?expenseId=${expense}`)).body.find(
+      (d: { fileName: string }) => d.fileName === "Rechnung März.pdf",
+    );
     expect(await call(anna, "POST", `/documents/${receipt.id}/extract`)).toEqual({
       status: 503,
       body: { code: "document_extraction_unavailable" },
