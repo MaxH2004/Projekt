@@ -62,6 +62,11 @@ const submit = async (scope, label) => {
 };
 
 try {
+  // Logged-out landing page renders with HTTP 200 and links to registration/login.
+  const landingRes = await page.goto(`${base}/`);
+  assert.equal(landingRes.status(), 200);
+  await page.getByRole("link", { name: "Anmelden" }).first().waitFor();
+
   await page.goto(`${base}/register`);
   await page.getByLabel("Name Ihrer Verwaltung").fill("Musterverwaltung");
   await page.getByLabel("E-Mail-Adresse").fill(`e2e-${Date.now()}@example.com`);
