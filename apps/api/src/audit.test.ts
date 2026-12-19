@@ -75,10 +75,14 @@ describe("audit log", () => {
   });
 
   it("records master data changes for properties, buildings, units, and persons", async () => {
-    const property = (await call(ben, "POST", "/properties", { name: "Master A" })).body as { id: string };
-    const building = (await call(ben, "POST", `/properties/${property.id}/buildings`, { street: "Testweg 1", postalCode: "12345", city: "Berlin" })).body as { id: string };
-    await call(ben, "POST", `/buildings/${building.id}/units`, { label: "WE 1", usage: "apartment" });
-    await call(ben, "POST", "/persons", { kind: "natural", firstName: "Max", lastName: "Muster" });
+    const propertyRes = await call(ben, "POST", "/properties", { name: "Master A" });
+    expect(propertyRes.status).toBe(201);
+    const property = propertyRes.body as { id: string };
+    const buildingRes = await call(ben, "POST", `/properties/${property.id}/buildings`, { street: "Testweg 1", postalCode: "12345", city: "Berlin" });
+    expect(buildingRes.status).toBe(201);
+    const building = buildingRes.body as { id: string };
+    expect((await call(ben, "POST", `/buildings/${building.id}/units`, { label: "WE 1", usage: "apartment" })).status).toBe(201);
+    expect((await call(ben, "POST", "/persons", { kind: "natural", givenName: "Max", familyName: "Muster" })).status).toBe(201);
 
     const benLog = (await call(ben, "GET", "/organization/audit-log?limit=50")).body as { table: string; action: string }[];
     const pairs = benLog.filter((e) => e.table !== "account").map((e) => `${e.table}:${e.action}`).sort();
