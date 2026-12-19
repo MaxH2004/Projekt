@@ -30,10 +30,10 @@ switching it off, rate limits per client address on login, registration and
 every password check, security headers on API and interface, no CORS, expired
 sessions deleted at login and by `deleteExpiredSessions`.
 
-- No e-mail verification on registration or e-mail change, and no password
-  reset: all three need outgoing e-mail (provider, see section 5).
-- Registration reveals whether an e-mail address is already registered; fixing
-  it needs the verification mail.
+- E-mail verification on registration and e-mail change, password reset, and
+  anti-enumeration on registration are implemented via the `EmailSender` port
+  (Brevo adapter). They activate automatically once `EMAIL_PROVIDER=brevo`,
+  `BREVO_API_KEY`, and `EMAIL_FROM` are configured.
 - The login lock (5 failures, 15 minutes) still lets a third party lock an
   account; the rate limit only slows this down.
 - The client address for rate limits comes from `X-Forwarded-For` only when
@@ -49,12 +49,15 @@ sessions deleted at login and by `deleteExpiredSessions`.
 - The data export runs in a single `REPEATABLE READ READ ONLY` snapshot
   transaction so all exported tables are mutually consistent. Uploaded files
   are listed, not included.
-- The audit log covers the financial tables and the organization's bank
-  details, not master data such as properties, units and persons. It keeps
-  every entry forever; retention and export are not decided.
-- No penetration test and no secret scanning. CI audits dependencies:
-  production dependencies fail the build; development tools are only reported
-  (one open: picomatch in dependency-cruiser, no fix released yet).
+- The audit log covers financial tables, the organization's bank details,
+  and master data (owners, properties, buildings, units, areas, persons,
+  tenancy parties, meters, meter readings, bank accounts, payment reminders).
+  It is append-only and exportable as JSON (`/account/audit/export`). Final
+  legal retention period (e.g. 10 years under GoBD / § 147 AO) awaits confirmation.
+- No penetration test. CI runs secret scanning (gitleaks) and audits
+  dependencies: production dependencies fail the build; development tools are
+  only reported (one open: picomatch in dependency-cruiser, no fix released
+  yet).
 
 ## 3. Simplifications in what exists
 
@@ -197,7 +200,7 @@ local disk and on S3-compatible object storage.)
 | Integration | Suggested provider | Waiting for |
 | --- | --- | --- |
 | Bank data (PSD2) | finAPI or Tink | Decision and contract. File import (camt.053) exists. |
-| E-mail, outgoing and incoming | Brevo; alternatives Mailjet, Postmark | Decision, sender domain with SPF/DKIM |
+| E-mail, outgoing and incoming | Brevo (chosen; adapter implemented) | Live `BREVO_API_KEY`, sender domain (`EMAIL_FROM`) with SPF/DKIM, inbound webhook |
 | Document extraction | Mistral; alternatives Azure Document Intelligence, Mindee | Decision, data processing agreement |
 | Subscription billing | Stripe; alternatives Mollie, Paddle | Decision, plans and prices |
 

@@ -36,10 +36,16 @@ const submit = async (scope, label) => {
 };
 const loginWith = async (pw, code) => {
   await page.goto(`${base}/login`);
+  // Step 1: 2FA field must NOT be shown before password verification.
+  assert.equal(await page.getByLabel(/Code aus der Authenticator-App/).count(), 0);
   await page.getByLabel("E-Mail-Adresse").fill(email);
   await page.getByLabel("Passwort").fill(pw);
-  if (code) await page.getByLabel(/Code aus der Authenticator-App/).fill(code);
   await submit(page, "Anmelden");
+  if (code) {
+    // Step 2: Shown only when 2FA is actually enabled for this account.
+    await page.getByLabel(/Code aus der Authenticator-App/).fill(code);
+    await submit(page, "Bestätigen");
+  }
 };
 
 try {
@@ -71,11 +77,11 @@ try {
   await page.getByRole("button", { name: "Ich habe die Codes notiert" }).click();
   await page.getByText("Ihre Wiederherstellungscodes").waitFor({ state: "detached" });
 
-  // Login needs the second factor; a recovery code works once.
+  // Login needs the second factor (step 2); a recovery code works once.
   await page.getByRole("button", { name: "Abmelden" }).click();
   await page.waitForURL(`${base}/login`);
   await loginWith(password);
-  await page.getByText("Bitte geben Sie den Code aus Ihrer Authenticator-App ein.").waitFor();
+  await page.getByLabel(/Code aus der Authenticator-App/).waitFor();
   await loginWith(password, codes[0]);
   await page.waitForURL(`${base}/`);
 

@@ -30,6 +30,11 @@ export default async function AuditPage({ searchParams }: { searchParams: Promis
       </p>
       <h1>{t("audit.title")}</h1>
       <p className="muted">{t("audit.hint")}</p>
+      <p>
+        <a className="button" href="/account/audit/export">
+          {t("audit.export")}
+        </a>
+      </p>
       <section className="card">
         {entries.length === 0 ? (
           <p className="muted">{t("audit.empty")}</p>

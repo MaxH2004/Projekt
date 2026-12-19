@@ -35,6 +35,7 @@ const STATUS: Record<ErrorCode, number> = {
   oauth_account_exists: 409,
   oauth_already_linked: 409,
   oauth_cannot_unlink_last: 409,
+  email_token_invalid: 400,
 };
 
 /** An error the client can act on. The body is `{ code, fields? }`, never a sentence. */

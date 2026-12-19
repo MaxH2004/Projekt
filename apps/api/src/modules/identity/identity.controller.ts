@@ -1,16 +1,20 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Post, Req, Res, UseGuards } from "@nestjs/common";
 import {
   emailChangeSchema,
+  emailTokenSchema,
   localeChangeSchema,
   loginRequestSchema,
   oauthCallbackRequestSchema,
   oauthProviderSchema,
   oauthStartRequestSchema,
   passwordChangeSchema,
+  passwordResetConfirmSchema,
+  passwordResetRequestSchema,
   registerRequestSchema,
   secondFactorConfirmSchema,
   totpEnableRequestSchema,
   totpSetupRequestSchema,
+  type EmailActionResponse,
   type MeResponse,
   type OAuthCallbackResponse,
   type OAuthProvidersResponse,
@@ -34,9 +38,14 @@ export class IdentityController {
   ) {}
 
   @Post("register")
-  async register(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
+  async register(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<EmailActionResponse | void> {
     await this.limiter.hit("register", clientOf(req));
-    this.setCookie(res, await this.identity.register(parseBody(registerRequestSchema, body)));
+    const session = await this.identity.register(parseBody(registerRequestSchema, body), originOf(req));
+    if (!session) {
+      res.status(202);
+      return { verificationSent: true };
+    }
+    this.setCookie(res, session);
   }
 
   @Post("login")
@@ -56,12 +65,48 @@ export class IdentityController {
   }
 
   @Post("email")
-  @HttpCode(204)
+  @HttpCode(200)
   @UseGuards(SessionGuard)
-  async changeEmail(@Req() req: AuthenticatedRequest, @Body() body: unknown, @Res({ passthrough: true }) res: Response): Promise<void> {
+  async changeEmail(
+    @Req() req: AuthenticatedRequest,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<EmailActionResponse | void> {
     await this.limiter.hit("credentials", clientOf(req));
     const { password, email, ...factor } = parseBody(emailChangeSchema, body);
-    this.setCookie(res, await this.identity.changeEmail(req.auth!, password, email, factor));
+    const session = await this.identity.changeEmail(req.auth!, password, email, factor, originOf(req));
+    if (!session) return { pendingConfirmation: true };
+    this.setCookie(res, session);
+  }
+
+  @Post("email/verify")
+  @HttpCode(200)
+  async verifyEmail(@Req() req: Request, @Body() body: unknown): Promise<{ status: "verified" | "changed" }> {
+    await this.limiter.hit("credentials", clientOf(req));
+    return { status: await this.identity.verifyEmailToken(parseBody(emailTokenSchema, body).token) };
+  }
+
+  @Post("email/resend-verification")
+  @HttpCode(204)
+  @UseGuards(SessionGuard)
+  async resendVerification(@Req() req: AuthenticatedRequest): Promise<void> {
+    await this.limiter.hit("credentials", clientOf(req));
+    await this.identity.resendVerification(req.auth!, originOf(req));
+  }
+
+  @Post("password-reset/request")
+  @HttpCode(204)
+  async requestPasswordReset(@Req() req: Request, @Body() body: unknown): Promise<void> {
+    await this.limiter.hit("credentials", clientOf(req));
+    await this.identity.requestPasswordReset(parseBody(passwordResetRequestSchema, body).email, originOf(req));
+  }
+
+  @Post("password-reset/confirm")
+  @HttpCode(204)
+  async confirmPasswordReset(@Req() req: Request, @Body() body: unknown): Promise<void> {
+    await this.limiter.hit("credentials", clientOf(req));
+    const { token, newPassword } = parseBody(passwordResetConfirmSchema, body);
+    await this.identity.confirmPasswordReset(token, newPassword);
   }
 
   @Post("logout")
@@ -174,6 +219,13 @@ export class IdentityController {
 /** The client's address; behind a trusted proxy taken from X-Forwarded-For (see TRUST_PROXY). */
 function clientOf(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "unknown";
+}
+
+function originOf(req: Request): string | undefined {
+  const host = req.get("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host");
+  if (!host) return undefined;
+  const proto = req.get("x-forwarded-proto")?.split(",")[0]?.trim() || req.protocol || "https";
+  return `${proto}://${host}`;
 }
 
 function readCookie(header: string | undefined, name: string): string | null {

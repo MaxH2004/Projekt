@@ -13,12 +13,14 @@ export { CamtFormatError, parseCamt053, type CamtStatement } from "./banking/cam
 export { CsvFormatError, parseBankCsv, type CsvBankMapping, type CsvColumnRef } from "./banking/csv.js";
 
 export type { EmailAttachment, EmailSender, IncomingEmail, IncomingEmailParser, OutgoingEmail } from "./email/port.js";
+export { BrevoEmailSender, type BrevoEmailConfig, type BrevoEmailOptions } from "./email/brevo.js";
 export {
   createEmailSender,
   ExternalEmailSender,
   ExternalIncomingEmailParser,
   FakeEmailSender,
   type EmailProviderKind,
+  type EmailSettings,
 } from "./email/providers.js";
 
 export type { DocumentExtractor, DocumentFile, Extracted, InvoiceExtraction } from "./document-extraction/port.js";
