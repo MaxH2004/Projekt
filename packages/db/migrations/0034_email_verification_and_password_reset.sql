@@ -21,5 +21,7 @@ CREATE INDEX email_token_expires_idx ON email_token (expires_at);
 ALTER TABLE email_token ENABLE ROW LEVEL SECURITY;
 ALTER TABLE email_token FORCE ROW LEVEL SECURITY;
 CREATE POLICY identity_only ON email_token TO hv_auth USING (true) WITH CHECK (true);
+CREATE POLICY backup_read ON email_token FOR SELECT TO hv_dump USING (true);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON email_token TO hv_auth;
+GRANT SELECT ON email_token TO hv_dump;
