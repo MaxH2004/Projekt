@@ -204,3 +204,122 @@ describe("database guards", () => {
     ).rejects.toThrow(/already recorded/);
   });
 });
+
+describe("depreciation and loan repayments", () => {
+  const entryLines = (entryId: string) =>
+    api.sql<{ code: string; amount: string; property_id: string | null }>(
+      `SELECT a.code, l.amount_cents::text AS amount, l.property_id
+       FROM journal_line l JOIN account a ON a.id = l.account_id
+       WHERE l.entry_id = $1 ORDER BY a.code, l.amount_cents`,
+      [entryId],
+    );
+
+  const loanStatement = `<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt>
+  <GrpHdr><MsgId>M-LOAN</MsgId><CreDtTm>2026-05-02T08:00:00</CreDtTm></GrpHdr>
+  <Stmt><Id>S-LOAN</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id></Acct>
+    <Ntry><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-05-01</Dt></BookgDt><AcctSvcrRef>L1</AcctSvcrRef>
+      <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Mortgage Bank</Nm></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></CdtrAcct></RltdPties>
+      <RmtInf><Ustrd>Loan installment May</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
+  </Stmt>
+</BkToCstmrStmt></Document>`;
+
+  it("records, filters, isolates, and reverses building depreciation (622100)", async () => {
+    const dep = await ok(anna, "POST", "/depreciation", {
+      propertyId: p1,
+      bookingDate: "2026-12-31",
+      amountCents: 400000,
+    });
+    expect(dep).toMatchObject({ propertyId: p1, bookingDate: "2026-12-31", amountCents: 400000, reversed: false });
+    expect((await entryLines(dep.id)).map((l) => [l.code, l.amount, l.property_id])).toEqual([
+      ["218000", "-400000", null],
+      ["622100", "400000", p1],
+    ]);
+
+    expect((await ok(anna, "GET", "/depreciation?from=2026-01-01&to=2026-12-31")).map((d: { id: string }) => d.id)).toEqual([dep.id]);
+    expect(await ok(anna, "GET", "/depreciation?from=2027-01-01")).toEqual([]);
+    expect((await call(anna, "GET", "/depreciation?from=2026-02-30")).body).toEqual({ code: "validation_failed", fields: ["from"] });
+    expect(await ok(ben, "GET", "/depreciation")).toEqual([]);
+    expect((await call(ben, "POST", "/depreciation", { propertyId: p1, bookingDate: "2026-12-31", amountCents: 100 })).status).toBe(404);
+
+    expect((await call(anna, "POST", `/depreciation/${dep.id}/reverse`, { bookingDate: "2026-12-30" })).body).toEqual({
+      code: "validation_failed",
+      fields: ["bookingDate"],
+    });
+    expect((await call(anna, "POST", `/depreciation/${dep.id}/reverse`, { bookingDate: "2026-12-31" })).status).toBe(204);
+    expect((await ok(anna, "GET", "/depreciation"))[0].reversed).toBe(true);
+    expect((await call(anna, "POST", `/depreciation/${dep.id}/reverse`, { bookingDate: "2026-12-31" })).status).toBe(409);
+  });
+
+  it("splits manual loan repayments between interest (730000) and principal (350000) and includes only interest in the income statement", async () => {
+    const loan = await ok(anna, "POST", "/loan-repayments", {
+      propertyId: p1,
+      paidOn: "2026-04-01",
+      paidFrom: "bank",
+      interestCents: 30000,
+      principalCents: 70000,
+    });
+    expect(loan).toMatchObject({
+      propertyId: p1,
+      paidOn: "2026-04-01",
+      paidFrom: "bank",
+      interestCents: 30000,
+      principalCents: 70000,
+      totalCents: 100000,
+      reversed: false,
+    });
+    expect((await entryLines(loan.id)).map((l) => [l.code, l.amount, l.property_id])).toEqual([
+      ["180000", "-100000", null],
+      ["350000", "70000", p1],
+      ["730000", "30000", p1],
+    ]);
+
+    const statement = await ok(anna, "GET", "/reports/income-statement?from=2026-04-01&to=2026-04-30");
+    expect(statement.properties).toEqual([
+      {
+        propertyId: p1,
+        accounts: [{ code: "730000", type: "expense", amountCents: 30000 }],
+        incomeCents: 0,
+        expenseCents: 30000,
+        resultCents: -30000,
+      },
+    ]);
+
+    expect((await ok(anna, "GET", "/loan-repayments?from=2026-04-01&to=2026-04-30")).map((r: { id: string }) => r.id)).toEqual([loan.id]);
+    expect(await ok(anna, "GET", "/loan-repayments?from=2026-05-01")).toEqual([]);
+    expect((await call(anna, "GET", "/loan-repayments?to=2026-02-30")).body).toEqual({ code: "validation_failed", fields: ["to"] });
+    expect(await ok(ben, "GET", "/loan-repayments")).toEqual([]);
+
+    expect((await call(anna, "POST", `/loan-repayments/${loan.id}/reverse`, { bookingDate: "2026-04-02" })).status).toBe(204);
+    expect((await ok(anna, "GET", "/loan-repayments?from=2026-04-01&to=2026-04-30"))[0].reversed).toBe(true);
+    expect((await call(anna, "POST", `/loan-repayments/${loan.id}/reverse`, { bookingDate: "2026-04-02" })).status).toBe(409);
+  });
+
+  it("books a bank transaction as a split loan repayment and re-opens the transaction when reversed", async () => {
+    await ok(anna, "POST", "/bank-imports", { format: "camt053", content: loanStatement });
+    const txs = await ok(anna, "GET", "/bank-transactions?status=open");
+    const loanTx = txs.find((t: { counterpartyName: string | null }) => t.counterpartyName === "Mortgage Bank");
+    expect(loanTx).toBeDefined();
+
+    const mismatch = await call(anna, "POST", `/bank-transactions/${loanTx.id}/book-loan`, {
+      propertyId: p1,
+      interestCents: 30000,
+      principalCents: 60000,
+    });
+    expect(mismatch).toEqual({ status: 400, body: { code: "validation_failed", fields: ["interestCents", "principalCents"] } });
+
+    const booked = await ok(anna, "POST", `/bank-transactions/${loanTx.id}/book-loan`, {
+      propertyId: p1,
+      interestCents: 35000,
+      principalCents: 65000,
+    });
+    expect(booked.status).toBe("booked");
+
+    const [entry] = await ok(anna, "GET", "/loan-repayments?from=2026-05-01&to=2026-05-01");
+    expect(entry).toMatchObject({ interestCents: 35000, principalCents: 65000, paidFrom: "bank", reversed: false });
+
+    expect((await call(anna, "POST", `/loan-repayments/${entry.id}/reverse`, { bookingDate: "2026-05-02" })).status).toBe(204);
+    const afterReverse = (await ok(anna, "GET", "/bank-transactions")).find((t: { id: string }) => t.id === loanTx.id);
+    expect(afterReverse.status).toBe("open");
+  });
+});

@@ -1,12 +1,15 @@
 "use client";
 
+import type { Locale } from "@hv/contracts";
 import { useActionState } from "react";
 import type { ReceiptExtractionState } from "../app/actions/documents";
 import type { FormState } from "../lib/form";
+import { moneyInput } from "../lib/money";
 import { Form } from "./form";
 
 export interface ReceiptExtractorProps {
   documentId: string;
+  locale: Locale;
   extractAction: (previous: ReceiptExtractionState) => Promise<ReceiptExtractionState>;
   recordAction: (previous: FormState, data: FormData) => Promise<FormState>;
   accounts: readonly { value: string; label: string }[];
@@ -36,6 +39,7 @@ export interface ReceiptExtractorProps {
 
 export function ReceiptExtractor({
   documentId,
+  locale,
   extractAction,
   recordAction,
   accounts,
@@ -116,7 +120,7 @@ export function ReceiptExtractor({
                 name="amount_0"
                 inputMode="decimal"
                 required
-                defaultValue={ex.totalCents.value !== null ? (ex.totalCents.value / 100).toFixed(2).replace(".", ",") : ""}
+                defaultValue={ex.totalCents.value !== null ? moneyInput(ex.totalCents.value, locale) : ""}
               />
             </label>
             <label className="field">

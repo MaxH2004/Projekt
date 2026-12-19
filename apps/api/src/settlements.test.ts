@@ -473,4 +473,88 @@ describe("audit regression guards", () => {
     expect(bad.status).toBe(422);
     expect(bad.body).toMatchObject({ code: "settlement_key_missing" });
   });
+
+  it("finalizes and corrects a combined BetrKV, HeizkostenV (degree days), and non-residential § 8 CO2KostAufG settlement", async () => {
+    const p6 = (await ok(anna, "POST", "/properties", { name: "Combined Lane 6" })).id;
+    const b6 = (await ok(anna, "POST", `/properties/${p6}/buildings`, { street: "Combined Lane 6", postalCode: "12345", city: "Sampletown" })).id;
+    const u1 = (await ok(anna, "POST", `/buildings/${b6}/units`, { label: "Unit 1", area: { areaCentiSqm: 6000, validFrom: "2020-01-01" } })).id;
+    const u2 = (await ok(anna, "POST", `/buildings/${b6}/units`, { label: "Unit 2", area: { areaCentiSqm: 4000, validFrom: "2020-01-01" } })).id;
+    const pers = (await ok(anna, "POST", "/persons", { kind: "natural", familyName: "Combined" })).id;
+    const tenU1 = await ok(anna, "POST", "/tenancies", {
+      unitId: u1,
+      startDate: "2026-01-01",
+      personIds: [pers],
+      baseRentCents: 50000,
+      operatingCostAdvanceCents: 10000,
+      heatingCostAdvanceCents: 8000,
+    });
+    await ok(anna, "POST", "/charges/generate", { month: "2026-01" });
+    await ok(anna, "POST", "/payments", { tenancyId: tenU1.id, receivedOn: "2026-01-05", amountCents: 68000 });
+
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-03-01",
+      paidFrom: "bank",
+      lines: [{ accountCode: "640000", propertyId: p6, amountCents: 10000, operatingCostCategory: "insurance" }],
+    });
+    await ok(anna, "POST", "/expenses", {
+      paidOn: "2026-06-01",
+      paidFrom: "bank",
+      lines: [{ accountCode: "632000", propertyId: p6, amountCents: 50000, operatingCostCategory: "heating" }],
+    });
+
+    const combined = await ok(anna, "POST", "/settlements", {
+      propertyId: p6,
+      ...period,
+      keys: { insurance: { key: "area" } },
+      heating: {
+        heatingConsumptionSharePercent: 70,
+        heatingBaseProration: "degree_days",
+        heatingConsumptionByUnit: { [u1]: 700, [u2]: 300 },
+        co2: { co2CostCents: 10000, totalCo2Grams: 3000000, buildingType: "non_residential" },
+      },
+      dueDate: "2027-02-28",
+    });
+
+    expect(combined.result.heating).toMatchObject({
+      heatingTotalCents: 45000,
+      hotWaterTotalCents: 0,
+      heatingConsumptionSharePercent: 70,
+      co2: {
+        tier: 0,
+        landlordPercent: 50,
+        tenantPercent: 50,
+        landlordShareCents: 5000,
+        tenantShareCents: 5000,
+      },
+    });
+    const totalAllocated =
+      combined.result.statements.reduce((s: number, st: { totalCents: number }) => s + st.totalCents, 0) + combined.result.landlordCents;
+    expect(totalAllocated).toBe(60000);
+    expect(await ok(anna, "GET", `/settlements/${combined.id}`)).toEqual(combined);
+
+    // Correct the combined settlement with changed heating consumption split (600/400 instead of 700/300).
+    const corrected = await ok(anna, "POST", `/settlements/${combined.id}/correct`, {
+      propertyId: p6,
+      ...period,
+      keys: { insurance: { key: "area" } },
+      heating: {
+        heatingConsumptionSharePercent: 70,
+        heatingBaseProration: "degree_days",
+        heatingConsumptionByUnit: { [u1]: 600, [u2]: 400 },
+        co2: { co2CostCents: 10000, totalCo2Grams: 3000000, buildingType: "non_residential" },
+      },
+      dueDate: "2027-03-15",
+    });
+    expect(corrected.correctsSettlementId).toBe(combined.id);
+    expect((await ok(anna, "GET", `/settlements/${combined.id}`)).superseded).toBe(true);
+    // Heating consumption pool is 70% of 45000 = 31500; shifting u1 from 70% to 60% reduces u1's balance by 3150 cents.
+    expect(corrected.result.correction.lines).toEqual([
+      {
+        tenancyId: tenU1.id,
+        previousBalanceCents: combined.result.statements[0].balanceCents,
+        correctedBalanceCents: corrected.result.statements[0].balanceCents,
+        deltaBalanceCents: -3150,
+      },
+    ]);
+  });
 });

@@ -77,47 +77,39 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
     doc.paragraph(tr.t("statement.partYear", { days: data.days, periodDays: data.periodDays }));
   }
 
-  doc.table(
-    [
-      { header: tr.t("statement.column.category"), widthRatio: 0.30, align: "left" },
-      { header: tr.t("statement.column.total"), widthRatio: 0.17, align: "right" },
-      { header: tr.t("statement.column.key"), widthRatio: 0.36, align: "left" },
-      { header: tr.t("statement.column.share"), widthRatio: 0.17, align: "right" },
-    ],
-    data.lines.map((line) => [tr.t(`category.${line.category}`), tr.money(line.totalCostCents), keyText(line), tr.money(line.shareCents)]),
-    [
-      { label: tr.t("statement.sum"), value: tr.money(data.totalCents), bold: false },
-      { label: tr.t("statement.advances"), value: tr.money(-data.advancesPaidCents), bold: false },
-      {
-        label: tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit"),
-        value: tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents),
-        bold: !data.correction,
-      },
-      ...(data.correction
-        ? [
-            { label: tr.t("statement.correction.previous"), value: tr.money(data.correction.previousBalanceCents), bold: false },
-            {
-              label: tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit"),
-              value: tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents),
-              bold: true,
-            },
-          ]
-        : []),
-    ],
-  );
+  const summaryFooter = [
+    { label: tr.t("statement.sum"), value: tr.money(data.totalCents), bold: false },
+    { label: tr.t("statement.advances"), value: tr.money(-data.advancesPaidCents), bold: false },
+    {
+      label: tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit"),
+      value: tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents),
+      bold: !data.correction,
+    },
+    ...(data.correction
+      ? [
+          { label: tr.t("statement.correction.previous"), value: tr.money(data.correction.previousBalanceCents), bold: false },
+          {
+            label: tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit"),
+            value: tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents),
+            bold: true,
+          },
+        ]
+      : []),
+  ];
 
-  const effectiveBalance = data.correction ? data.correction.deltaBalanceCents : data.balanceCents;
-  const balanceText =
-    effectiveBalance > 0n
-      ? data.iban
-        ? tr.t("statement.payIban", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
-        : tr.t("statement.pay", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate) })
-      : effectiveBalance < 0n
-        ? tr.t("statement.refund", { amount: tr.money(-effectiveBalance) })
-        : tr.t(data.correction ? "statement.correction.even" : "statement.even");
-  doc.paragraph(balanceText, { bold: true });
+  const operatingColumns = [
+    { header: tr.t("statement.column.category"), widthRatio: 0.30, align: "left" as const },
+    { header: tr.t("statement.column.total"), widthRatio: 0.17, align: "right" as const },
+    { header: tr.t("statement.column.key"), widthRatio: 0.36, align: "left" as const },
+    { header: tr.t("statement.column.share"), widthRatio: 0.17, align: "right" as const },
+  ];
+  const operatingRows = data.lines.map((line) => [tr.t(`category.${line.category}`), tr.money(line.totalCostCents), keyText(line), tr.money(line.shareCents)]);
 
   if (data.heating) {
+    if (operatingRows.length > 0) {
+      doc.table(operatingColumns, operatingRows);
+    }
+
     const h = data.heating;
     const hRows: string[][] = [];
     if (h.heatingBaseCents > 0n) {
@@ -148,18 +140,48 @@ export function operatingCostStatementPdf(tr: Translator, data: OperatingCostSta
       );
       if (h.co2) {
         doc.paragraph(
-          tr.t("statement.heatingSection.co2", {
-            tier: h.co2.tier,
-            emission: tr.decimal(h.co2.emissionTenthKgPerSqm / 10, 1),
-            landlordPercent: h.co2.landlordPercent,
-            landlordAmount: tr.money(h.co2.landlordShareCents),
-            tenantPercent: h.co2.tenantPercent,
-            tenantAmount: tr.money(h.co2.tenantShareCents),
-          }),
+          h.co2.tier === 0
+            ? tr.t("statement.heatingSection.co2NonResidential", {
+                landlordPercent: h.co2.landlordPercent,
+                landlordAmount: tr.money(h.co2.landlordShareCents),
+                tenantPercent: h.co2.tenantPercent,
+                tenantAmount: tr.money(h.co2.tenantShareCents),
+              })
+            : tr.t("statement.heatingSection.co2", {
+                tier: h.co2.tier,
+                emission: tr.decimal(h.co2.emissionTenthKgPerSqm / 10, 1),
+                landlordPercent: h.co2.landlordPercent,
+                landlordAmount: tr.money(h.co2.landlordShareCents),
+                tenantPercent: h.co2.tenantPercent,
+                tenantAmount: tr.money(h.co2.tenantShareCents),
+              }),
         );
       }
     }
+
+    doc.heading(tr.t("statement.summaryTitle"), 2);
+    doc.table(
+      [
+        { header: tr.t("statement.column.category"), widthRatio: 0.78, align: "left" },
+        { header: tr.t("statement.column.share"), widthRatio: 0.22, align: "right" },
+      ],
+      [],
+      summaryFooter,
+    );
+  } else {
+    doc.table(operatingColumns, operatingRows, summaryFooter);
   }
+
+  const effectiveBalance = data.correction ? data.correction.deltaBalanceCents : data.balanceCents;
+  const balanceText =
+    effectiveBalance > 0n
+      ? data.iban
+        ? tr.t("statement.payIban", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate), iban: formatIban(data.iban) })
+        : tr.t("statement.pay", { amount: tr.money(effectiveBalance), date: tr.date(data.dueDate) })
+      : effectiveBalance < 0n
+        ? tr.t("statement.refund", { amount: tr.money(-effectiveBalance) })
+        : tr.t(data.correction ? "statement.correction.even" : "statement.even");
+  doc.paragraph(balanceText, { bold: true });
 
   const s35Rows: string[][] = [];
   if (data.section35a && data.section35a.householdCents > 0n) {

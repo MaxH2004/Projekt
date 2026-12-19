@@ -258,10 +258,10 @@ const OPERATIONS: readonly OperationSpec[] = [
   { method: "get", path: "/expenses", tag: "finance", summary: "List expenses", params: [queryStr("propertyId"), queryStr("from"), queryStr("to")], responses: { "200": "Expenses" } },
   { method: "post", path: "/expenses", tag: "finance", summary: "Record an expense split over lines", bodySchema: "ExpenseInput", responses: { "201": "Recorded expense" } },
   { method: "post", path: "/expenses/{id}/reverse", tag: "finance", summary: "Reverse an expense", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "200": "Reversed expense" } },
-  { method: "get", path: "/depreciation", tag: "finance", summary: "List building depreciation (AfA, 622100) entries", responses: { "200": "Depreciation entries" } },
+  { method: "get", path: "/depreciation", tag: "finance", summary: "List building depreciation (AfA, 622100) entries", params: [queryStr("from"), queryStr("to")], responses: { "200": "Depreciation entries" } },
   { method: "post", path: "/depreciation", tag: "finance", summary: "Record non-cash building depreciation (AfA, 622100)", bodySchema: "DepreciationInput", responses: { "201": "Recorded depreciation entry" } },
   { method: "post", path: "/depreciation/{id}/reverse", tag: "finance", summary: "Reverse a depreciation entry", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "204": "Reversed" } },
-  { method: "get", path: "/loan-repayments", tag: "finance", summary: "List loan repayment entries split into interest and principal", responses: { "200": "Loan repayment entries" } },
+  { method: "get", path: "/loan-repayments", tag: "finance", summary: "List loan repayment entries split into interest and principal", params: [queryStr("from"), queryStr("to")], responses: { "200": "Loan repayment entries" } },
   { method: "post", path: "/loan-repayments", tag: "finance", summary: "Record a loan repayment split into deductible interest (730000) and principal (350000)", bodySchema: "LoanRepaymentInput", responses: { "201": "Recorded loan repayment" } },
   { method: "post", path: "/loan-repayments/{id}/reverse", tag: "finance", summary: "Reverse a loan repayment entry", params: [uuidParam()], bodySchema: "ExpenseReverseInput", responses: { "204": "Reversed" } },
   { method: "get", path: "/reports/income-statement", tag: "finance", summary: "Cash-basis income and expenses per property", params: [queryStr("from", true), queryStr("to", true)], responses: { "200": "Income statement" } },
@@ -419,9 +419,9 @@ export function buildOpenApiDocument(): OpenApiDocument {
   return {
     openapi: "3.1.0",
     info: {
-      title: "Flataro API",
+      title: "UnitWerk API",
       version: "1.0.0",
-      description: "Internal REST API for Flataro rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
+      description: "Internal REST API for UnitWerk rental property management. Errors are returned as machine-readable codes from @hv/contracts.",
     },
     components: {
       securitySchemes: {

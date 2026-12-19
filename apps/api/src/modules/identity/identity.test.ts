@@ -14,11 +14,22 @@ const register = (body: object) => api.request("POST", "/auth/register", { body 
 const login = (body: object) => api.request("POST", "/auth/login", { body });
 const code = async (res: Response) => ((await res.json()) as { code: string }).code;
 
+const savedOAuthId = process.env.OAUTH_GOOGLE_CLIENT_ID;
+const savedOAuthSecret = process.env.OAUTH_GOOGLE_CLIENT_SECRET;
+
 beforeAll(async () => {
+  process.env.OAUTH_GOOGLE_CLIENT_ID = "test-google-client-id";
+  process.env.OAUTH_GOOGLE_CLIENT_SECRET = "test-google-client-secret";
   api = await createTestApp();
 });
 
-afterAll(() => api.close());
+afterAll(async () => {
+  if (savedOAuthId === undefined) delete process.env.OAUTH_GOOGLE_CLIENT_ID;
+  else process.env.OAUTH_GOOGLE_CLIENT_ID = savedOAuthId;
+  if (savedOAuthSecret === undefined) delete process.env.OAUTH_GOOGLE_CLIENT_SECRET;
+  else process.env.OAUTH_GOOGLE_CLIENT_SECRET = savedOAuthSecret;
+  await api.close();
+});
 
 describe("registration", () => {
   let cookie: string;
@@ -303,5 +314,151 @@ describe("protection", () => {
     await api.sql("UPDATE session SET expires_at = now() - interval '1 second' WHERE user_id = (SELECT id FROM app_user WHERE email = 'anna@example.com')");
     expect(await api.app.get(IdentityService).deleteExpiredSessions()).toBeGreaterThan(0);
     expect(await api.sql("SELECT 1 FROM session WHERE expires_at <= now()")).toHaveLength(0);
+  });
+});
+
+describe("oauth quick login", () => {
+  const redirectUri = "https://app.unitwerk.example/auth/oauth/google/callback";
+  const startAndState = async (options?: { cookie?: string; link?: boolean }) => {
+    const res = await api.request("POST", "/auth/oauth/google/start", {
+      cookie: options?.cookie,
+      body: { redirectUri, locale: "fr", ...(options?.link ? { link: true } : {}) },
+    });
+    expect(res.status).toBe(200);
+    const { authorizationUrl } = (await res.json()) as { authorizationUrl: string };
+    const state = new URL(authorizationUrl).searchParams.get("state");
+    expect(state).toBeTruthy();
+    return state!;
+  };
+
+  it("lists configured providers and validates redirect URIs", async () => {
+    const providers = await (await api.request("GET", "/auth/oauth/providers")).json();
+    expect(providers).toEqual({ providers: ["google"] });
+
+    for (const badUri of [
+      "https://app.unitwerk.example/evil",
+      "https://app.unitwerk.example/auth/oauth/google/callback?x=1",
+      "ftp://app.unitwerk.example/auth/oauth/google/callback",
+    ]) {
+      const res = await api.request("POST", "/auth/oauth/google/start", { body: { redirectUri: badUri } });
+      expect([res.status, await res.json()], badUri).toEqual([400, { code: "validation_failed", fields: ["redirectUri"] }]);
+    }
+
+    const unauthLink = await api.request("POST", "/auth/oauth/google/start", { body: { redirectUri, link: true } });
+    expect([unauthLink.status, await code(unauthLink)]).toEqual([401, "unauthenticated"]);
+  });
+
+  it("registers a passwordless OAuth user, blocks state replay, unverified email, pre-account takeover, and unlinking the last method", async () => {
+    const identity = api.app.get(IdentityService);
+    const originalExchange = identity.oauthExchange;
+    try {
+      const state = await startAndState();
+      identity.oauthExchange = async () => ({
+        subject: "google-sub-new",
+        email: "new.oauth@example.com",
+        emailVerified: true,
+        name: "OAuth Portfolio",
+      });
+      const created = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "auth-code-1", state } });
+      expect(created.status).toBe(200);
+      expect(await created.json()).toEqual({ linked: false });
+      const oauthCookie = sessionCookie(created);
+
+      const me = await (await api.request("GET", "/auth/me", { cookie: oauthCookie })).json();
+      expect(me).toMatchObject({
+        email: "new.oauth@example.com",
+        locale: "fr",
+        organizationName: "OAuth Portfolio",
+        hasPassword: false,
+      });
+      expect(me.oauthProviders).toEqual([expect.objectContaining({ provider: "google", email: "new.oauth@example.com" })]);
+      expect(await api.sql("SELECT 1 FROM account WHERE tenant_id = $1", [me.organizationId])).toHaveLength(38);
+
+      // Replaying the consumed state fails.
+      const replay = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "auth-code-2", state } });
+      expect([replay.status, await code(replay)]).toEqual([400, "oauth_state_invalid"]);
+
+      // Unverified email is refused.
+      const unverifiedState = await startAndState();
+      identity.oauthExchange = async () => ({
+        subject: "google-sub-unverified",
+        email: "unverified@example.com",
+        emailVerified: false,
+      });
+      const unverified = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "auth-code-3", state: unverifiedState } });
+      expect([unverified.status, await code(unverified)]).toEqual([400, "oauth_email_unverified"]);
+
+      // Cannot unlink the last sign-in method when there is no local password.
+      const unlinkLast = await api.request("DELETE", "/auth/oauth/google", { cookie: oauthCookie });
+      expect([unlinkLast.status, await code(unlinkLast)]).toEqual([409, "oauth_cannot_unlink_last"]);
+
+      // Pre-account takeover guard: matching an existing password account does not auto-link.
+      const takeoverState = await startAndState();
+      identity.oauthExchange = async () => ({
+        subject: "google-sub-anna",
+        email: "anna@example.com",
+        emailVerified: true,
+      });
+      const takeover = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "auth-code-4", state: takeoverState } });
+      expect([takeover.status, await code(takeover)]).toEqual([409, "oauth_account_exists"]);
+    } finally {
+      identity.oauthExchange = originalExchange;
+    }
+  });
+
+  it("links to an authenticated account, blocks duplicate links, enforces TOTP and lockout on OAuth login, and unlinks when a password exists", async () => {
+    const identity = api.app.get(IdentityService);
+    const originalExchange = identity.oauthExchange;
+    try {
+      const olgaCookie = sessionCookie(await register({ email: "olga@example.com", password, organizationName: "Olga" }));
+      const benCookie = sessionCookie(await login({ email: "ben@example.com", password }));
+
+      identity.oauthExchange = async () => ({
+        subject: "google-sub-olga",
+        email: "olga.google@example.com",
+        emailVerified: true,
+      });
+
+      const linkState = await startAndState({ cookie: olgaCookie, link: true });
+      const linked = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "link-code", state: linkState } });
+      expect([linked.status, await linked.json()]).toEqual([200, { linked: true }]);
+
+      // Another user cannot link the same provider subject.
+      const dupState = await startAndState({ cookie: benCookie, link: true });
+      const dup = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "dup-code", state: dupState } });
+      expect([dup.status, await code(dup)]).toEqual([409, "oauth_already_linked"]);
+
+      // OAuth login works while 2FA is disabled.
+      const loginState1 = await startAndState();
+      const login1 = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "login-1", state: loginState1 } });
+      expect([login1.status, await login1.json()]).toEqual([200, { linked: false }]);
+      const olgaOAuthCookie = sessionCookie(login1);
+
+      // Enable TOTP 2FA on Olga -> OAuth login must be rejected with totp_required.
+      const setup = await (await api.request("POST", "/auth/totp/setup", { cookie: olgaOAuthCookie, body: { password } })).json();
+      const enable = await api.request("POST", "/auth/totp/enable", {
+        cookie: olgaOAuthCookie,
+        body: { code: totpCode(setup.secret, timeStep(Date.now())) },
+      });
+      expect(enable.status).toBe(200);
+
+      const loginState2 = await startAndState();
+      const blocked2fa = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "login-2", state: loginState2 } });
+      expect([blocked2fa.status, await code(blocked2fa)]).toEqual([401, "totp_required"]);
+
+      // Locked account must also be rejected on OAuth login.
+      await api.sql("UPDATE app_user SET locked_until = now() + interval '15 minutes' WHERE email = 'olga@example.com'");
+      const loginState3 = await startAndState();
+      const locked = await api.request("POST", "/auth/oauth/google/callback", { body: { code: "login-3", state: loginState3 } });
+      expect([locked.status, await code(locked)]).toEqual([429, "account_locked"]);
+      await api.sql("UPDATE app_user SET locked_until = NULL WHERE email = 'olga@example.com'");
+
+      // Unlinking succeeds because Olga has a local password.
+      expect((await api.request("DELETE", "/auth/oauth/google", { cookie: olgaOAuthCookie })).status).toBe(204);
+      const afterUnlink = await (await api.request("GET", "/auth/me", { cookie: olgaOAuthCookie })).json();
+      expect(afterUnlink.oauthProviders).toEqual([]);
+    } finally {
+      identity.oauthExchange = originalExchange;
+    }
   });
 });

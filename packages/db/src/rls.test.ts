@@ -172,6 +172,32 @@ describe("tenant isolation", () => {
       withTenant(pool, tenantA, (c) => c.query("INSERT INTO organization (name) VALUES ('new')")),
     ).rejects.toThrow(/permission denied/);
   });
+
+  it("runs readOnlySnapshot inside a repeatable-read read-only transaction isolated to one tenant", async () => {
+    const result = await withTenant(
+      pool,
+      tenantA,
+      async (c) => {
+        const isolation = (await c.query<{ transaction_isolation: string }>("SHOW transaction_isolation")).rows[0]!.transaction_isolation;
+        const readOnly = (await c.query<{ transaction_read_only: string }>("SHOW transaction_read_only")).rows[0]!.transaction_read_only;
+        const names = (await c.query<{ name: string }>("SELECT name FROM property")).rows.map((r) => r.name);
+        return { isolation, readOnly, names };
+      },
+      undefined,
+      { readOnlySnapshot: true },
+    );
+    expect(result).toEqual({ isolation: "repeatable read", readOnly: "on", names: ["Property A"] });
+
+    await expect(
+      withTenant(
+        pool,
+        tenantA,
+        (c) => c.query("INSERT INTO property (tenant_id, name) VALUES ($1, 'Blocked')", [tenantA]),
+        undefined,
+        { readOnlySnapshot: true },
+      ),
+    ).rejects.toThrow(/read-only transaction/);
+  });
 });
 
 describe("time-versioned area", () => {

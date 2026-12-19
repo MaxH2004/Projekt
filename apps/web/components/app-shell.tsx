@@ -170,7 +170,7 @@ export async function AppShell({ me, children }: { me: MeResponse; children: Rea
         </div>
       </header>
 
-      <MobileSidebarBackdrop />
+      <MobileSidebarBackdrop label={t("shell.closeMenu")} />
 
       <div className="app-shell">
         <aside className="app-sidebar">

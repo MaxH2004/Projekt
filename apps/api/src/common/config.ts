@@ -32,6 +32,8 @@ export interface AppConfig {
   readonly cookieSecure: boolean;
   /** Name shown in authenticator apps. */
   readonly totpIssuer: string;
+  /** Optional public origin (e.g. https://app.example.com) allowed for OAuth redirect URIs. */
+  readonly publicOrigin?: string;
   /** Where uploaded files go: none, local (FILE_STORAGE_DIR), fake (tests), s3 (S3_* settings). */
   readonly fileStorage: FileStorageSettings;
   /** Receipt/invoice OCR provider: none, fake (tests/dev), external. */
@@ -73,7 +75,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: required("DATABASE_URL"),
     authSecretKey: required("AUTH_SECRET_KEY"),
     cookieSecure: env.COOKIE_SECURE !== "false",
-    totpIssuer: env.TOTP_ISSUER ?? "Flataro",
+    totpIssuer: env.TOTP_ISSUER ?? "UnitWerk",
+    publicOrigin: env.PUBLIC_ORIGIN?.trim().replace(/\/$/, "") || undefined,
     fileStorage: {
       kind: env.FILE_STORAGE ?? "none",
       directory: env.FILE_STORAGE_DIR,

@@ -154,12 +154,12 @@ export function MobileMenuToggle({ label }: { label: string }) {
   );
 }
 
-export function MobileSidebarBackdrop() {
+export function MobileSidebarBackdrop({ label }: { label: string }) {
   return (
     <button
       type="button"
       className="sidebar-backdrop"
-      aria-label="Close menu"
+      aria-label={label}
       onClick={() => document.body.classList.remove("sidebar-open")}
     />
   );

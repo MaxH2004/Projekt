@@ -17,7 +17,14 @@ import type pg from "pg";
 import { ApiError } from "../../common/api-error.js";
 import { APP_CONFIG, type AppConfig } from "../../common/config.js";
 import { PG_POOL } from "../../common/tokens.js";
-import { buildAuthorizationUrl, configuredOAuthProviders, exchangeOAuthCode, generatePkce, type OAuthExchangeFn } from "./oauth.js";
+import {
+  buildAuthorizationUrl,
+  configuredOAuthProviders,
+  exchangeOAuthCode,
+  generatePkce,
+  validateOAuthRedirectUri,
+  type OAuthExchangeFn,
+} from "./oauth.js";
 import { DUMMY_HASH, hashPassword, verifyPassword } from "./password.js";
 import { SecretBox } from "./secret-box.js";
 import { base32Encode, generateTotpSecret, otpauthUri, verifyTotp } from "./totp.js";
@@ -213,6 +220,7 @@ export class IdentityService {
 
   /** Starts an OAuth 2.0 / OIDC login, registration, or account-linking flow with PKCE and state/nonce. */
   async startOAuth(provider: OAuthProvider, input: OAuthStartRequest, linkUserId?: string): Promise<OAuthStartResponse> {
+    validateOAuthRedirectUri(provider, input.redirectUri, this.config.publicOrigin);
     const state = randomBytes(32).toString("base64url");
     const nonce = randomBytes(32).toString("base64url");
     const pkce = generatePkce();
@@ -299,13 +307,14 @@ export class IdentityService {
 
       if (existingIdentity) {
         const user = (
-          await c.query<{ id: string; locked: boolean }>(
-            "SELECT id, coalesce(locked_until > now(), false) AS locked FROM app_user WHERE id = $1 FOR UPDATE",
+          await c.query<{ id: string; locked: boolean; totp_enabled: boolean }>(
+            "SELECT id, coalesce(locked_until > now(), false) AS locked, totp_enabled_at IS NOT NULL AS totp_enabled FROM app_user WHERE id = $1 FOR UPDATE",
             [existingIdentity.user_id],
           )
         ).rows[0];
         if (!user) throw new ApiError("invalid_credentials");
         if (user.locked) throw new ApiError("account_locked");
+        if (user.totp_enabled) throw new ApiError("totp_required");
         await c.query("UPDATE app_user SET failed_logins = 0, locked_until = NULL WHERE id = $1", [user.id]);
         await c.query("DELETE FROM session WHERE user_id = $1 AND expires_at <= now()", [user.id]);
         const membership = (
@@ -322,12 +331,18 @@ export class IdentityService {
       const tenantId = randomUUID();
       const orgName = (profile.name ?? profile.email.split("@")[0] ?? "Portfolio").slice(0, 200);
       await c.query("INSERT INTO organization (id, name) VALUES ($1, $2)", [tenantId, orgName]);
-      const userId = (
-        await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
-          profile.email,
-          stored.locale,
-        ])
-      ).rows[0]!.id;
+      let userId: string;
+      try {
+        userId = (
+          await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
+            profile.email,
+            stored.locale,
+          ])
+        ).rows[0]!.id;
+      } catch (err) {
+        if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("oauth_account_exists");
+        throw err;
+      }
       await c.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [userId, tenantId]);
       await c.query("INSERT INTO oauth_identity (user_id, provider, provider_subject, provider_email) VALUES ($1, $2, $3, $4)", [
         userId,

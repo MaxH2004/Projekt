@@ -12,6 +12,7 @@ import {
   changePassword,
   disableTotp,
   enableTotp,
+  linkOAuthProvider,
   regenerateRecoveryCodes,
   renameOrganization,
   saveOrganizationDetails,
@@ -175,9 +176,11 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                       <span className="muted small">{t("account.oauthLastMethod")}</span>
                     )
                   ) : (
-                    <a className="button" href={`/auth/oauth/${provider}?mode=link`}>
-                      {t("account.oauthLink")}
-                    </a>
+                    <form action={linkOAuthProvider.bind(null, provider)}>
+                      <button type="submit" className="button">
+                        {t("account.oauthLink")}
+                      </button>
+                    </form>
                   )}
                 </li>
               );

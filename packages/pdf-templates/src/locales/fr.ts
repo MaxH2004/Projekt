@@ -69,6 +69,8 @@ export const fr: Catalog = {
   "statement.heatingSection.reduction": "Droit de réduction (§ 12 HeizkostenV)",
   "statement.heatingSection.subtotal": "Sous-total chauffage et eau chaude",
   "statement.heatingSection.co2": "Répartition des coûts CO2 (CO2KostAufG) : palier {tier} ({emission} kg/m²), part bailleur {landlordPercent} % ({landlordAmount}), part locataire {tenantPercent} % ({tenantAmount}).",
+  "statement.heatingSection.co2NonResidential": "Répartition des coûts CO2 (§ 8 CO2KostAufG, bâtiment non résidentiel) : part bailleur {landlordPercent} % ({landlordAmount}), part locataire {tenantPercent} % ({tenantAmount}).",
+  "statement.summaryTitle": "Récapitulatif général",
   "statement.section35a.title": "Attestation au titre du § 35a EStG",
   "statement.section35a.intro": "Les charges décomptées comprennent les parts de main-d'œuvre suivantes :",
   "statement.section35a.household": "Services à la personne (§ 35a al. 2 EStG)",

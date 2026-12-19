@@ -69,6 +69,8 @@ export const es: Catalog = {
   "statement.heatingSection.reduction": "Derecho de reducción (§ 12 HeizkostenV)",
   "statement.heatingSection.subtotal": "Subtotal calefacción y agua caliente",
   "statement.heatingSection.co2": "Reparto de costes de CO2 (CO2KostAufG): nivel {tier} ({emission} kg/m²), parte del arrendador {landlordPercent} % ({landlordAmount}), parte del inquilino {tenantPercent} % ({tenantAmount}).",
+  "statement.heatingSection.co2NonResidential": "Reparto de costes de CO2 (§ 8 CO2KostAufG, edificio no residencial): parte del arrendador {landlordPercent} % ({landlordAmount}), parte del inquilino {tenantPercent} % ({tenantAmount}).",
+  "statement.summaryTitle": "Resumen general",
   "statement.section35a.title": "Certificado conforme al § 35a EStG",
   "statement.section35a.intro": "Los gastos liquidados incluyen las siguientes partes de mano de obra:",
   "statement.section35a.household": "Servicios domésticos (§ 35a ap. 2 EStG)",

@@ -136,14 +136,23 @@ export function operatingCostStatement(tr: Translator, data: OperatingCostStatem
 </table>
 ${
   data.heating.co2
-    ? html`<p>${tr.t("statement.heatingSection.co2", {
-        tier: data.heating.co2.tier,
-        emission: tr.decimal(data.heating.co2.emissionTenthKgPerSqm / 10, 1),
-        landlordPercent: data.heating.co2.landlordPercent,
-        landlordAmount: tr.money(data.heating.co2.landlordShareCents),
-        tenantPercent: data.heating.co2.tenantPercent,
-        tenantAmount: tr.money(data.heating.co2.tenantShareCents),
-      })}</p>`
+    ? html`<p>${
+        data.heating.co2.tier === 0
+          ? tr.t("statement.heatingSection.co2NonResidential", {
+              landlordPercent: data.heating.co2.landlordPercent,
+              landlordAmount: tr.money(data.heating.co2.landlordShareCents),
+              tenantPercent: data.heating.co2.tenantPercent,
+              tenantAmount: tr.money(data.heating.co2.tenantShareCents),
+            })
+          : tr.t("statement.heatingSection.co2", {
+              tier: data.heating.co2.tier,
+              emission: tr.decimal(data.heating.co2.emissionTenthKgPerSqm / 10, 1),
+              landlordPercent: data.heating.co2.landlordPercent,
+              landlordAmount: tr.money(data.heating.co2.landlordShareCents),
+              tenantPercent: data.heating.co2.tenantPercent,
+              tenantAmount: tr.money(data.heating.co2.tenantShareCents),
+            })
+      }</p>`
     : html``
 }`
       : html``;
@@ -163,6 +172,34 @@ ${
 <table><tbody>${section35aRows}</tbody></table>`
       : html``;
 
+  const totalsRows = html`<tr><td colspan="3">${tr.t("statement.sum")}</td><td class="amount">${tr.money(data.totalCents)}</td></tr>
+<tr><td colspan="3">${tr.t("statement.advances")}</td><td class="amount">${tr.money(-data.advancesPaidCents)}</td></tr>
+<tr><td colspan="3">${tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit")}</td><td class="amount">${tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents)}</td></tr>
+${
+  data.correction
+    ? html`<tr><td colspan="3">${tr.t("statement.correction.previous")}</td><td class="amount">${tr.money(data.correction.previousBalanceCents)}</td></tr>
+<tr><td colspan="3">${tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit")}</td><td class="amount">${tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents)}</td></tr>`
+    : html``
+}`;
+
+  const bodyTables = data.heating
+    ? html`${
+        data.lines.length > 0
+          ? html`<table>
+<thead><tr><th>${tr.t("statement.column.category")}</th><th class="amount">${tr.t("statement.column.total")}</th><th>${tr.t("statement.column.key")}</th><th class="amount">${tr.t("statement.column.share")}</th></tr></thead>
+<tbody>${rows}</tbody>
+</table>`
+          : html``
+      }
+${heatingBlock}
+<h2>${tr.t("statement.summaryTitle")}</h2>
+<table><tfoot>${totalsRows}</tfoot></table>`
+    : html`<table>
+<thead><tr><th>${tr.t("statement.column.category")}</th><th class="amount">${tr.t("statement.column.total")}</th><th>${tr.t("statement.column.key")}</th><th class="amount">${tr.t("statement.column.share")}</th></tr></thead>
+<tbody>${rows}</tbody>
+<tfoot>${totalsRows}</tfoot>
+</table>`;
+
   return letterLayout(
     tr,
     title,
@@ -174,23 +211,8 @@ ${
 <p>${tr.t("statement.salutation", { name: data.recipientName })}</p>
 <p>${tr.t("statement.intro")}</p>
 ${partYear ? html`<p>${tr.t("statement.partYear", { days: data.days, periodDays: data.periodDays })}</p>` : html``}
-<table>
-<thead><tr><th>${tr.t("statement.column.category")}</th><th class="amount">${tr.t("statement.column.total")}</th><th>${tr.t("statement.column.key")}</th><th class="amount">${tr.t("statement.column.share")}</th></tr></thead>
-<tbody>${rows}</tbody>
-<tfoot>
-<tr><td colspan="3">${tr.t("statement.sum")}</td><td class="amount">${tr.money(data.totalCents)}</td></tr>
-<tr><td colspan="3">${tr.t("statement.advances")}</td><td class="amount">${tr.money(-data.advancesPaidCents)}</td></tr>
-<tr><td colspan="3">${tr.t(data.balanceCents >= 0n ? "statement.balanceDue" : "statement.balanceCredit")}</td><td class="amount">${tr.money(data.balanceCents < 0n ? -data.balanceCents : data.balanceCents)}</td></tr>
-${
-  data.correction
-    ? html`<tr><td colspan="3">${tr.t("statement.correction.previous")}</td><td class="amount">${tr.money(data.correction.previousBalanceCents)}</td></tr>
-<tr><td colspan="3">${tr.t(data.correction.deltaBalanceCents >= 0n ? "statement.correction.deltaDue" : "statement.correction.deltaCredit")}</td><td class="amount">${tr.money(data.correction.deltaBalanceCents < 0n ? -data.correction.deltaBalanceCents : data.correction.deltaBalanceCents)}</td></tr>`
-    : html``
-}
-</tfoot>
-</table>
+${bodyTables}
 ${balance}
-${heatingBlock}
 ${section35aBlock}
 ${hasHeatingLines ? html`` : html`<p>${tr.t("statement.heating")}</p>`}
 <p>${tr.t("statement.inspection")}</p>

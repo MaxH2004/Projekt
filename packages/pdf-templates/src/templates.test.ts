@@ -284,4 +284,47 @@ describe("binary PDF 1.4 rendering", () => {
     expect(pdf3).toContain("2. Mahnung");
     expect(pdf3).toContain("10,00");
   });
+
+  it("renders heating-only statements without an empty operating table and avoids 'Stufe 0' for non-residential CO2", () => {
+    const heatingOnlyCommercial = {
+      ...statement,
+      lines: [],
+      totalCents: 125_000n,
+      advancesPaidCents: 100_000n,
+      balanceCents: 25_000n,
+      heating: {
+        heatingTotalCents: 200_000n,
+        hotWaterTotalCents: 50_000n,
+        heatingConsumptionSharePercent: 70,
+        hotWaterConsumptionSharePercent: 70,
+        heatingBaseCents: 30_000n,
+        heatingConsumptionCents: 70_000n,
+        hotWaterBaseCents: 7_500n,
+        hotWaterConsumptionCents: 17_500n,
+        reductionCents: 0n,
+        totalCents: 125_000n,
+        co2: {
+          emissionTenthKgPerSqm: 400,
+          tier: 0,
+          landlordPercent: 50,
+          tenantPercent: 50,
+          landlordShareCents: 10_000n,
+          tenantShareCents: 10_000n,
+        },
+      },
+    };
+    const htmlOut = renderTemplate("operating-cost-statement", "de", heatingOnlyCommercial);
+    expect(htmlOut).not.toContain("<tbody></tbody>");
+    expect(htmlOut).toContain("Gesamtabrechnung");
+    expect(htmlOut).toContain("CO2KostAufG, Nichtwohngebäude");
+    expect(htmlOut).toContain("§ 8 CO2KostAufG");
+    expect(htmlOut).not.toContain("Stufe 0");
+    expect(htmlOut.indexOf("Heiz- und Warmwasserkosten")).toBeLessThan(htmlOut.indexOf("Gesamtabrechnung"));
+
+    const pdfText = ascii(renderTemplatePdf("operating-cost-statement", "de", heatingOnlyCommercial));
+    expect(pdfText).toContain("%PDF-1.4");
+    expect(pdfText).toContain("Nichtwohngeb");
+    expect(pdfText).toContain("Gesamtabrechnung");
+    expect(pdfText).not.toContain("Stufe 0");
+  });
 });
