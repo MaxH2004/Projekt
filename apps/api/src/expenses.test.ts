@@ -219,7 +219,7 @@ describe("depreciation and loan repayments", () => {
   <GrpHdr><MsgId>M-LOAN</MsgId><CreDtTm>2026-05-02T08:00:00</CreDtTm></GrpHdr>
   <Stmt><Id>S-LOAN</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id></Acct>
     <Ntry><Amt Ccy="EUR">1000.00</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-05-01</Dt></BookgDt><AcctSvcrRef>L1</AcctSvcrRef>
-      <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Mortgage Bank</Nm></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></CdtrAcct></RltdPties>
+      <NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Mortgage Bank</Nm></Cdtr><CdtrAcct><Id><IBAN>DE02120300000000202051</IBAN></Id></CdtrAcct></RltdPties>
       <RmtInf><Ustrd>Loan installment May</Ustrd></RmtInf></TxDtls></NtryDtls></Ntry>
   </Stmt>
 </BkToCstmrStmt></Document>`;

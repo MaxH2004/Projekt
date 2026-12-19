@@ -257,7 +257,7 @@ export class ExpenseService {
           await c.query<{ bookingDate: string; reversed: boolean }>(
             `SELECT booking_date::text AS "bookingDate",
                     EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
-             FROM journal_entry e WHERE e.id = $1 AND e.description = $2 FOR UPDATE`,
+             FROM journal_entry e WHERE e.id = $1 AND e.description = $2`,
             [id, ENTRY_DESCRIPTION.depreciation],
           )
         ).rows[0],
@@ -364,7 +364,7 @@ export class ExpenseService {
           await c.query<{ bookingDate: string; reversed: boolean }>(
             `SELECT booking_date::text AS "bookingDate",
                     EXISTS (SELECT 1 FROM journal_entry r WHERE r.reverses_entry_id = e.id) AS reversed
-             FROM journal_entry e WHERE e.id = $1 AND e.description = $2 FOR UPDATE`,
+             FROM journal_entry e WHERE e.id = $1 AND e.description = $2`,
             [id, ENTRY_DESCRIPTION.loanRepayment],
           )
         ).rows[0],

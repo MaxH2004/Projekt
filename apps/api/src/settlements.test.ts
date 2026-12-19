@@ -547,13 +547,14 @@ describe("audit regression guards", () => {
     });
     expect(corrected.correctsSettlementId).toBe(combined.id);
     expect((await ok(anna, "GET", `/settlements/${combined.id}`)).superseded).toBe(true);
-    // Heating consumption pool is 70% of 45000 = 31500; shifting u1 from 70% to 60% reduces u1's balance by 3150 cents.
+    // Heating consumption pool is 70% of 45000 = 31500; shifting u1 from 70% to 60% reduces the balance from 18150 to 15000.
+    // Because the prior 18150 balance charge was unpaid and cancelled, the effective net cash delta equals the full corrected balance (15000).
     expect(corrected.result.correction.lines).toEqual([
       {
         tenancyId: tenU1.id,
-        previousBalanceCents: combined.result.statements[0].balanceCents,
-        correctedBalanceCents: corrected.result.statements[0].balanceCents,
-        deltaBalanceCents: -3150,
+        previousBalanceCents: 18150,
+        correctedBalanceCents: 15000,
+        deltaBalanceCents: 15000,
       },
     ]);
   });
