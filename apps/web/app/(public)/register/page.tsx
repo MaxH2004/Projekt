@@ -31,7 +31,7 @@ export default async function RegisterPage() {
           microsoft: t("oauth.continueWith", { provider: t("oauth.provider.microsoft") }),
         }}
       />
-      <Form action={register} submit={t("register.submit")}>
+      <Form action={register} submit={t("register.submit")} success={t("register.verificationSent")}>
         <Field label={t("field.organizationName")} hint={t("register.organizationHint")}>
           <input name="organizationName" required maxLength={200} />
         </Field>

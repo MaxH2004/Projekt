@@ -1,13 +1,13 @@
 "use server";
 
-import type { OAuthProvider, OAuthStartResponse, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
+import type { EmailActionResponse, OAuthProvider, OAuthStartResponse, RecoveryCodesResponse, TotpSetupResponse } from "@hv/contracts";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import QRCode from "qrcode";
 import { adoptSession, api, ApiFailure, apiRequest, readError } from "../../lib/api";
 import { fields, formAction, type FormState } from "../../lib/form";
-import { getLocale } from "../../lib/locale";
+import { getLocale, getTranslate } from "../../lib/locale";
 import { resolvePublicOrigin } from "../../lib/origin";
 
 export interface TotpSetupResult extends FormState {
@@ -110,7 +110,8 @@ export async function unlinkOAuthProvider(provider: OAuthProvider, previous: For
 }
 
 export async function changeEmail(previous: FormState, data: FormData): Promise<FormState> {
-  return formAction(previous, async () => {
+  let message: string | undefined;
+  const state = await formAction(previous, async () => {
     const f = fields(data);
     const res = await apiRequest("POST", "/auth/email", {
       password: f.rawText("password"),
@@ -121,9 +122,18 @@ export async function changeEmail(previous: FormState, data: FormData): Promise<
       const error = await readError(res);
       throw new ApiFailure(res.status, error.code, error.fields);
     }
+    if (res.status === 200) {
+      const body = (await res.json()) as EmailActionResponse;
+      if (body.pendingConfirmation) {
+        message = (await getTranslate()).t("account.emailChangePending");
+        revalidatePath("/account");
+        return;
+      }
+    }
     await adoptSession(res);
     revalidatePath("/account");
   });
+  return message ? { ...state, message } : state;
 }
 
 export async function saveOrganizationDetails(previous: FormState, data: FormData): Promise<FormState> {

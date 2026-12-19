@@ -16,10 +16,11 @@ async function failOn(res: Response): Promise<void> {
 
 export interface LoginFormState extends FormState {
   readonly requiresTotp?: boolean;
+  readonly resetToCredentials?: boolean;
 }
 
 export async function login(previous: LoginFormState, data: FormData): Promise<LoginFormState> {
-  let requiresTotp = false;
+  let errorCode: string | undefined;
   const state = await formAction(previous, async () => {
     const f = fields(data);
     // One field for both: six digits from the app (with optional spaces), or a recovery code.
@@ -29,9 +30,7 @@ export async function login(previous: LoginFormState, data: FormData): Promise<L
     const res = await apiRequest("POST", "/auth/login", { email: f.text("email"), password: f.rawText("password"), ...factor });
     if (!res.ok) {
       const error = await readError(res);
-      if (error.code === "totp_required") {
-        requiresTotp = true;
-      }
+      errorCode = error.code;
       throw new ApiFailure(res.status, error.code, error.fields);
     }
     await adoptSession(res);
@@ -42,8 +41,13 @@ export async function login(previous: LoginFormState, data: FormData): Promise<L
       (await cookies()).set(LOCALE_COOKIE, locale, { path: "/", maxAge: 60 * 60 * 24 * 365, sameSite: "lax", secure: config.cookieSecure });
     }
   });
-  if (requiresTotp) return { requiresTotp: true };
-  if (state.error) return { ...state, requiresTotp: previous.requiresTotp };
+  if (errorCode === "totp_required") return { requiresTotp: true };
+  if (state.error) {
+    return {
+      ...state,
+      resetToCredentials: errorCode === "account_locked" || errorCode === "invalid_credentials",
+    };
+  }
   redirect("/");
 }
 

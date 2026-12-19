@@ -9,6 +9,7 @@ const MAX_PAGES = 100;
 export async function GET(): Promise<Response> {
   const entries: AuditEntry[] = [];
   let before: number | undefined;
+  let truncated = false;
 
   for (let page = 0; page < MAX_PAGES; page++) {
     const query = before !== undefined ? `&before=${before}` : "";
@@ -19,6 +20,7 @@ export async function GET(): Promise<Response> {
     const batch = (await res.json()) as AuditEntry[];
     entries.push(...batch);
     if (batch.length < PAGE_SIZE) break;
+    if (page === MAX_PAGES - 1) truncated = true;
     before = batch[batch.length - 1]!.id;
   }
 
@@ -28,6 +30,7 @@ export async function GET(): Promise<Response> {
       exportedAt: new Date().toISOString(),
       retentionNote: "Append-only audit log; retain financial records for 10 years (GoBD / § 147 AO).",
       count: entries.length,
+      truncated,
       entries,
     },
     null,

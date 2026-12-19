@@ -73,4 +73,15 @@ describe("audit log", () => {
     // Not even the owner may change it.
     await expect(api.sql("DELETE FROM audit_log WHERE id = $1", [row!.id])).rejects.toThrow(/append-only/);
   });
+
+  it("records master data changes for properties, buildings, units, and persons", async () => {
+    const property = (await call(ben, "POST", "/properties", { name: "Master A" })).body as { id: string };
+    const building = (await call(ben, "POST", `/properties/${property.id}/buildings`, { street: "Testweg 1", postalCode: "12345", city: "Berlin" })).body as { id: string };
+    await call(ben, "POST", `/buildings/${building.id}/units`, { label: "WE 1", usage: "apartment" });
+    await call(ben, "POST", "/persons", { kind: "natural", firstName: "Max", lastName: "Muster" });
+
+    const benLog = (await call(ben, "GET", "/organization/audit-log?limit=50")).body as { table: string; action: string }[];
+    const pairs = benLog.filter((e) => e.table !== "account").map((e) => `${e.table}:${e.action}`).sort();
+    expect(pairs).toEqual(["building:insert", "person:insert", "property:insert", "unit:insert"]);
+  });
 });

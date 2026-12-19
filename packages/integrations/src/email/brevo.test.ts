@@ -33,6 +33,7 @@ describe("BrevoEmailSender", () => {
       "api-key": "xkeysib-test",
       "content-type": "application/json",
     });
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(String(init?.body))).toEqual({
       sender: { email: "noreply@flataro.com", name: "UnitWerk" },
       to: [{ email: "user@example.com" }],

@@ -367,6 +367,7 @@ describe("oauth quick login", () => {
       const me = await (await api.request("GET", "/auth/me", { cookie: oauthCookie })).json();
       expect(me).toMatchObject({
         email: "new.oauth@example.com",
+        emailVerified: true,
         locale: "fr",
         organizationName: "OAuth Portfolio",
         hasPassword: false,

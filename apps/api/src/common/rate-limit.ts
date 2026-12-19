@@ -32,6 +32,8 @@ export interface Limit {
 export const DEFAULT_LIMITS = {
   /** Login and every check of a password or code. */
   credentials: { max: 20, windowMs: 60_000 },
+  /** Outgoing auth e-mails (verification resend, password reset). */
+  email: { max: 5, windowMs: 15 * 60_000 },
   register: { max: 10, windowMs: 60 * 60_000 },
 } satisfies Record<string, Limit>;
 export type Bucket = keyof typeof DEFAULT_LIMITS;

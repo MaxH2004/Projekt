@@ -48,7 +48,11 @@ export async function createTestApp(): Promise<TestApp> {
   configureHttp(app);
   // Tests log in far more often than people do; rate-limit tests set their own limits.
   const limiter = app.get(RateLimiter);
-  limiter.limits = { credentials: { max: 1_000_000, windowMs: 60_000 }, register: { max: 1_000_000, windowMs: 60_000 } };
+  limiter.limits = {
+    credentials: { max: 1_000_000, windowMs: 60_000 },
+    email: { max: 1_000_000, windowMs: 60_000 },
+    register: { max: 1_000_000, windowMs: 60_000 },
+  };
   await app.listen(0, "127.0.0.1");
   const base = await app.getUrl();
 

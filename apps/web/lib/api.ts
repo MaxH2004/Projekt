@@ -2,6 +2,7 @@ import type { ErrorCode, ErrorResponse } from "@hv/contracts";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { config } from "./config";
+import { resolvePublicOrigin } from "./origin";
 
 /** Cookie of the interface that carries the API session token. */
 export const SESSION_COOKIE = "session";
@@ -23,7 +24,17 @@ export async function apiRequest(method: string, path: string, body?: unknown): 
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   // The client's address as the reverse proxy reported it, so the API can
   // rate-limit per client and not per web server (see TRUST_PROXY there).
-  const forwardedFor = (await headers()).get("x-forwarded-for");
+  const h = await headers();
+  const forwardedFor = h.get("x-forwarded-for");
+  let forwardedProto: string | undefined;
+  let forwardedHost: string | undefined;
+  try {
+    const publicOrigin = new URL(resolvePublicOrigin(h));
+    forwardedProto = publicOrigin.protocol.slice(0, -1);
+    forwardedHost = publicOrigin.host;
+  } catch {
+    // ignore malformed origin
+  }
   return fetch(`${config.apiUrl}${path}`, {
     method,
     cache: "no-store",
@@ -31,6 +42,7 @@ export async function apiRequest(method: string, path: string, body?: unknown): 
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(token ? { cookie: `session=${token}` } : {}),
       ...(forwardedFor ? { "x-forwarded-for": forwardedFor } : {}),
+      ...(forwardedProto && forwardedHost ? { "x-forwarded-proto": forwardedProto, "x-forwarded-host": forwardedHost } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });

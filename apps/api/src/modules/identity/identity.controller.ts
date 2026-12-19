@@ -91,14 +91,14 @@ export class IdentityController {
   @HttpCode(204)
   @UseGuards(SessionGuard)
   async resendVerification(@Req() req: AuthenticatedRequest): Promise<void> {
-    await this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("email", clientOf(req));
     await this.identity.resendVerification(req.auth!, originOf(req));
   }
 
   @Post("password-reset/request")
   @HttpCode(204)
   async requestPasswordReset(@Req() req: Request, @Body() body: unknown): Promise<void> {
-    await this.limiter.hit("credentials", clientOf(req));
+    await this.limiter.hit("email", clientOf(req));
     await this.identity.requestPasswordReset(parseBody(passwordResetRequestSchema, body).email, originOf(req));
   }
 
@@ -222,11 +222,16 @@ function clientOf(req: Request): string {
   return req.ip ?? req.socket.remoteAddress ?? "unknown";
 }
 
+const VALID_HOST = /^[a-z0-9.-]+(:\d{1,5})?$/i;
+
 function originOf(req: Request): string | undefined {
-  const host = req.get("x-forwarded-host")?.split(",")[0]?.trim() || req.get("host");
-  if (!host) return undefined;
-  const proto = req.get("x-forwarded-proto")?.split(",")[0]?.trim() || req.protocol || "https";
-  return `${proto}://${host}`;
+  const trustProxy = Boolean(req.app.get("trust proxy"));
+  const proto = (trustProxy ? req.get("x-forwarded-proto")?.split(",")[0]?.trim() : req.protocol)?.toLowerCase();
+  const host = (trustProxy ? req.get("x-forwarded-host")?.split(",")[0]?.trim() : undefined) || req.get("host")?.split(",")[0]?.trim();
+  if ((proto === "http" || proto === "https") && host && VALID_HOST.test(host)) {
+    return `${proto}://${host}`;
+  }
+  return undefined;
 }
 
 function readCookie(header: string | undefined, name: string): string | null {

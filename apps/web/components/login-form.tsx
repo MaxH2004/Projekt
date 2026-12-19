@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useRef, useState } from "react";
 import type { LoginFormState } from "../app/actions/auth";
+import { nextLoginStep, type LoginStep } from "../lib/login-step";
 import { Field } from "./field";
 
 export interface LoginFormLabels {
@@ -20,6 +21,7 @@ const INITIAL: LoginFormState = {};
  * Two-step login form:
  * 1. Shows only e-mail and password.
  * 2. Shows the authenticator app / recovery code input only when the account actually has 2FA enabled.
+ * Keeps the password only in a JS ref between steps (never rendered in a hidden DOM input).
  */
 export function LoginForm({
   action,
@@ -28,41 +30,48 @@ export function LoginForm({
   action: (previous: LoginFormState, data: FormData) => Promise<LoginFormState>;
   labels: LoginFormLabels;
 }) {
-  const [credentials, setCredentials] = useState<{ email: string; password: string }>({ email: "", password: "" });
-  const [dismissedTotp, setDismissedTotp] = useState(false);
+  const [step, setStep] = useState<LoginStep>("credentials");
+  const [email, setEmail] = useState("");
+  const [hideError, setHideError] = useState(false);
+  const passwordRef = useRef("");
 
   const [state, formAction, pending] = useActionState(async (prev: LoginFormState, data: FormData) => {
-    setDismissedTotp(false);
-    const email = String(data.get("email") ?? "");
-    const password = String(data.get("password") ?? "");
+    setHideError(false);
+    if (step === "credentials") {
+      const submittedEmail = String(data.get("email") ?? "");
+      const submittedPassword = String(data.get("password") ?? "");
+      setEmail(submittedEmail);
+      passwordRef.current = submittedPassword;
+    } else {
+      data.set("email", email);
+      data.set("password", passwordRef.current);
+    }
+
     const next = await action(prev, data);
-    if (next.requiresTotp) {
-      setCredentials({ email, password });
-    } else if (!next.error) {
-      setCredentials({ email: "", password: "" });
+    const targetStep = nextLoginStep(step, next);
+    setStep(targetStep);
+    if (targetStep === "credentials" || (!next.error && !next.requiresTotp)) {
+      passwordRef.current = "";
     }
     return next;
   }, INITIAL);
 
-  const showTotpStep = Boolean(state.requiresTotp && !dismissedTotp);
-
   const handleBack = () => {
-    setDismissedTotp(true);
-    setCredentials((prev) => ({ email: prev.email, password: "" }));
+    passwordRef.current = "";
+    setStep("credentials");
+    setHideError(true);
   };
 
   return (
     <form action={formAction} className="form">
-      {state.error ? (
+      {state.error && !hideError ? (
         <p className="error" role="alert">
           {state.error.message}
         </p>
       ) : null}
 
-      {showTotpStep ? (
+      {step === "totp" ? (
         <>
-          <input type="hidden" name="email" value={credentials.email} />
-          <input type="hidden" name="password" value={credentials.password} />
           <p className="muted">{labels.totpStepHint}</p>
           <Field label={labels.totpCode}>
             <input
@@ -87,7 +96,7 @@ export function LoginForm({
       ) : (
         <>
           <Field label={labels.email}>
-            <input name="email" type="email" autoComplete="username" required defaultValue={credentials.email} />
+            <input name="email" type="email" autoComplete="username" required defaultValue={email} />
           </Field>
           <Field label={labels.password}>
             <input name="password" type="password" autoComplete="current-password" required />

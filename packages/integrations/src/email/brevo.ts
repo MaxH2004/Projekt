@@ -11,6 +11,7 @@ export interface BrevoEmailConfig {
 export interface BrevoEmailOptions {
   readonly fetchImpl?: typeof fetch;
   readonly endpoint?: string;
+  readonly timeoutMs?: number;
 }
 
 interface BrevoPayload {
@@ -31,6 +32,7 @@ export class BrevoEmailSender implements EmailSender {
   readonly kind = "brevo";
   private readonly fetchImpl: typeof fetch;
   private readonly endpoint: string;
+  private readonly timeoutMs: number;
 
   constructor(
     private readonly config: BrevoEmailConfig,
@@ -40,6 +42,7 @@ export class BrevoEmailSender implements EmailSender {
     if (!config.senderEmail.trim()) throw new Error("EMAIL_FROM is not set");
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.endpoint = options.endpoint ?? BREVO_SEND_URL;
+    this.timeoutMs = options.timeoutMs ?? 10_000;
   }
 
   async send(message: OutgoingEmail): Promise<{ providerMessageId: string }> {
@@ -71,6 +74,7 @@ export class BrevoEmailSender implements EmailSender {
         accept: "application/json",
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(this.timeoutMs),
     });
 
     if (!response.ok) {

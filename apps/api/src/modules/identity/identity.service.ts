@@ -100,9 +100,12 @@ export class IdentityService {
   }
 
   /**
-   * Creates the organization with its first user and chart of accounts, and logs the user in.
-   * When outgoing e-mail is configured, duplicate registrations return `null` instead of
-   * `email_taken` (preventing e-mail enumeration) and send a friendly notice to the owner.
+   * Creates the organization with its first user and chart of accounts.
+   * When outgoing e-mail is configured, both new and duplicate registrations return
+   * `null` (HTTP 202) and send an e-mail (verification link vs. existing-account notice),
+   * preventing e-mail enumeration; users must verify before logging in.
+   * Without outgoing e-mail, new registrations immediately return a session and
+   * duplicates throw `email_taken`.
    */
   async register(input: RegisterRequest, fallbackOrigin?: string): Promise<NewSession | null> {
     const passwordHash = await hashPassword(input.password);
@@ -119,7 +122,7 @@ export class IdentityService {
           ])
         ).rows[0]!.id;
         await c.query("INSERT INTO membership (user_id, tenant_id) VALUES ($1, $2)", [userId, tenantId]);
-        const session = await this.createSession(c, userId, tenantId);
+        const session = this.emailSender ? null : await this.createSession(c, userId, tenantId);
         const verifyToken = this.emailSender ? await this.issueEmailToken(c, userId, "verify_email", 60 * 24, input.email) : null;
         // From here on the transaction acts inside the new tenant.
         await enterTenant(c, tenantId);
@@ -167,12 +170,13 @@ export class IdentityService {
         await c.query<{
           id: string;
           password_hash: string | null;
+          email_verified_at: Date | null;
           totp_secret: string | null;
           totp_enabled_at: Date | null;
           totp_last_step: string | null;
           locked: boolean;
         }>(
-          `SELECT id, password_hash, totp_secret, totp_enabled_at, totp_last_step,
+          `SELECT id, password_hash, email_verified_at, totp_secret, totp_enabled_at, totp_last_step,
                   coalesce(locked_until > now(), false) AS locked
            FROM app_user WHERE id = $1 FOR UPDATE`,
           [lookup.id],
@@ -187,6 +191,8 @@ export class IdentityService {
         await this.recordFailure(c, user.id);
         return "invalid_credentials";
       }
+
+      if (this.emailSender && !user.email_verified_at) return "email_unverified";
 
       if (user.totp_enabled_at && user.totp_secret) {
         if (!input.totpCode && !input.recoveryCode) return "totp_required";
@@ -388,10 +394,10 @@ export class IdentityService {
       let userId: string;
       try {
         userId = (
-          await c.query<{ id: string }>("INSERT INTO app_user (email, password_hash, locale) VALUES ($1, NULL, $2) RETURNING id", [
-            profile.email,
-            stored.locale,
-          ])
+          await c.query<{ id: string }>(
+            "INSERT INTO app_user (email, password_hash, locale, email_verified_at) VALUES ($1, NULL, $2, now()) RETURNING id",
+            [profile.email, stored.locale],
+          )
         ).rows[0]!.id;
       } catch (err) {
         if (isUniqueViolation(err, "app_user_email_key")) throw new ApiError("oauth_account_exists");
@@ -636,7 +642,11 @@ export class IdentityService {
         )
       ).rows[0];
       if (!row) throw new ApiError("email_token_invalid");
-      await c.query("UPDATE app_user SET password_hash = $2, failed_logins = 0, locked_until = NULL WHERE id = $1", [row.user_id, hash]);
+      await c.query(
+        "UPDATE app_user SET password_hash = $2, email_verified_at = coalesce(email_verified_at, now()), failed_logins = 0, locked_until = NULL WHERE id = $1",
+        [row.user_id, hash],
+      );
+      await c.query("DELETE FROM email_token WHERE user_id = $1 AND purpose = 'change_email' AND used_at IS NULL", [row.user_id]);
       await c.query("DELETE FROM session WHERE user_id = $1", [row.user_id]);
     });
   }

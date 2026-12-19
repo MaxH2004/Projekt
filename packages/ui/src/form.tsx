@@ -45,6 +45,8 @@ export function Form({
     if (resetOnSuccess && state.done) ref.current?.reset();
   }, [resetOnSuccess, state.done]);
 
+  const successMessage = state.message ?? success;
+
   return (
     <form
       ref={ref}
@@ -61,9 +63,9 @@ export function Form({
           {state.error.message}
         </p>
       ) : null}
-      {success && state.done && !state.error ? (
+      {successMessage && state.done && !state.error ? (
         <p className="form-success" role="status">
-          {success}
+          {successMessage}
         </p>
       ) : null}
       <div className="form-actions">
